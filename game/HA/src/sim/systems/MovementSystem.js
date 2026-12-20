@@ -1,5 +1,5 @@
 import { clamp, dist2, yawTo, normAngle } from '../../core/math.js';
-import { encumbrance } from '../components/index.js';
+import { encumbrance, bodyProfile } from '../components/index.js';
 
 export function setMoveTarget(world, entity, x, z, opts = {}) {
   const tr = entity.get('transform');
@@ -72,7 +72,7 @@ export function movementUpdate(world, dt) {
       dirX = Math.cos(tr.yaw) * ix + Math.sin(tr.yaw) * iz;
       dirZ = -Math.sin(tr.yaw) * ix + Math.cos(tr.yaw) * iz;
       wantsMove = Math.hypot(dirX, dirZ) > 0.01;
-      sprint = !!ai.input.sprint;
+      sprint = ai.stance === 'run' || !!ai.input.sprint;
     } else {
       // 路径跟随
       if (ai.path && ai.pathIndex < ai.path.length) {
@@ -130,8 +130,9 @@ export function movementUpdate(world, dt) {
       const ot = o.get('transform');
       if (!ot) continue;
       const d = dist2(tr.x, tr.z, ot.x, ot.z);
-      if (d < sim.separation && d > 0.001) {
-        const push = (sim.separation - d) / sim.separation;
+      const sepDist = Math.max(0.55, bodyProfile(e).radius + bodyProfile(o).radius + 0.18);
+      if (d < sepDist && d > 0.001) {
+        const push = (sepDist - d) / sepDist;
         sepX += (tr.x - ot.x) / d * push;
         sepZ += (tr.z - ot.z) / d * push;
       }
@@ -145,6 +146,7 @@ export function movementUpdate(world, dt) {
     const enc = encumbrance(e, world.config);
     speed *= 1 - Math.min(sim.encumbrancePenalty, Math.max(0, enc - 0.7) * 0.8);
     if (ai.stance === 'crouch') speed *= 0.62;
+    else if (ai.stance === 'run') sprint = true;
     if (ai.legDisabled) speed *= 0.45;
     if (ai.wingDisabled) speed *= 0.55;
     if (med?.canFight === false) speed *= 0.55;

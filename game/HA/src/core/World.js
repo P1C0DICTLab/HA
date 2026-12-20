@@ -29,6 +29,7 @@ export class World {
     this.directControl = null;
     this.losCache = new Map();
     this.stats = { shots: 0, hits: 0, kills: 0, playerKills: 0, damage: 0, explosions: 0 };
+    this.perfStats = new Map();
     this.logLines = [];
   }
 
@@ -146,22 +147,14 @@ export class World {
   squadReceiver(squadId) {
     const members = this.squadMembers(squadId);
     if (!members.length) return null;
-    const hasMarksman = members.some(e => e.get('unit')?.def?.role === 'marksman');
-    const hasRadio = members.some(e => e.get('unit')?.def?.role === 'radio');
-    // 原稿：IRI-7 只能经 IRI-4 接令；没有腐化接收者时不得借 IRI-3 直连。
-    if (hasMarksman && !hasRadio) {
-      const relay = this.nearbyReceiver(members, 'radio');
-      return relay ? { entity: relay, relay: true } : null;
-    }
-    const local = hasMarksman
-      ? members.find(e => e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver)
-      : members.find(e => e.get('unit')?.def?.comms?.receiver);
-    if (local) return { entity: local, relay: false };
-    const relay = this.nearbyReceiver(members);
-    if (relay) return { entity: relay, relay: true };
-    // GDD：任何克隆人都可任队长，队长携带通讯设备；普通队长仍有延迟。
+    const localRadio = members.find(e =>
+      e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver);
+    if (localRadio) return { entity: localRadio, relay: false, degraded: false };
+    // 没有 IRI-4 时仍可指挥，但只能走低速备用链路；附近 IRI-4 可作中继。
+    const relay = this.nearbyReceiver(members, 'radio');
+    if (relay) return { entity: relay, relay: true, degraded: false };
     const captain = this.squadCaptain(squadId);
-    return captain ? { entity: captain, relay: false, captain: true } : null;
+    return captain ? { entity: captain, relay: false, captain: true, degraded: true } : null;
   }
 
   nearbyReceiver(members, role = null) {
@@ -181,6 +174,11 @@ export class World {
   squadLinkDelay(squadId) {
     const receiver = this.squadReceiver(squadId);
     if (!receiver) return Infinity;
+    if (receiver.degraded) {
+      let hash = 0;
+      for (const ch of String(squadId)) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+      return 5 + (Math.abs(hash) % 51) / 10;
+    }
     const comms = receiver.entity.get('unit')?.def?.comms || {};
     let delay = comms.delay ?? 0.3;
     if (receiver.relay) delay += 0.3;

@@ -1,5 +1,5 @@
 import { clamp, dist2 } from '../../core/math.js';
-import { activeWeapon } from '../components/index.js';
+import { activeWeapon, bodyProfile } from '../components/index.js';
 import { setMoveTarget, stopMovement } from '../systems/MovementSystem.js';
 import { findCover, updateCoverState } from '../systems/CoverSystem.js';
 import { switchWeapon } from '../systems/CombatSystem.js';
@@ -7,6 +7,7 @@ import { bark, barkIf } from '../Bark.js';
 import { startTreatment, reviveEntity } from '../systems/MedicalSystem.js';
 import { throwExplosive } from '../systems/ProjectileSystem.js';
 import { recentTargets } from '../systems/DataLineSystem.js';
+import { canSeeEntity } from '../systems/PerceptionSystem.js';
 
 /** 单个成员的战术决策：目标、掩体、压制、弹药、医疗、指令。 */
 export function memberAI(world, entity, dt) {
@@ -36,6 +37,7 @@ export function memberAI(world, entity, dt) {
   if (ai.orderType === 'retreat' && ai.moveTarget) {
     ai.trigger = false;
     ai.sprint = true;
+    ai.stance = 'run';
     ensureMove(world, entity, ai.moveTarget.x, ai.moveTarget.z);
     return;
   }
@@ -51,6 +53,13 @@ export function memberAI(world, entity, dt) {
   if (ai.fireMode === 'auto' && ai.suppressUntil && world.time > ai.suppressUntil) ai.fireMode = null;
 
   let target = ai.targetId ? world.get(ai.targetId) : null;
+  // 敌方单位不能靠数据链隔墙/越锥锁定：已丢失视野的目标必须重新搜索。
+  // 玩家单位仍可依据 IRI-3 数据链保留概略目标，再由 LOS 决定能否开火。
+  if (!isPlayer && target && !enemyTargetAllowed(world, entity, target)) {
+    ai.targetId = null;
+    ai.targetVisible = false;
+    target = null;
+  }
   if (!target || !target.alive) {
     target = acquireTarget(world, entity);
     ai.targetId = target?.id || null;
@@ -59,7 +68,7 @@ export function memberAI(world, entity, dt) {
   const tt = target?.get('transform');
   const dist = tt ? dist2(tr.x, tr.z, tt.x, tt.z) : Infinity;
   const w = activeWeapon(entity);
-  const los = tt ? world.mapService.losCached(tr.x, tr.y + 1.5, tr.z, tt.x, tt.y + 1.35, tt.z) : false;
+  const los = tt ? world.mapService.losCached(tr.x, tr.y + bodyProfile(entity).eye, tr.z, tt.x, tt.y + bodyProfile(target).eye, tt.z) : false;
   ai.targetVisible = los;
   if (los && target) ai.targetSeenAt = world.time;
 
@@ -123,6 +132,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
     case 'extract': {
       ai.trigger = false;
       ai.sprint = true;
+      ai.stance = 'run';
       ensureMove(world, entity, order.x, order.z);
       if (dist2(tr.x, tr.z, order.x, order.z) < 3) {
         ai.sprint = false;
@@ -189,10 +199,14 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
         return true;
       }
       if (!near) {
+        ai.stance = 'run';
+        ai.sprint = true;
         ensureMove(world, entity, order.x, order.z);
         ai.trigger = false;
         return true;
       }
+      ai.stance = 'stand';
+      ai.sprint = false;
       if (target && !los) {
         seekApproachCover(world, entity, target);
         return true;
@@ -271,6 +285,13 @@ function engage(world, entity, target, tt, dist, los, w, ammo, dt) {
   ai.aimPart = aimPartFor(entity, target, dist);
 }
 
+/** 敌方目标必须持续满足视野距离、视野锥与遮挡；玩家可依赖数据链保留概略目标。 */
+export function enemyTargetAllowed(world, entity, target) {
+  const faction = entity.get('team')?.faction;
+  if (faction === 'player') return true;
+  return canSeeEntity(world, entity, target);
+}
+
 function acquireTarget(world, entity) {
   const ai = entity.get('ai');
   const tr = entity.get('transform');
@@ -288,15 +309,17 @@ function acquireTarget(world, entity) {
     if (!etr) continue;
     const d = dist2(tr.x, tr.z, etr.x, etr.z);
     if (d > maxRange) continue;
-    const los = world.mapService.losCached(tr.x, tr.y + 1.5, tr.z, etr.x, etr.y + 1.35, etr.z);
-    let score = 1000 - d;
-    if (los) score += 600;
+    // 视野锥/遮挡限制：不能因为单位在武器射程内就直接发现。
+    if (!canSeeEntity(world, entity, e)) continue;
+    let score = 1000 - d + 600;
     const edef = e.get('unit')?.def;
     if (edef?.role === 'commander' || e.get('unit')?.type === 'HVT') score += 300;
     if (e.get('health')?.downed) score -= 250;
     if (score > bestScore) { bestScore = score; best = e; }
   }
   if (best) return best;
+  // 敌方不共享玩家的数据链目标；玩家仍可依靠 IRI-3/数据链获取概略位置。
+  if (team.faction !== 'player') return null;
   const obs = recentTargets(world, team.faction, 5.0);
   let bestObs = null, bestD = Infinity;
   for (const o of obs) {
@@ -425,6 +448,7 @@ function retreatFromCombat(world, entity, order, radius) {
   const away = awayPoint(world, entity, threats[0]?.get('transform') || { x: tr.x, z: tr.z }, radius);
   ensureMove(world, entity, away.x, away.z);
   ai.sprint = true;
+  ai.stance = 'run';
 }
 
 function seekCover(world, entity, threats) {

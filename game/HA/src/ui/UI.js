@@ -1,5 +1,7 @@
 import { MapGenerator } from '../map/MapGenerator.js';
 import { clamp } from '../core/math.js';
+import { KEYBIND_LABELS, KEYBIND_ORDER, keybindsFor, keyLabel, normalizeKey } from '../app/Keybinds.js';
+import { exportSaveZip, importSaveZip } from '../campaign/SaveZip.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const OBJ_TEXT = { recon: '侦察', loot: '回收', eliminate: '清除', control: '控制', survive: '坚守' };
@@ -855,30 +857,54 @@ export class UI {
 
   // ----------------------------------------------------------------- settings
   showSettings() {
-    const s = this.campaign.state.settings || {};
+    const s = this.campaign.state.settings || (this.campaign.state.settings = {});
+    s.keybinds = s.keybinds || {};
+    const binds = keybindsFor(s);
+    const bindRows = KEYBIND_ORDER.map(action => `
+      <div class="keybind-row">
+        <span>${esc(KEYBIND_LABELS[action] || action)}</span>
+        <button class="small-btn" data-bind="${action}">${esc(keyLabel(binds[action]))}</button>
+      </div>`).join('');
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head"><h1>设置<small>SETTINGS</small></h1><div class="head-actions">${this.backButton()}</div></div>
-        <div class="grid cols-2">
-          <div class="panel">
-            <div class="panel-title">显示</div>
-            <label class="row between" style="padding:8px 0"><span>显示语音气泡</span><input type="checkbox" id="set-barks" ${s.showBarks !== false ? 'checked' : ''}></label>
-            <label class="row between" style="padding:8px 0"><span>显示视野锥（调试）</span><input type="checkbox" id="set-vision" ${s.showVision ? 'checked' : ''}></label>
-            <div class="sep"></div>
-            <div class="small muted" style="line-height:1.8">视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（需远程武器）<br>沙暴会降低能见度与命中率。</div>
+        <div class="settings-grid">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-title">显示</div>
+              <label class="row between" style="padding:8px 0"><span>显示语音气泡</span><input type="checkbox" id="set-barks" ${s.showBarks !== false ? 'checked' : ''}></label>
+              <label class="row between" style="padding:8px 0"><span>显示视野锥（调试）</span><input type="checkbox" id="set-vision" ${s.showVision ? 'checked' : ''}></label>
+              <div class="sep"></div>
+              <div class="small muted" style="line-height:1.8">视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（需远程武器）<br>沙暴会降低能见度与命中率。</div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">操作提示</div>
+              <div class="small muted" style="line-height:1.9">
+                左键框选 / 点击单位 · 右键移动或攻击<br>
+                中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转<br>
+                B 切换 2.5D / 3D（3D 仅观察） · V 接管单位<br>
+                P 暂停 · Esc 菜单 · F3 调试 · ~ 开发者控制台<br>
+                接管时：左键射击 · 右键瞄准 · Shift 切换下蹲/正常/奔跑<br>
+                投掷、装填、医疗、换武器只在接管时手动操作，其余由 AI 决策。
+              </div>
+              <div class="sep"></div>
+              <button class="danger" id="reset-campaign">清除战役存档</button>
+            </div>
+            <div class="panel">
+              <div class="panel-title">存档</div>
+              <div class="small muted" style="line-height:1.8">导出包含战役进度、兵营、装备与按键设置的 ZIP。导入会覆盖当前战役。</div>
+              <div class="row wrap" style="margin-top:10px">
+                <button class="primary" id="export-save">导出 ZIP 存档</button>
+                <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">导入 ZIP<input type="file" id="import-save" accept=".zip,application/zip,application/json" style="display:none"></label>
+              </div>
+              <div class="tiny muted" id="save-status" style="margin-top:8px"></div>
+            </div>
           </div>
           <div class="panel">
-            <div class="panel-title">操作</div>
-            <div class="small muted" style="line-height:1.9">
-              左键框选 / 点击单位 · 右键移动或攻击<br>
-              中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转<br>
-              B 切换 2.5D / 3D · V 接管单个单位<br>
-              空格 暂停 · Esc 菜单 · F3 调试<br>
-              R 装填 · C 找掩体 · X 压制 · G 投掷物 · T 炮击<br>
-              1–9 选择小队 · Tab 循环单位 · E 前往撤离点
-            </div>
+            <div class="panel-title">按键绑定</div>
+            <div class="keybind-grid">${bindRows}</div>
             <div class="sep"></div>
-            <button class="danger" id="reset-campaign">清除战役存档</button>
+            <div class="tiny muted">点击右侧按键后按下新键。Esc 取消。~ 开发者控制台与 F3 调试为固定键，不可修改。</div>
           </div>
         </div>
         <div class="screen-footer"><button class="primary" data-back="1">保存并返回</button></div>
@@ -889,11 +915,71 @@ export class UI {
         s.showVision = root.querySelector('#set-vision').checked;
         this.campaign.state.settings = s;
         this.campaign.save();
+        this.app.refreshKeybinds();
         if (this.app.view) this.app.view.showVision = s.showVision;
       };
       root.querySelector('#set-barks').onchange = save;
       root.querySelector('#set-vision').onchange = save;
       root.querySelector('#reset-campaign').onclick = () => this.confirmNewCampaign();
+      root.querySelectorAll('[data-bind]').forEach(btn => {
+        btn.onclick = () => {
+          const action = btn.dataset.bind;
+          btn.textContent = '按下按键…';
+          btn.classList.add('active');
+          const onKey = (ev) => {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (ev.key === 'Escape') { cleanup(); this.showSettings(); return; }
+            if (['Shift', 'Control', 'Alt', 'Meta'].includes(ev.key)) return;
+            const key = normalizeKey(ev.key);
+            const dup = Object.entries(binds).find(([a, v]) => a !== action && v === key);
+            if (dup) {
+              this.toast(`按键已被「${KEYBIND_LABELS[dup[0]] || dup[0]}」占用`, 'warn');
+              cleanup();
+              this.showSettings();
+              return;
+            }
+            s.keybinds[action] = key;
+            this.campaign.state.settings = s;
+            this.campaign.save();
+            this.app.refreshKeybinds();
+            cleanup();
+            this.showSettings();
+          };
+          const cleanup = () => {
+            window.removeEventListener('keydown', onKey, true);
+            btn.classList.remove('active');
+          };
+          window.addEventListener('keydown', onKey, true);
+        };
+      });
+      root.querySelector('#export-save').onclick = async () => {
+        try {
+          const blob = await exportSaveZip(this.campaign.state, s.keybinds);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const stamp = new Date().toISOString().slice(0, 10);
+          a.href = url; a.download = `HA-伊利卡拉-${stamp}.zip`; a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          root.querySelector('#save-status').textContent = '已导出 ZIP 存档。';
+        } catch (e) {
+          root.querySelector('#save-status').textContent = `导出失败：${e.message}`;
+        }
+      };
+      root.querySelector('#import-save').onchange = async (ev) => {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        try {
+          const payload = await importSaveZip(file);
+          this.campaign.state = payload.state;
+          this.campaign.save();
+          this.app.refreshKeybinds();
+          this.toast('存档已导入', 'good');
+          this.showMainMenu();
+        } catch (e) {
+          this.toast(`导入失败：${e.message}`, 'bad');
+        }
+      };
       this.bindBack(() => this.showMainMenu());
     });
   }

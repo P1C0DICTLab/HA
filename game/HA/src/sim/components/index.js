@@ -135,6 +135,27 @@ export function createLootTable(loot, rng) {
   return { money, items };
 }
 
+/**
+ * 碰撞/受弹体：默认直径 0.6m、高 1.8m；体型单位按 size 放大。
+ * 下蹲高度 0.9m（乘以体型），奔跑/站立保持全高。
+ */
+export function bodyProfile(entity) {
+  const def = entity?.get?.('unit')?.def || {};
+  const size = def.size || 1;
+  const stance = entity?.get?.('ai')?.stance || 'stand';
+  const crouch = stance === 'crouch';
+  const radius = (def.bodyRadius ?? 0.3) * size;
+  const height = (def.bodyHeight ?? 1.8) * size * (crouch ? 0.5 : 1);
+  return {
+    radius,
+    diameter: radius * 2,
+    height,
+    eye: (crouch ? 0.78 : 1.62) * size,
+    stance,
+    crouch
+  };
+}
+
 export function activeWeapon(entity) {
   const w = entity.get('weapon');
   if (!w) return null;

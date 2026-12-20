@@ -1,4 +1,5 @@
 import { angleDiff, dist2, yawTo } from '../../core/math.js';
+import { bodyProfile } from '../components/index.js';
 import { barkIf } from '../Bark.js';
 
 /**
@@ -23,7 +24,7 @@ export function perceptionUpdate(world, dt) {
     if (ai && (u.get('health')?.downed || u.get('health')?.empStun > 0)) continue;
 
     // 扫描：无目标时缓慢转头
-    if (ai && !ai.targetId && !ai.moveTarget) {
+    if (ai && !ai.directControl && !ai.targetId && !ai.moveTarget) {
       vision.scanYaw = (vision.scanYaw || 0) + dt * 0.18;
       tr.yaw += Math.sin(vision.scanYaw) * dt * 0.35;
     }
@@ -81,7 +82,7 @@ export function perceptionUpdate(world, dt) {
   world.updateKnowledge();
 }
 
-function effectiveRanges(world, u, ranges, sand) {
+export function effectiveRanges(world, u, ranges, sand) {
   const out = [];
   let maxDist = 5;
   const hasRanged = !!u.get('weapon')?.primary || !!u.get('weapon')?.sidearm;
@@ -107,12 +108,29 @@ function inAnyCone(tr, otr, d, ranges) {
   return false;
 }
 
+/** 视野锥 + 遮挡检测；敌人目标获取必须经过这里，不能穿墙/超视距发现。 */
+export function canSeeEntity(world, observer, target) {
+  if (!observer || !target || !observer.alive || !target.alive) return false;
+  const tr = observer.get('transform');
+  const tt = target.get('transform');
+  if (!tr || !tt) return false;
+  const team = observer.get('team');
+  const tteam = target.get('team');
+  if (!team || !tteam || team.faction === tteam.faction || tteam.faction === 'neutral') return false;
+  const env = world.session?.environment || {};
+  const ranges = effectiveRanges(world, observer, world.config.sim.visionRanges, env.sandstorm || 0);
+  const d = dist2(tr.x, tr.z, tt.x, tt.z);
+  if (d > ranges.maxDist) return false;
+  if (!inAnyCone(tr, tt, d, ranges)) return false;
+  return los(world, observer, target);
+}
+
 export function los(world, a, b) {
   const at = a.get('transform'), bt = b.get('transform');
   if (!at || !bt) return false;
   return world.mapService.losCached(
-    at.x, at.y + 1.55, at.z,
-    bt.x, bt.y + 1.35, bt.z
+    at.x, at.y + bodyProfile(a).eye, at.z,
+    bt.x, bt.y + bodyProfile(b).eye, bt.z
   );
 }
 

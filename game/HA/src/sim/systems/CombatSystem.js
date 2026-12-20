@@ -1,8 +1,8 @@
 import { clamp, dist2, yawTo } from '../../core/math.js';
-import { activeWeapon, ammoTotal } from '../components/index.js';
+import { activeWeapon, ammoTotal, bodyProfile } from '../components/index.js';
 import { applyDamage, applySuppression } from '../Damage.js';
 import { targetCover } from './CoverSystem.js';
-import { emitGunshot } from './PerceptionSystem.js';
+import { emitGunshot, canSeeEntity } from './PerceptionSystem.js';
 import { barkIf } from '../Bark.js';
 import { spawnProjectile } from './ProjectileSystem.js';
 
@@ -81,9 +81,16 @@ function updateCombat(world, entity, dt) {
   }
   const tt = target.get('transform');
   if (!tt) { ai.trigger = false; return; }
+  // 敌方单位不能越过视野锥/遮挡开火；玩家仍可按数据链概略位置压制。
+  if (entity.get('team')?.faction !== 'player' && !canSeeEntity(world, entity, target)) {
+    ai.targetId = null;
+    ai.targetVisible = false;
+    ai.trigger = false;
+    return;
+  }
   const dist = dist2(tr.x, tr.z, tt.x, tt.z);
   if (dist > w.def.range) { ai.trigger = false; w.aimTime = Math.max(0, w.aimTime - dt * 0.5); return; }
-  const los = world.mapService.losCached(tr.x, tr.y + 1.5, tr.z, tt.x, tt.y + 1.35, tt.z);
+  const los = world.mapService.losCached(tr.x, tr.y + bodyProfile(entity).eye, tr.z, tt.x, tt.y + bodyProfile(target).eye, tt.z);
   ai.targetVisible = los;
   if (!los) {
     ai.trigger = false;
@@ -146,7 +153,6 @@ function aimTimeFor(w, entity, dist) {
 export function hitChance(world, shooter, target, w, dist) {
   const ai = shooter.get('ai') || {};
   const def = shooter.get('unit')?.def || {};
-  const tdef = target.get('unit')?.def || {};
   const acc = world.config.sim.accuracy;
   const med = shooter.get('medical');
   let chance = acc.base + (ai.skill || 0.5) * acc.skillWeight;
@@ -170,8 +176,9 @@ export function hitChance(world, shooter, target, w, dist) {
   if (ai.treating) chance *= 0.3;
   const cover = targetCover(world, target, shooter);
   chance *= 1 - cover * acc.coverPenalty;
-  const size = tdef.size || 1;
-  chance *= 1 + (size - 1) * 0.18;
+  const body = bodyProfile(target);
+  // 受弹面积：下蹲明显缩小迎弹面；体型大的单位更容易被命中。
+  chance *= clamp(body.radius / 0.3, 0.65, 1.8) * (0.55 + 0.45 * clamp(body.height / 1.8, 0.45, 1.5));
   const ttr = target.get('transform');
   if (ttr) {
     const tSpeed = Math.hypot(ttr.vx || 0, ttr.vz || 0);

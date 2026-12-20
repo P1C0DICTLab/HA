@@ -58,7 +58,7 @@ export class OrbitController {
     return { x: Math.cos(this.theta), z: -Math.sin(this.theta) };
   }
 
-  setTarget(x, z) { this.target.x = x; this.target.z = z; this.update(); }
+  setTarget(x, z, y = this.target.y) { this.target.set(x, y, z); this.update(); }
   pan(dx, dz) { this.target.x += dx; this.target.z += dz; this.update(); }
   zoom(delta) { this.radius = Math.max(20, Math.min(800, this.radius * delta)); this.update(); }
   setEnabled(v) { this.enabled = v; }

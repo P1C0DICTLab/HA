@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RtsCamera } from './RtsCamera.js';
 import { OrbitController } from './OrbitController.js';
 import { clamp } from '../core/math.js';
+import { bodyProfile } from '../sim/components/index.js';
 
 /**
  * 统一世界渲染：2.5D RTS 正交视角、3D 轨道视角、单兵第三人称视角。
@@ -29,6 +30,7 @@ export class WorldView {
     this.lastShake = new THREE.Vector3();
     this.directUnit = null;
     this.directPitch = 0.16;
+    this.directAiming = false;
     this.time = 0;
     this._lastFeatureSync = -1;
     this.showVision = false;
@@ -37,6 +39,8 @@ export class WorldView {
     this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.webgl.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
+    this.webgl.shadowMap.enabled = true;
+    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
 
     const w = canvas.clientWidth || 1200, h = canvas.clientHeight || 800;
@@ -47,7 +51,11 @@ export class WorldView {
     this.orbit.enabled = false;
     this.orbit.radius = 110;
     this.orbit.phi = Math.PI / 3;
-    this.orbit.setTarget(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0);
+    this.orbit.setTarget(
+      world.session?.insertionPoint?.x || 0,
+      world.session?.insertionPoint?.z || 0,
+      (world.session?.insertionPoint?.y ?? this.map.getHeightAt(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0)) + 2
+    );
 
     this.initLights();
     this.buildMap();
@@ -65,7 +73,18 @@ export class WorldView {
     this.scene.add(this.ambient);
     this.sun = new THREE.DirectionalLight(dark ? 0x9ab0ff : 0xfff2d8, dark ? 0.85 : 1.4);
     this.sun.position.set(250, 380, 140);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.camera.left = -260;
+    this.sun.shadow.camera.right = 260;
+    this.sun.shadow.camera.top = 260;
+    this.sun.shadow.camera.bottom = -260;
+    this.sun.shadow.camera.near = 20;
+    this.sun.shadow.camera.far = 900;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
     this.fill = new THREE.DirectionalLight(0x8899ff, dark ? 0.2 : 0.15);
     this.fill.position.set(-200, 120, -160);
     this.scene.add(this.fill);
@@ -129,17 +148,26 @@ export class WorldView {
       const y = map.getHeightAt(x, z);
       pos.setY(i, y);
       col.set(map.colorAt(x, z));
-      const shade = 1.12 + ((Math.sin(x * 0.13) + Math.cos(z * 0.11)) * 0.06);
+      const heightShade = clamp(0.9 + (y - map.waterLevel) * 0.035, 0.78, 1.22);
+      const shade = (1.1 + ((Math.sin(x * 0.13) + Math.cos(z * 0.11)) * 0.055)) * heightShade;
       colors[i * 3] = Math.min(1, col.r * shade);
       colors[i * 3 + 1] = Math.min(1, col.g * shade);
       colors[i * 3 + 2] = Math.min(1, col.b * shade);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.02 });
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.9, metalness: 0.015,
+      map: this.makeGroundTexture(), bumpMap: this.makeGroundTexture(), bumpScale: 0.35
+    });
+    mat.map.repeat.set(Math.max(12, Math.round(size / 18)), Math.max(12, Math.round(size / 18)));
+    mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+    mat.bumpMap.wrapS = mat.bumpMap.wrapT = THREE.RepeatWrapping;
+    mat.bumpMap.repeat.copy(mat.map.repeat);
     this.terrain = new THREE.Mesh(geo, mat);
     this.terrain.receiveShadow = true;
     this.terrainGroup.add(this.terrain);
+    this.buildGroundGrid(size);
 
     const waterGeo = new THREE.PlaneGeometry(size, size, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
@@ -159,6 +187,54 @@ export class WorldView {
     this.scene.fog = new THREE.Fog(new THREE.Color(b.fog), size * 0.9, size * 2.5);
   }
 
+  makeGroundTexture() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(128, 128);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 195 + Math.random() * 60;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    // 细碎石粒，避免地面看起来像一整块纯色塑料
+    ctx.globalAlpha = 0.22;
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = Math.random() > 0.5 ? '#ffffff' : '#30363c';
+      const r = 0.4 + Math.random() * 1.4;
+      ctx.beginPath(); ctx.arc(Math.random() * 128, Math.random() * 128, r, 0, Math.PI * 2); ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  buildGroundGrid(size) {
+    const half = size / 2;
+    const step = Math.max(8, size / 48);
+    const pts = [];
+    for (let x = -half; x <= half; x += step) {
+      for (let z = -half; z < half; z += step) {
+        const z2 = Math.min(half, z + step);
+        pts.push(x, this.map.getHeightAt(x, z) + 0.06, z, x, this.map.getHeightAt(x, z2) + 0.06, z2);
+      }
+    }
+    for (let z = -half; z <= half; z += step) {
+      for (let x = -half; x < half; x += step) {
+        const x2 = Math.min(half, x + step);
+        pts.push(x, this.map.getHeightAt(x, z) + 0.06, z, x2, this.map.getHeightAt(x2, z) + 0.06, z);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.11, depthWrite: false });
+    const grid = new THREE.LineSegments(geo, mat);
+    grid.frustumCulled = false;
+    this.terrainGroup.add(grid);
+  }
+
   buildFeatures() {
     const kinds = {};
     for (const f of this.map.features) {
@@ -172,6 +248,8 @@ export class WorldView {
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       list.forEach((f, i) => {
         const color = new THREE.Color(f.color || this.defaultFeatureColor(kind));
         mesh.setColorAt(i, color);
@@ -240,7 +318,7 @@ export class WorldView {
     this.mode = mode;
     this.orbit.enabled = mode === '3d';
     if (mode === '3d') {
-      this.orbit.setTarget(this.rts.target.x, this.rts.target.z);
+      this.orbit.setTarget(this.rts.target.x, this.rts.target.z, this.map.getHeightAt(this.rts.target.x, this.rts.target.z) + 2);
     }
     if (mode === 'rts' && this.directUnit) this.directUnit = null;
   }
@@ -249,6 +327,9 @@ export class WorldView {
     this.directUnit = entity;
     this.mode = entity ? 'direct' : 'rts';
     this.orbit.enabled = false;
+    this.directAiming = false;
+    this.directCamera.fov = 72;
+    this.directCamera.updateProjectionMatrix();
   }
 
   setSelection(set) {
@@ -274,12 +355,19 @@ export class WorldView {
     if (!this.directUnit || !this.directUnit.alive) { this.directUnit = null; this.mode = 'rts'; return; }
     const t = this.directUnit.get('transform');
     if (!t) return;
-    const dist = 6.4, height = 2.9, side = 1.0;
+    // 第一人称：相机位于眼睛高度，右键进入瞄准视野。
+    const body = bodyProfile(this.directUnit);
+    const eye = t.y + body.eye;
     const fx = Math.sin(t.yaw), fz = Math.cos(t.yaw);
-    const rx = Math.cos(t.yaw), rz = -Math.sin(t.yaw);
-    this.directCamera.position.set(t.x - fx * dist + rx * side, t.y + height, t.z - fz * dist + rz * side);
-    const lookY = t.y + 1.5 + Math.sin(this.directPitch) * 8;
-    this.directCamera.lookAt(t.x + fx * 12 + rx * side, lookY, t.z + fz * 12 + rz * side);
+    const look = 24;
+    this.directCamera.position.set(t.x + fx * 0.18, eye, t.z + fz * 0.18);
+    const lookY = eye + Math.tan(this.directPitch) * look;
+    this.directCamera.lookAt(t.x + fx * look, lookY, t.z + fz * look);
+    const targetFov = this.directAiming ? 42 : 72;
+    if (Math.abs(this.directCamera.fov - targetFov) > 0.01) {
+      this.directCamera.fov += (targetFov - this.directCamera.fov) * Math.min(1, dt * 14);
+      this.directCamera.updateProjectionMatrix();
+    }
   }
 
   render(dt = 1 / 60) {
@@ -294,8 +382,22 @@ export class WorldView {
     this.syncProjectiles();
     this.syncAtmosphere(dt);
     if (this.mode === 'direct') this.updateDirectCamera(dt);
+    this.followShadowFocus();
     this.applyShake();
     this.webgl.render(this.scene, this.getCamera());
+  }
+
+  followShadowFocus() {
+    let x = this.rts.target.x, z = this.rts.target.z;
+    if (this.mode === '3d') { x = this.orbit.target.x; z = this.orbit.target.z; }
+    else if (this.mode === 'direct' && this.directUnit) {
+      const tr = this.directUnit.get('transform');
+      if (tr) { x = tr.x; z = tr.z; }
+    }
+    const y = this.map.getHeightAt(x, z);
+    this.sun.position.set(x + 250, y + 380, z + 140);
+    this.sun.target.position.set(x, y, z);
+    this.sun.target.updateMatrixWorld();
   }
 
   applyShake() {
@@ -433,6 +535,8 @@ export class WorldView {
     hover.visible = false;
     group.add(hover);
 
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
     const bar = this.createHealthBar();
     bar.position.y = 2.45 * size;
     group.add(bar);
@@ -509,7 +613,11 @@ export class WorldView {
   syncUnits() {
     const alive = new Set();
     for (const e of this.world.entities.values()) {
-      if (!e.alive) continue;
+      if (!e.alive) {
+        this.hideUnitView(e);
+        this.removeGhost(e.id);
+        continue;
+      }
       const unit = e.get('unit');
       const tr = e.get('transform');
       if (!unit || !tr) continue;
@@ -531,7 +639,7 @@ export class WorldView {
         this.unitViews.set(e.id, view);
       }
       const ud = view.userData;
-      view.visible = true;
+      view.visible = !(this.mode === 'direct' && this.directUnit?.id === e.id);
       view.position.set(tr.x, tr.y, tr.z);
       view.rotation.y = tr.yaw;
       const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
@@ -643,10 +751,10 @@ export class WorldView {
       if (!v) {
         v = new THREE.Group();
         const layers = [
-          { radius: 6, angle: 360, color: 0x7fe3ff, opacity: 0.08 },
-          { radius: 42, angle: 140, color: 0x7dffb0, opacity: 0.055 },
-          { radius: 78, angle: 60, color: 0xffd27a, opacity: 0.045 },
-          { radius: 130, angle: 20, color: 0xff7a6a, opacity: 0.04 }
+          { radius: 5, angle: 360, color: 0x7fe3ff, opacity: 0.08 },
+          { radius: 150, angle: 140, color: 0x7dffb0, opacity: 0.05 },
+          { radius: 400, angle: 60, color: 0xffd27a, opacity: 0.04 },
+          { radius: 1300, angle: 20, color: 0xff7a6a, opacity: 0.035 }
         ];
         for (const l of layers) {
           const half = l.angle * Math.PI / 360;
@@ -951,7 +1059,11 @@ export class WorldView {
     const sx = clientX - rect.left, sy = clientY - rect.top;
     let best = null, bestD = opts.threshold || 34;
     for (const e of this.world.entities.values()) {
-      if (!e.alive) continue;
+      if (!e.alive) {
+        this.hideUnitView(e);
+        this.removeGhost(e.id);
+        continue;
+      }
       const unit = e.get('unit');
       const tr = e.get('transform');
       if (!unit || !tr) continue;
@@ -967,6 +1079,6 @@ export class WorldView {
 
   focusOn(x, z) {
     this.rts.setTarget(x, z);
-    this.orbit.setTarget(x, z);
+    this.orbit.setTarget(x, z, this.map.getHeightAt(x, z) + 2);
   }
 }

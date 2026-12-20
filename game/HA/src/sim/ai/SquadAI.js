@@ -5,6 +5,7 @@ import { ammoState } from './MemberAI.js';
 import { bark } from '../Bark.js';
 import { setMoveTarget } from '../systems/MovementSystem.js';
 import { cancelSquadQueue } from '../command/SquadCommand.js';
+import { canSeeEntity } from '../systems/PerceptionSystem.js';
 
 export function squadAIUpdate(world, dt) {
   installMoraleHook(world);
@@ -152,7 +153,7 @@ function updateEnemySquad(world, squadId, members, dt) {
         const pt = p.get('transform');
         if (!pt) continue;
         const d = dist2(tr.x, tr.z, pt.x, pt.z);
-        if (d < bestD && d < 900) { bestD = d; best = p; }
+        if (d < bestD && d < 900 && canSeeEntity(world, m, p)) { bestD = d; best = p; }
       }
       if (best) { ai.targetId = best.id; ai.targetPos = { x: best.get('transform').x, z: best.get('transform').z }; }
     }
