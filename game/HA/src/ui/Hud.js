@@ -89,7 +89,12 @@ export class Hud {
     this.root.querySelectorAll('[data-cmd]').forEach(b => {
       b.onclick = () => this.command(b.dataset.cmd);
     });
-    this.root.querySelector('#squad-panel').addEventListener('click', (ev) => {
+    // 面板每 180ms 重建一次；用 pointerdown 立即响应，避免按钮在 mouseup 前被替换。
+    this.root.querySelector('#squad-panel').addEventListener('pointerenter', () => { this._squadHover = true; });
+    this.root.querySelector('#squad-panel').addEventListener('pointerleave', () => { this._squadHover = false; });
+    this.root.querySelector('#unit-panel').addEventListener('pointerenter', () => { this._unitHover = true; });
+    this.root.querySelector('#unit-panel').addEventListener('pointerleave', () => { this._unitHover = false; });
+    this.root.querySelector('#squad-panel').addEventListener('pointerdown', (ev) => {
       const card = ev.target.closest('[data-unit]');
       if (!card) return;
       const e = this.world.get(card.dataset.unit);
@@ -101,11 +106,11 @@ export class Hud {
       const e = this.world.get(card.dataset.unit);
       if (e) this.app.focusEntity(e);
     });
-    this.root.querySelector('#unit-panel').addEventListener('click', (ev) => {
+    this.root.querySelector('#unit-panel').addEventListener('pointerdown', (ev) => {
       const med = ev.target.closest('[data-med]');
-      if (med) { this.app.useMedical(med.dataset.med); return; }
+      if (med) { this._panelHold = performance.now(); this.app.useMedical(med.dataset.med); return; }
       const sw = ev.target.closest('[data-switch]');
-      if (sw) { this.app.switchWeapon(sw.dataset.switch); return; }
+      if (sw) { this._panelHold = performance.now(); this.app.switchWeapon(sw.dataset.switch); return; }
       const focus = ev.target.closest('[data-focus]');
       if (focus) { const e = this.world.get(focus.dataset.focus); if (e) this.app.focusEntity(e); return; }
     });
@@ -138,6 +143,8 @@ export class Hud {
       case 'view': app.toggleViewMode(); break;
     }
   }
+
+  refreshUnitPanel() { this._panelDirty = true; }
 
   addBark(b) {
     if (this.app.campaign.state.settings?.showBarks === false) return;
@@ -200,7 +207,7 @@ export class Hud {
 
   updateSquadPanel() {
     const panel = this.root.querySelector('#squad-panel');
-    if (!panel) return;
+    if (!panel || this._squadHover) return;
     const playerUnits = this.world.queryTeam('player');
     const squads = this.session.deployment?.squads?.map(s => s.id) || ['A'];
     const ids = [...new Set([...squads, ...playerUnits.map(e => e.get('team').squadId)])];
@@ -258,6 +265,9 @@ export class Hud {
   updateUnitPanel() {
     const panel = this.root.querySelector('#unit-panel');
     if (!panel) return;
+    if (this._unitHover && !this._panelDirty) return;
+    if (this._panelHold && performance.now() - this._panelHold < 450) return;
+    this._panelDirty = false;
     const sel = [...this.app.selected].filter(e => e.alive);
     if (!sel.length) { panel.innerHTML = this.overviewHtml(); return; }
     if (sel.length > 1) {

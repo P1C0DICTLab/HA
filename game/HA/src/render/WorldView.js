@@ -396,10 +396,11 @@ export class WorldView {
     weapon.position.set(0.32 * size, 1.08 * size, 0.34 * size);
     model.add(weapon);
 
+    let wingL = null, wingR = null;
     if (def.flight) {
       const wingMat = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.35), roughness: 0.5, transparent: true, opacity: 0.85 });
-      const wingL = new THREE.Mesh(new THREE.BoxGeometry(1.1 * size, 0.05, 0.34 * size), wingMat);
-      const wingR = wingL.clone();
+      wingL = new THREE.Mesh(new THREE.BoxGeometry(1.1 * size, 0.05, 0.34 * size), wingMat);
+      wingR = wingL.clone();
       wingL.position.set(-0.75 * size, 1.25 * size, -0.1);
       wingR.position.set(0.75 * size, 1.25 * size, -0.1);
       wingL.rotation.z = 0.2; wingR.rotation.z = -0.2;
@@ -443,7 +444,7 @@ export class WorldView {
       group.add(squadMarker);
     }
 
-    group.userData = { entity: e, model, body, head, legL, legR, armL, armR, weapon, ring, hover, bar, squadMarker, baseY: 0, downed: false, size, isPlayer };
+    group.userData = { entity: e, model, body, head, legL, legR, armL, armR, wingL, wingR, weapon, ring, hover, bar, squadMarker, baseY: 0, downed: false, size, isPlayer };
     return group;
   }
 
@@ -546,6 +547,14 @@ export class WorldView {
         ud.body.position.y = 1.0 * ud.size;
       }
       const h = e.get('health');
+      const parts = h?.parts || {};
+      const lost = (k) => !!(parts[k] && (parts[k].disabled || parts[k].hp <= 0));
+      ud.armL.visible = !lost('handL');
+      ud.armR.visible = !lost('handR');
+      ud.legL.visible = !lost('legL');
+      ud.legR.visible = !lost('legR');
+      if (ud.wingL) ud.wingL.visible = !lost('wingL');
+      if (ud.wingR) ud.wingR.visible = !lost('wingR');
       const downed = !!h?.downed;
       if (downed !== ud.downed) {
         ud.downed = downed;

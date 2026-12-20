@@ -49,7 +49,7 @@ export function choosePart(world, target, opts = {}) {
 
 export function addWound(world, entity, part, amount, type, opts = {}) {
   const med = entity.get('medical');
-  if (!med) return;
+  if (!med || !Number.isFinite(amount)) return;
   const table = world.config.medical.wounds;
   const choices = WOUND_FOR_TYPE[type] || ['bullet'];
   let kind;
@@ -86,7 +86,7 @@ export function applySuppression(world, target, amount) {
 }
 
 export function applyDamage(world, target, amount, type = 'physical', source = null, opts = {}) {
-  if (!target || !target.alive || amount <= 0) return { killed: false, damage: 0 };
+  if (!target || !target.alive || !Number.isFinite(amount) || amount <= 0) return { killed: false, damage: 0 };
   const health = target.get('health');
   const unit = target.get('unit');
   if (!health || !unit) return { killed: false, damage: 0 };
@@ -173,6 +173,7 @@ export function downEntity(world, target, source = null, reason = '失血') {
   const tr = target.get('transform');
   if (tr) { tr.vx = 0; tr.vz = 0; }
   world.eventBus.emit('downed', { entity: target, source, reason });
+  if (target.isPlayer()) world.notify(`${target.get('team')?.name || '克隆体'} 倒地：${reason}`, 'bad');
   const med = target.get('medical');
   if (med) med.downed = true;
 }

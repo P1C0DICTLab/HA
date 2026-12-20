@@ -27,6 +27,10 @@ function updateCombat(world, entity, dt) {
     w.state = 'idle';
     return;
   }
+  if (entity.get('medical')?.canFight === false) {
+    ai.trigger = false;
+    return;
+  }
 
   if (w.state === 'reloading') {
     w.reloadTimer -= dt;

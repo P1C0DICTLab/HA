@@ -17,24 +17,7 @@ export function missionUpdate(world, dt) {
 
 function updateEnvironment(world, s, dt) {
   const env = s.environment;
-  if (env.oxygen < 0.35) {
-    for (const e of world.queryTeam('player')) {
-      const h = e.get('health');
-      const med = e.get('medical');
-      const ai = e.get('ai');
-      if (!h || !med || !ai) continue;
-      if (h.armor?.sealed) continue;
-      med.stamina = clamp(med.stamina - 4 * dt, 0, 100);
-      if (med.stamina <= 0) {
-        h.total = Math.max(0, h.total - (world.config.sim.environment.hypoxiaDamage || 1.8) * dt);
-        med.BL = Math.max(0, med.BL - 0.008 * dt);
-        if (!ai.hypoxiaNotified) {
-          ai.hypoxiaNotified = true;
-          world.notify(`${e.get('team').name} 缺氧：需要密封护甲`, 'bad');
-        }
-      }
-    }
-  }
+  // 缺氧的体力/血容损失由 MedicalSystem 统一处理，避免重复扣减。
   if (env.temperature < -20) {
     for (const e of world.queryTeam('player')) {
       const med = e.get('medical');

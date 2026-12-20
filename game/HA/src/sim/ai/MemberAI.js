@@ -168,7 +168,17 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
     case 'attack':
     case 'focus':
       return false;
-    case 'move':
+    case 'move': {
+      const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
+      if (!near) {
+        ensureMove(world, entity, order.x, order.z);
+        ai.trigger = false;
+        return true;
+      }
+      // 到达目的地后可以原地还击，但不会为了追击离开
+      if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
+      return true;
+    }
     case 'attackMove': {
       const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
       if (target && los && dist <= (activeWeapon(entity)?.def.range || 300)) {

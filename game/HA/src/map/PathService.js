@@ -156,8 +156,8 @@ export class PathService {
         }
       }
     }
-    // 失败：退化为直线（移动系统会尝试滑动）
-    return [{ x: goal.x, z: goal.z }];
+    // 无路可走时返回 null，避免把不可达目标误判为可达
+    return null;
   }
 
   lineWalkable(x1, z1, x2, z2) {

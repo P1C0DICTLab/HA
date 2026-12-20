@@ -453,10 +453,18 @@ export class App {
   }
 
   stopSelected() {
+    const squads = new Set();
     for (const e of this.selectedUnits()) {
       const ai = e.get('ai');
-      if (ai) { ai.moveTarget = null; ai.path = null; ai.pathIndex = 0; ai.trigger = false; }
+      const t = e.get('team');
+      if (t) squads.add(t.squadId);
+      if (ai) {
+        ai.order = null; ai.orderType = null;
+        ai.moveTarget = null; ai.path = null; ai.pathIndex = 0; ai.pathGoal = null;
+        ai.trigger = false; ai.coverPoint = null;
+      }
     }
+    for (const sid of squads) this.world.squadOrders.delete(sid);
     this.ui.toast('停止', 'info');
   }
 
@@ -511,19 +519,24 @@ export class App {
     const part = med.wounds.find(w => !w.bandaged)?.part || null;
     const r = startTreatment(this.world, e, item, part);
     this.ui.toast(r.ok ? `使用 ${item}` : (r.reason || '无法使用'), r.ok ? 'good' : 'warn');
+    if (r.ok) this.hud?.refreshUnitPanel();
   }
 
   switchWeapon(slot) {
     const units = this.selectedUnits();
     if (units.length !== 1) return;
-    if (switchWeapon(this.world, units[0], slot)) this.ui.toast('切换武器', 'info');
+    if (switchWeapon(this.world, units[0], slot)) { this.ui.toast('切换武器', 'info'); this.hud?.refreshUnitPanel(); }
     else this.ui.toast('没有可用武器', 'warn');
   }
 
   // --------------------------------------------------------------- selection
   selectEntity(e, additive = false) {
-    if (!additive) this.selected.clear();
-    if (this.selected.has(e)) this.selected.delete(e); else this.selected.add(e);
+    if (additive) {
+      if (this.selected.has(e)) this.selected.delete(e); else this.selected.add(e);
+    } else {
+      this.selected.clear();
+      this.selected.add(e);
+    }
     if (this.view) this.view.setSelection(this.selected);
   }
 

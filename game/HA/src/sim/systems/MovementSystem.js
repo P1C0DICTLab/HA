@@ -12,26 +12,28 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
   if (map.isBlocked(x, z) || map.isDeepWater(x, z)) {
     goal = world.pathService.findNearbyOpen(x, z, 10);
   }
-  ai.moveTarget = { x: goal.x, z: goal.z };
-  ai.path = null;
-  ai.pathIndex = 0;
-  ai.pathGoal = { x: goal.x, z: goal.z };
-  ai.stuck = 0;
-  if (opts.direct) return;
+  const apply = (path) => {
+    ai.moveTarget = { x: goal.x, z: goal.z };
+    ai.path = path;
+    ai.pathIndex = 0;
+    ai.pathGoal = { x: goal.x, z: goal.z };
+    ai.stuck = 0;
+    return true;
+  };
+  if (opts.direct) return apply([{ x: goal.x, z: goal.z }]);
   // 视线可达时直接走，避免每单位每次巡逻都跑 A*
   if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z)) {
-    ai.path = [{ x: goal.x, z: goal.z }];
-    ai.pathIndex = 0;
-    return;
+    return apply([{ x: goal.x, z: goal.z }]);
   }
   const path = world.pathService.findPath(tr, goal, {
     flight: !!def.flight,
     maxNodes: opts.maxNodes || 20000
   });
-  if (path && path.length) {
-    ai.path = path;
-    ai.pathIndex = 0;
-  }
+  if (path && path.length) return apply(path);
+  ai.moveTarget = null;
+  ai.path = null;
+  ai.pathGoal = null;
+  return false;
 }
 
 export function stopMovement(entity) {
@@ -153,6 +155,9 @@ export function movementUpdate(world, dt) {
     if (e.get('health').armor?.speedMul) speed *= e.get('health').armor.speedMul;
     const depth = world.mapService.waterDepth(tr.x, tr.z);
     if (depth > 0.15) speed *= sim.waterSpeed;
+    if (world.mapService.isRoad(tr.x, tr.z)) speed *= 1.12;
+    if (world.mapService.isField(tr.x, tr.z)) speed *= 0.88;
+    if (world.mapService.isSwamp(tr.x, tr.z)) speed *= 0.62;
     const slope = world.mapService.slopeAt(tr.x, tr.z);
     speed *= 1 - Math.min(0.45, slope * sim.slopeSlow);
     const env = world.session?.environment || {};

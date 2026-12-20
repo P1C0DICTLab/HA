@@ -170,7 +170,7 @@ function maybeCallArtillery(world, squadId, alive, radio, threats) {
   world.artillery.cooldown = Math.max(20, cfg.cooldown * (1 - upgrade * 0.15));
   world.artillery.missions.push({
     x: center.x, z: center.z, delay: cfg.delay, shells, interval: 0.8,
-    spread: cfg.spread, faction: 'player',
+    spread: cfg.spread, faction: 'player', ownerId: radio.id,
     blast: { damage: cfg.damage, R: cfg.R, radius: cfg.radius, damageType: 'impact', suppression: 70 }
   });
   world._lastAIArtillery = world.time;

@@ -168,8 +168,14 @@ export function buildMission(data, mission, deployment, campaign) {
       if (map.outposts.length > 1 && Math.hypot(op.x - insertion.x, op.z - insertion.z) < 150) {
         op = map.outposts.slice().sort((a, b) => Math.hypot(b.x - insertion.x, b.z - insertion.z) - Math.hypot(a.x - insertion.x, a.z - insertion.z))[0];
       }
-      const x = op.x + world.rng.range(-14, 14);
-      const z = op.z + world.rng.range(-14, 14);
+      let x = op.x + world.rng.range(-14, 14);
+      let z = op.z + world.rng.range(-14, 14);
+      if (map.isBlocked(x, z) || map.isWater(x, z) || !reachable({ x, z }, 10)) {
+        for (let k = 0; k < 8; k++) {
+          const q = map.findOpenPoint(world.rng, 50);
+          if (!map.isBlocked(q.x, q.z) && !map.isWater(q.x, q.z) && reachable(q, 10)) { x = q.x; z = q.z; break; }
+        }
+      }
       const zone = spawnZone(world, def.type, x, z, def.radius || 40, {
         label: def.label, active: true, hold: def.seconds || 0, objectId: def.id
       });

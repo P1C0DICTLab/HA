@@ -94,7 +94,7 @@ export function explosionUpdate(world, dt) {
       const tx = m.x + Math.cos(ang) * r, tz = m.z + Math.sin(ang) * r;
       world.projectiles.push({
         kind: 'artillery', x: tx, y: world.mapService.getHeightAt(tx, tz) + 140, z: tz,
-        vx: 0, vy: -90, vz: 0, blast: m.blast, ownerId: null,
+        vx: 0, vy: -90, vz: 0, blast: m.blast, ownerId: m.ownerId || null,
         ownerFaction: m.faction || 'player', life: 10, fuse: 10, trail: false
       });
       m.delay = m.interval || 0.7;

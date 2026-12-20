@@ -113,7 +113,17 @@ export function throwExplosive(world, entity, itemName, tx, tz) {
   });
   for (const e of world.query(q => q.get('team')?.faction !== ownerFaction)) {
     const et = e.get('transform');
-    if (et && dist2(et.x, et.z, tx, tz) < 18) barkIf(world, e, 'grenade', 6, { x: tx, z: tz });
+    if (!et || dist2(et.x, et.z, tx, tz) >= 18) continue;
+    world.addObservation({
+      source: e.id, sourceFaction: e.get('team').faction,
+      target: null, targetType: 'thrown',
+      position: { x: tx, y: world.mapService.getHeightAt(tx, tz), z: tz },
+      type: 'thrown', timestamp: world.time, confidence: 1
+    });
+    const ai = e.get('ai');
+    if (ai) { ai.alert = Math.max(ai.alert, 0.8); ai.suspectedPos = { x: tx, z: tz }; }
+    barkIf(world, e, 'grenade', 6, { x: tx, z: tz });
+    if (e.get('team').faction === 'player') world.notify('发现敌方投掷物！', 'warn');
   }
   return { ok: true };
 }

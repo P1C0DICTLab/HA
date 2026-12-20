@@ -152,6 +152,7 @@ export function startTreatment(world, entity, itemName, partKey = null, targetEn
   if (!med || !inv) return { ok: false, reason: '无法治疗' };
   const def = world.config.medical.treatments[itemName];
   if (!def) return { ok: false, reason: '没有该医疗物品' };
+  if (!Number.isFinite(med.treatTimer)) med.treatTimer = 0;
   if ((inv.items[itemName] || 0) <= 0) return { ok: false, reason: `没有${itemName}` };
   if ((med.cooldowns[itemName] || 0) > 0) return { ok: false, reason: `${itemName} 冷却中` };
   if (med.treatTimer > 0) return { ok: false, reason: '正在治疗' };
@@ -160,11 +161,12 @@ export function startTreatment(world, entity, itemName, partKey = null, targetEn
   if (!tmed) return { ok: false, reason: '目标无法治疗' };
   if (target === entity && target.get('health')?.downed) return { ok: false, reason: '倒地状态无法自救' };
   if (def.maxAp !== undefined && tmed.AP > def.maxAp) return { ok: false, reason: 'AP 因子过高，无法使用' };
+  const systemic = !!def.stopMul || (!!def.stopAdd && !!def.duration);
   const wound = def.applies ? (partKey
     ? tmed.wounds.find(w => w.part === partKey)
     : tmed.wounds.find(w => !w.bandaged)) : null;
-  if (def.applies && !wound) return { ok: false, reason: '没有需要处理的创口' };
-  if (def.applies && wound?.bandaged) return { ok: false, reason: '该创口已经处理' };
+  if (def.applies && !wound && !systemic) return { ok: false, reason: '没有需要处理的创口' };
+  if (wound?.bandaged) return { ok: false, reason: '该创口已经处理' };
   if (wound?.large && !def.applies.includes('large')) return { ok: false, reason: '该物品对大创口无效' };
   const useTime = def.useTime * (1 - clamp(med.skill || 0, 0, 1) * 0.3);
   med.treatTimer = useTime;

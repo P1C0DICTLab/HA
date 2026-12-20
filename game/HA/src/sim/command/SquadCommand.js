@@ -49,6 +49,7 @@ export function issueMove(world, entities, x, z, type = 'move') {
     const order = { type, x, z, issuedAt: world.time };
     world.squadOrders.set(sid, order);
     const positions = formationPositions(world, units, x, z);
+    let moving = 0;
     for (const p of positions) {
       const ai = p.unit.get('ai');
       if (!ai) continue;
@@ -58,8 +59,13 @@ export function issueMove(world, entities, x, z, type = 'move') {
       ai.targetVisible = false;
       ai.stance = 'stand';
       ai.sprint = type === 'retreat';
-      setMoveTarget(world, p.unit, p.x, p.z);
+      if (setMoveTarget(world, p.unit, p.x, p.z)) moving++;
       if (type === 'retreat') ai.trigger = false;
+    }
+    if (moving === 0) {
+      world.squadOrders.delete(sid);
+      world.notify(`小队 ${sid} 的目标不可达`, 'warn');
+      continue;
     }
     accepted++;
     const lead = units.find(u => u.get('unit')?.def?.role === 'radio') || units[0];
@@ -221,7 +227,7 @@ export function requestArtillery(world, x, z) {
   world.artillery.cooldown = Math.max(20, cfg.cooldown * (1 - upgrade * 0.15));
   world.artillery.missions.push({
     x, z, delay: cfg.delay, shells, interval: 0.75,
-    spread: cfg.spread, faction: 'player',
+    spread: cfg.spread, faction: 'player', ownerId: radio.id,
     blast: { damage: cfg.damage, R: cfg.R, radius: cfg.radius, damageType: 'impact', suppression: 70 }
   });
   world.notify(`炮击请求已发出，${Math.round(cfg.delay)} 秒后弹着`, 'good');

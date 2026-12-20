@@ -69,6 +69,12 @@ export class Campaign {
       s.completed = s.completed || [];
       s.upgrades = s.upgrades || {};
       s.roster = s.roster || [];
+      for (const c of s.roster) {
+        c.equipment = c.equipment || {};
+        c.equipment.ammo = c.equipment.ammo || {};
+        c.equipment.items = c.equipment.items || {};
+        c.wounds = c.wounds || {};
+      }
       s.nextCloneId = s.nextCloneId || (s.roster.length + 1);
       s.nextContractId = s.nextContractId || 1;
       return s;
@@ -119,7 +125,8 @@ export class Campaign {
     const price = this.data.economy.weaponPrices[name];
     if (price === undefined) return { ok: false, reason: '不可购买' };
     const clone = cloneId ? this.getClone(cloneId) : null;
-    if (clone && this.data.units[clone.type]?.canUseGuns === false) return { ok: false, reason: '该型号无法使用常规枪械' };
+    if (!clone) return { ok: false, reason: '请先选择克隆体' };
+    if (this.data.units[clone.type]?.canUseGuns === false) return { ok: false, reason: '该型号无法使用常规枪械' };
     if (this.state.money < price) return { ok: false, reason: '资金不足' };
     this.state.money -= price;
     if (clone) {
@@ -152,11 +159,8 @@ export class Campaign {
     const cost = Math.ceil(def.price * count);
     if (this.state.money < cost) return { ok: false, reason: '资金不足' };
     const clone = cloneId ? this.getClone(cloneId) : null;
-    if (clone) {
-      clone.equipment.ammo[ammoName] = (clone.equipment.ammo[ammoName] || 0) + count;
-    } else {
-      this.state.armory.ammo[ammoName] = (this.state.armory.ammo[ammoName] || 0) + count;
-    }
+    if (!clone) return { ok: false, reason: '请先选择克隆体' };
+    clone.equipment.ammo[ammoName] = (clone.equipment.ammo[ammoName] || 0) + count;
     this.state.money -= cost;
     this.save();
     return { ok: true };
@@ -168,8 +172,8 @@ export class Campaign {
     const cost = Math.ceil(def.price * count);
     if (this.state.money < cost) return { ok: false, reason: '资金不足' };
     const clone = cloneId ? this.getClone(cloneId) : null;
-    if (clone) clone.equipment.items[itemName] = (clone.equipment.items[itemName] || 0) + count;
-    else this.state.armory.items[itemName] = (this.state.armory.items[itemName] || 0) + count;
+    if (!clone) return { ok: false, reason: '请先选择克隆体' };
+    clone.equipment.items[itemName] = (clone.equipment.items[itemName] || 0) + count;
     this.state.money -= cost;
     this.save();
     return { ok: true };

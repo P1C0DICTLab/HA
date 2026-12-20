@@ -41,8 +41,7 @@ export class UI {
   }
 
   bindBack(fn) {
-    const b = this.root.querySelector('[data-back]');
-    if (b) b.onclick = fn;
+    this.root.querySelectorAll('[data-back]').forEach(b => { b.onclick = fn; });
   }
 
   money() {
@@ -179,6 +178,8 @@ export class UI {
     }
     this.deployment.mission = mission;
     this.deployment.maxSquads = maxSquads;
+    const readyIds = new Set(this.campaign.readyRoster().map(c => c.id));
+    for (const sq of this.deployment.squads) sq.units = sq.units.filter(u => readyIds.has(u.rosterId));
     this.ensurePreview(mission);
     this.renderDeployment();
   }
@@ -625,13 +626,16 @@ export class UI {
     const total = dep.squads.reduce((s, q) => s + q.units.length, 0);
     if (!total) return;
     const mission = dep.mission;
+    const squads = dep.squads.filter(s => s.units.length).map(s => ({
+      id: s.id,
+      units: s.units.filter(u => this.campaign.getClone(u.rosterId))
+        .map(u => ({ rosterId: u.rosterId, loadout: this.campaign.getClone(u.rosterId).equipment }))
+    })).filter(s => s.units.length);
+    if (!squads.length) { this.toast('没有可部署的克隆体', 'warn'); return; }
     const payload = {
       insertionIndex: dep.insertionIndex,
       extractionIndex: dep.extractionIndex,
-      squads: dep.squads.filter(s => s.units.length).map(s => ({
-        id: s.id,
-        units: s.units.map(u => ({ rosterId: u.rosterId, loadout: this.campaign.getClone(u.rosterId)?.equipment }))
-      }))
+      squads
     };
     this.clear();
     this.app.startMission(mission, payload);
@@ -645,9 +649,9 @@ export class UI {
       ['explosives', '爆炸物'], ['clones', '克隆体'], ['upgrades', '升级']
     ];
     const ready = this.campaign.readyRoster();
-    if (this.shopCloneId === null || this.shopCloneId === undefined || (this.shopCloneId && !this.campaign.getClone(this.shopCloneId))) this.shopCloneId = ready[0]?.id || '';
-    const targetOptions = `<option value="" ${this.shopCloneId === '' ? 'selected' : ''}>军械库（不指定克隆体）</option>` +
-      this.campaign.roster.map(c => `<option value="${c.id}" ${this.shopCloneId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(this.data.units[c.type].label)}</option>`).join('');
+    if (!this.shopCloneId || !this.campaign.getClone(this.shopCloneId)) this.shopCloneId = ready[0]?.id || this.campaign.roster[0]?.id || '';
+    const targetOptions = this.campaign.roster.map(c => `<option value="${c.id}" ${this.shopCloneId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(this.data.units[c.type].label)}</option>`).join('') ||
+      '<option value="">兵营为空，请先招募克隆体</option>';
     let body = '';
     const card = (title, stats, price, action, disabled = false) => `
       <div class="panel shop-card">
