@@ -29,6 +29,8 @@ export function perceptionUpdate(world, dt) {
     }
 
     const ranges = effectiveRanges(world, u, sim.visionRanges, sand);
+    // 失联小队不向母舰回传实时位置与视野；成员仍可自主观察/交战。
+    const linked = team.faction !== 'player' || world.squadHasLink(team.squadId);
     let saw = false;
     for (const o of all) {
       if (o === u) continue;
@@ -48,8 +50,8 @@ export function perceptionUpdate(world, dt) {
         position: { x: otr.x, y: otr.y, z: otr.z },
         yaw: otr.yaw, type: 'enemy', timestamp: world.time, confidence: 1
       };
-      world.addObservation(obs);
-      if (team.faction === 'player') {
+      if (linked) world.addObservation(obs);
+      if (team.faction === 'player' && linked) {
         const pk = world.playerKnowledge.get(o.id);
         if (!pk || pk.time < world.time - 3) barkIf(world, u, 'contact', 14, { x: otr.x, z: otr.z, target: o.get('unit')?.def?.label });
         world.playerKnowledge.set(o.id, {
