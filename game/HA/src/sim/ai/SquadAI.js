@@ -4,6 +4,7 @@ import { recentTargets, threatsForSquad } from '../systems/DataLineSystem.js';
 import { ammoState } from './MemberAI.js';
 import { bark } from '../Bark.js';
 import { setMoveTarget } from '../systems/MovementSystem.js';
+import { cancelSquadQueue } from '../command/SquadCommand.js';
 
 export function squadAIUpdate(world, dt) {
   installMoraleHook(world);
@@ -34,20 +35,33 @@ function updatePlayerSquad(world, squadId, members, dt) {
     world.squadOrders.delete(squadId);
     return;
   }
-  const radio = alive.find(e => e.get('unit')?.def?.radio);
-  const commander = alive.find(e => e.get('unit')?.def?.role === 'commander');
+  const receiver = world.squadReceiver(squadId);
+  const radio = receiver?.entity || null;
+  const commander = world.squadCommander(squadId);
+  const captain = world.squadCaptain(squadId);
   const order = world.squadOrders.get(squadId);
+
+  if (captain) {
+    if (!world._captainSeen) world._captainSeen = {};
+    if (world._captainSeen[squadId] && world._captainSeen[squadId] !== captain.id) {
+      world.notify(`小队 ${squadId} 队长由 ${captain.get('team')?.name || '成员'} 接替`, 'warn');
+    }
+    world._captainSeen[squadId] = captain.id;
+  }
 
   if (radio) {
     if (!world._radioSeen) world._radioSeen = {};
     world._radioSeen[squadId] = true;
+    if (world._radioLostNotified) world._radioLostNotified[squadId] = false;
+    for (const m of alive) if (m.get('ai').autonomous) m.get('ai').autonomous = false;
   } else {
     if (order) world.squadOrders.delete(squadId);
+    cancelSquadQueue(world, squadId);
     if (world._radioSeen?.[squadId]) {
       if (!world._radioLostNotified) world._radioLostNotified = {};
       if (!world._radioLostNotified[squadId]) {
         world._radioLostNotified[squadId] = true;
-        world.notify(`小队 ${squadId} 的 IRI-4 阵亡：失去指挥链路，转入自主作战`, 'bad');
+        world.notify(`小队 ${squadId} 失去通讯链路：转入自主作战`, 'bad');
       }
     }
     for (const m of alive) m.get('ai').autonomous = true;
@@ -59,7 +73,7 @@ function updatePlayerSquad(world, squadId, members, dt) {
     if (!world._commanderLostNotified) world._commanderLostNotified = {};
     if (!world._commanderLostNotified[squadId]) {
       world._commanderLostNotified[squadId] = true;
-      world.notify(`小队 ${squadId} 的 IRI-3 阵亡：目标分配失效`, 'warn');
+      world.notify(`小队 ${squadId} 的精英阵亡：目标分配失效`, 'warn');
     }
   }
 
@@ -146,6 +160,7 @@ function updateEnemySquad(world, squadId, members, dt) {
 }
 
 function maybeCallArtillery(world, squadId, alive, radio, threats) {
+  if (radio?.get('unit')?.def?.role !== 'radio') return;
   if (!threats.length || world.time < 15) return;
   const avgSupp = alive.reduce((n, e) => n + (e.get('ai').suppression || 0), 0) / alive.length;
   if (avgSupp < 18 && threats.length < 3) return;
@@ -174,7 +189,7 @@ function maybeCallArtillery(world, squadId, alive, radio, threats) {
     blast: { damage: cfg.damage, R: cfg.R, radius: cfg.radius, damageType: 'impact', suppression: 70 }
   });
   world._lastAIArtillery = world.time;
-  world.notify(`IRI-4 自动呼叫炮火：${shells} 发，${Math.round(cfg.delay)} 秒后弹着`, 'good');
+  world.notify(`腐化接收者自动呼叫炮火：${shells} 发，${Math.round(cfg.delay)} 秒后弹着`, 'good');
   bark(world, radio, 'artillery', { x: center.x, z: center.z });
 }
 

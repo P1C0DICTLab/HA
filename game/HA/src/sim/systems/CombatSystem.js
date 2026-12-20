@@ -22,6 +22,9 @@ function updateCombat(world, entity, dt) {
   if (!w || !ai || !tr) return;
 
   w.cooldown = Math.max(0, w.cooldown - dt);
+  if (w.def.builtin && w.def.energyRegen) {
+    w.energy = Math.min(w.def.energyMax ?? 100, (w.energy ?? 0) + w.def.energyRegen * dt);
+  }
   if (health?.downed || health?.empStun > 0 || ai.treating) {
     ai.trigger = false;
     w.state = 'idle';
@@ -52,7 +55,12 @@ function updateCombat(world, entity, dt) {
     if (!switchWeapon(world, entity)) { ai.noAmmo = true; ai.trigger = false; }
     return;
   }
-  if (w.mag <= 0) {
+  if (w.def.builtin && (w.energy ?? 0) <= 0) {
+    ai.trigger = false;
+    ai.noAmmo = true;
+    return;
+  }
+  if (!w.def.builtin && w.mag <= 0) {
     if (!startReload(world, entity)) {
       if (!switchWeapon(world, entity)) {
         ai.noAmmo = true;
@@ -184,7 +192,10 @@ function fireOnce(world, entity, target, w) {
   const ai = entity.get('ai');
   if (!tr || !tt) return;
   if (!def.builtin && w.mag <= 0) return;
-  if (!def.builtin) {
+  if (def.builtin) {
+    if ((w.energy ?? 0) < (def.energyCost ?? 0)) return;
+    w.energy -= def.energyCost ?? 0;
+  } else {
     w.mag--;
     w.durability -= 1 + (def.class === 'mg' ? 0.5 : 0);
     if (w.durability <= 0) {
@@ -220,11 +231,17 @@ function fireOnce(world, entity, target, w) {
   const pellets = def.pellets || 1;
   let hits = 0;
   const chance = hitChance(world, entity, target, w, dist);
+  let damage = def.damage;
+  if (def.builtin && def.requiresCatalyst) {
+    const hasCatalyst = (entity.get('inventory')?.items?.['催化剂'] || 0) > 0;
+    w.catalyst = hasCatalyst;
+    damage *= hasCatalyst ? (def.catalystDamage ?? 1) : (def.noCatalystDamage ?? 0.5);
+  }
   for (let i = 0; i < pellets; i++) {
     if (world.rng.next() < chance) {
       hits++;
       world.stats.hits++;
-      applyDamage(world, target, def.damage, def.damageType, entity, {
+      applyDamage(world, target, damage, def.damageType, entity, {
         part: ai.aimPart || null,
         armorPierce: def.penetration || 1
       });
@@ -258,7 +275,12 @@ function fireOnce(world, entity, target, w) {
   });
   emitGunshot(world, entity, def);
   if (hits > 0) barkIf(world, entity, 'engage', 18);
-  if (w.mag <= 0) {
+  if (w.def.builtin && (w.energy ?? 0) <= 0) {
+    ai.trigger = false;
+    ai.noAmmo = true;
+    return;
+  }
+  if (!w.def.builtin && w.mag <= 0) {
     if (!startReload(world, entity)) {
       if (!switchWeapon(world, entity)) ai.noAmmo = true;
     }
@@ -348,6 +370,7 @@ export function weaponAmmoSummary(entity) {
   if (!w) return '';
   const aw = activeWeapon(entity);
   if (!aw) return '无武器';
-  const reserve = aw.def.builtin ? '∞' : (inv?.ammo?.[aw.def.ammo] || 0);
+  if (aw.def.builtin) return `${aw.def.name} 电量 ${Math.round(aw.energy ?? 0)}%${aw.catalyst ? ' · 催化' : ''}`;
+  const reserve = inv?.ammo?.[aw.def.ammo] || 0;
   return `${aw.def.name} ${aw.mag}/${reserve}`;
 }

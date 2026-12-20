@@ -62,10 +62,7 @@ function updateMedical(world, entity, med, health, dt) {
   // 止血只能抵消失血，不能凭空补充血容
   med.BL = clamp(med.BL - Math.max(0, loss - stop) * dt, 0, med.B * 1.5);
 
-  const PO = med.BL * med.PBC;
-  if (PO < 1.2 * med.B && med.PBC < 1.2) med.PBC += C.pbcGain * dt;
-  if (med.PBC < 1.0) med.PBC += C.pbcGain * dt;
-  if (PO > 1.05 * med.B && med.PBC > 1.05) med.PBC -= C.pbcDecay * dt;
+  // GDD V1.0：浓度与血容量纲待复核，暂不启用自动浓度变化；只由注射物品改变 PBC。
   med.PBC = clamp(med.PBC, 0.5, 1.6);
   med.PO = med.BL * med.PBC;
 

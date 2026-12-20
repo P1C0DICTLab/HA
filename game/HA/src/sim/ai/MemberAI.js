@@ -26,8 +26,9 @@ export function memberAI(world, entity, dt) {
   if (ai.directControl) return;
 
   const isPlayer = entity.get('team').faction === 'player';
-  const order = ai.order || (isPlayer ? world.squadOrders.get(entity.get('team').squadId) : null);
-  const radioOK = !isPlayer || world.squadHasRadio(entity.get('team').squadId);
+  const rawOrder = ai.order || (isPlayer ? world.squadOrders.get(entity.get('team').squadId) : null);
+  const order = rawOrder && world.time >= (rawOrder.arriveAt || 0) ? rawOrder : null;
+  const radioOK = !isPlayer || world.squadHasLink(entity.get('team').squadId);
 
   if (ai.treating) { ai.trigger = false; return; }
 
@@ -501,6 +502,16 @@ function updateMorale(world, entity, ai, dt) {
   if (commander && commander !== entity) {
     const ct = commander.get('transform'), tr = entity.get('transform');
     if (ct && tr && dist2(ct.x, ct.z, tr.x, tr.z) < 60) delta += cfg.leaderAura * dt;
+  }
+  if ((world.session?.environment?.temperature ?? 0) < -20) {
+    const tr = entity.get('transform');
+    const guarded = world.queryTeam('player').some(g => {
+      const c = g.get('unit')?.def?.comms;
+      if (!c?.coldGuard || g === entity || g.get('health')?.downed) return false;
+      const gt = g.get('transform');
+      return gt && tr && dist2(tr.x, tr.z, gt.x, gt.z) <= c.coldGuard * c.coldGuard;
+    });
+    if (!guarded) delta -= 0.25 * dt;
   }
   ai.morale = clamp(ai.morale + delta, 0, 100);
   if (ai.morale > cfg.rallyThreshold) ai.moraleState = 'steady';

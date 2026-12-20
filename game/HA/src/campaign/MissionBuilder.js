@@ -35,7 +35,8 @@ export function buildMission(data, mission, deployment, campaign) {
     temperature: mission.environment?.temperature ?? 18,
     wind: mission.environment?.wind ?? 3,
     night: mission.map.biome === 'night',
-    biome: mission.map.biome
+    biome: mission.map.biome,
+    interference: mission.environment?.interference || 0
   };
 
   const session = {
@@ -44,6 +45,7 @@ export function buildMission(data, mission, deployment, campaign) {
     extractionPoint: { x: extraction.x, z: extraction.z },
     extractionRadius: mission.extraction?.radius || 30,
     extractionHold: mission.extraction?.hold || 5,
+    extractionAntiAir: !!mission.extraction?.antiAir,
     extractionUnlocked: false,
     extractionZoneId: null,
     extractionTimers: new Map(),
@@ -69,6 +71,8 @@ export function buildMission(data, mission, deployment, campaign) {
 
   // ---- 玩家 ----
   const squads = deployment?.squads || autoSquads(campaign, data, mission, upgrades);
+  const deployedIds = new Set(squads.flatMap(sq => sq.units.map(u => u.rosterId)));
+  session.reserve = (campaign?.readyRoster?.() || []).filter(c => !deployedIds.has(c.id)).map(c => c.id);
   let spawnIndex = 0;
   const allUnits = [];
   for (const sq of squads) {
@@ -101,6 +105,7 @@ export function buildMission(data, mission, deployment, campaign) {
       e.get('ai').home = { x, z };
       e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04 + (upgrades.marksmanship || 0) * 0.04);
       session.playerUnitIds.add(e.id);
+      if (!world.squadCaptains.has(sq.id) || sq.captainId === clone.id) world.squadCaptains.set(sq.id, e.id);
       allUnits.push(e);
       spawnIndex++;
     }
@@ -187,7 +192,7 @@ export function buildMission(data, mission, deployment, campaign) {
       obj.target = def.target || 'HVT';
       if (hvtEntity && obj.target === 'HVT') obj.targetEntityId = hvtEntity.id;
     }
-    if (def.type === 'loot') obj.count = def.count || 3;
+    if (def.type === 'loot') { obj.count = def.count || 3; obj.item = def.item || null; obj.requiresExtraction = !!def.item; }
     if (def.type === 'survive') obj.seconds = def.seconds || 120;
     objectives.push(obj);
   }
@@ -200,6 +205,7 @@ export function buildMission(data, mission, deployment, campaign) {
     const p = map.findOpenPoint(world.rng, 60);
     lootSpots.push({ x: p.x, z: p.z, outpostId: null });
   }
+  const lootObjective = objectives.find(o => o.type === 'loot' && o.item);
   for (let i = 0; i < lootSpots.length; i++) {
     const sp = lootSpots[i];
     let p = map.pathService.findNearbyOpen(sp.x, sp.z, 24);
@@ -210,9 +216,14 @@ export function buildMission(data, mission, deployment, campaign) {
         if (reachable(q, 10)) { p = q; break; }
       }
     }
-    const money = world.rng.int(30, 95);
+    const money = i === 0 && lootObjective ? 0 : world.rng.int(30, 95);
     const items = rollLootItems(world, data);
-    const crate = spawnCrate(world, p.x, p.z, { money, items, kind: 'supply', value: money + itemsValue(data, items) });
+    if (i === 0 && lootObjective) items[lootObjective.item] = (items[lootObjective.item] || 0) + 1;
+    const crate = spawnCrate(world, p.x, p.z, {
+      money, items,
+      kind: i === 0 && lootObjective ? 'objective' : 'supply',
+      value: money + itemsValue(data, items)
+    });
     session.crates.push(crate.id);
   }
 
@@ -245,11 +256,16 @@ export function buildMission(data, mission, deployment, campaign) {
     }
   });
 
-  world.eventBus.on('lootPicked', () => {
+  world.eventBus.on('lootPicked', (ev) => {
     for (const obj of session.objectives) {
       if (obj.type === 'loot' && !obj.done) {
+        if (obj.item && !(ev?.loot?.items?.[obj.item] > 0)) continue;
         obj.progress++;
-        if (obj.progress >= obj.count) completeObjective(world, obj);
+        if (obj.requiresExtraction) {
+          obj.holderId = ev?.entity?.get('unit')?.rosterId || null;
+          obj.holderName = ev?.entity?.get('team')?.name || '';
+          world.notify(`${obj.holderName} 取得 ${obj.item}：带回撤离点`, 'good');
+        } else if (obj.progress >= obj.count) completeObjective(world, obj);
       }
     }
   });

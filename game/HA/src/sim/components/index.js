@@ -88,6 +88,8 @@ export function createWeaponState(name, data, inventory) {
   if (!def.builtin) inventory.ammo[def.ammo] = Math.max(0, (inventory.ammo[def.ammo] || 0) - mag);
   return {
     name, def, mag, durability: def.durability, maxDurability: def.durability,
+    energy: def.builtin ? (def.energyMax ?? 100) : 0,
+    catalyst: !!(def.requiresCatalyst && (inventory.items?.['催化剂'] || 0) > 0),
     state: 'idle', reloadTimer: 0, burstLeft: 0, burstTimer: 0, interTimer: 0,
     cooldown: 0, aimTime: 0, trigger: false, shotsFired: 0, broken: false,
     lastFire: -999, mode: def.fireModes?.[0] || 'single'

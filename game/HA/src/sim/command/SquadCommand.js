@@ -2,9 +2,38 @@ import { dist2 } from '../../core/math.js';
 import { setMoveTarget, stopMovement } from '../systems/MovementSystem.js';
 import { bark } from '../Bark.js';
 
-/** 玩家指令必须经过 IRI-4 中继；失去中继的小队拒绝指令。 */
+/** 玩家指令必须经过队长或附近中继；失去链路的小队拒绝指令。 */
 export function squadHasCommand(world, squadId) {
-  return world.squadHasRadio(squadId);
+  return world.squadHasLink(squadId);
+}
+
+function applySquadOrder(world, squadId, units, order, apply) {
+  const delay = world.squadLinkDelay(squadId);
+  order.arriveAt = world.time + (Number.isFinite(delay) ? delay : 0);
+  world.squadOrders.set(squadId, order);
+  const run = () => {
+    if (!world.squadHasLink(squadId)) { world.squadOrders.delete(squadId); return; }
+    if (world.squadOrders.get(squadId) !== order) return;
+    apply();
+  };
+  if (delay <= 0.01) run();
+  else {
+    world.commandQueue.push({ squadId, at: order.arriveAt, run });
+    world.notify(`小队 ${squadId} 命令发送中：${delay.toFixed(1)} 秒`, 'info');
+  }
+}
+
+export function cancelSquadQueue(world, squadId) {
+  world.commandQueue = world.commandQueue.filter(q => q.squadId !== squadId);
+}
+
+export function commandQueueUpdate(world) {
+  for (let i = world.commandQueue.length - 1; i >= 0; i--) {
+    const q = world.commandQueue[i];
+    if (world.time < q.at) continue;
+    world.commandQueue.splice(i, 1);
+    try { q.run(); } catch (e) { console.error(e); }
+  }
 }
 
 export function groupBySquad(entities) {
@@ -47,29 +76,30 @@ export function issueMove(world, entities, x, z, type = 'move') {
       continue;
     }
     const order = { type, x, z, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
     const positions = formationPositions(world, units, x, z);
-    let moving = 0;
-    for (const p of positions) {
-      const ai = p.unit.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = type; ai.lastOrderAt = world.time;
-      ai.autonomous = false;
-      ai.targetId = type === 'attackMove' ? ai.targetId : null;
-      ai.targetVisible = false;
-      ai.stance = 'stand';
-      ai.sprint = type === 'retreat';
-      if (setMoveTarget(world, p.unit, p.x, p.z)) moving++;
-      if (type === 'retreat') ai.trigger = false;
-    }
-    if (moving === 0) {
-      world.squadOrders.delete(sid);
-      world.notify(`小队 ${sid} 的目标不可达`, 'warn');
-      continue;
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      let moving = 0;
+      for (const p of positions) {
+        const ai = p.unit.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = type; ai.lastOrderAt = world.time;
+        ai.autonomous = false;
+        ai.targetId = type === 'attackMove' ? ai.targetId : null;
+        ai.targetVisible = false;
+        ai.stance = 'stand';
+        ai.sprint = type === 'retreat';
+        if (setMoveTarget(world, p.unit, p.x, p.z)) moving++;
+        if (type === 'retreat') ai.trigger = false;
+      }
+      if (moving === 0) {
+        world.squadOrders.delete(sid);
+        world.notify(`小队 ${sid} 的目标不可达`, 'warn');
+      } else {
+        const lead = units.find(u => u.get('unit')?.def?.comms?.receiver) || units[0];
+        bark(world, lead, type === 'retreat' ? 'retreat' : 'advance', { x, z });
+      }
+    });
     accepted++;
-    const lead = units.find(u => u.get('unit')?.def?.role === 'radio') || units[0];
-    bark(world, lead, type === 'retreat' ? 'retreat' : 'advance', { x, z });
   }
   return accepted > 0;
 }
@@ -82,18 +112,19 @@ export function issueAttack(world, entities, targetId, focus = false) {
   for (const [sid, units] of groups) {
     if (!squadHasCommand(world, sid)) { deny(world, sid, units); continue; }
     const order = { type: focus ? 'focus' : 'attack', targetId, x: target.get('transform').x, z: target.get('transform').z, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
-    for (const u of units) {
-      const ai = u.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = order.type; ai.lastOrderAt = world.time;
-      ai.targetId = targetId; ai.targetPos = { x: order.x, z: order.z };
-      ai.targetVisible = false;
-      ai.autonomous = false;
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      for (const u of units) {
+        const ai = u.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = order.type; ai.lastOrderAt = world.time;
+        ai.targetId = targetId; ai.targetPos = { x: order.x, z: order.z };
+        ai.targetVisible = false;
+        ai.autonomous = false;
+      }
+      const lead = units.find(u => u.get('unit')?.def?.comms?.receiver) || units[0];
+      bark(world, lead, 'engage', { x: order.x, z: order.z, target: target.get('team')?.name });
+    });
     accepted++;
-    const lead = units.find(u => u.get('unit')?.def?.role === 'radio') || units[0];
-    bark(world, lead, 'engage', { x: order.x, z: order.z, target: target.get('team')?.name });
   }
   return accepted > 0;
 }
@@ -106,18 +137,19 @@ export function issueHold(world, entities, x = null, z = null) {
     const cx = x ?? units.reduce((s, u) => s + u.get('transform').x, 0) / units.length;
     const cz = z ?? units.reduce((s, u) => s + u.get('transform').z, 0) / units.length;
     const order = { type: 'hold', x: cx, z: cz, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
-    for (const u of units) {
-      const ai = u.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = 'hold'; ai.lastOrderAt = world.time;
-      ai.autonomous = false;
-      stopMovement(u);
-      ai.stance = 'crouch';
-      ai.holdPos = { x: u.get('transform').x, z: u.get('transform').z };
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      for (const u of units) {
+        const ai = u.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = 'hold'; ai.lastOrderAt = world.time;
+        ai.autonomous = false;
+        stopMovement(u);
+        ai.stance = 'crouch';
+        ai.holdPos = { x: u.get('transform').x, z: u.get('transform').z };
+      }
+      bark(world, units[0], 'cover', { x: cx, z: cz });
+    });
     accepted++;
-    bark(world, units[0], 'cover', { x: cx, z: cz });
   }
   return accepted > 0;
 }
@@ -130,16 +162,17 @@ export function issueCover(world, entities, x = null, z = null) {
     const cx = x ?? units.reduce((s, u) => s + u.get('transform').x, 0) / units.length;
     const cz = z ?? units.reduce((s, u) => s + u.get('transform').z, 0) / units.length;
     const order = { type: 'cover', x: cx, z: cz, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
-    for (const u of units) {
-      const ai = u.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = 'cover'; ai.lastOrderAt = world.time;
-      ai.autonomous = false;
-      ai.stance = 'crouch';
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      for (const u of units) {
+        const ai = u.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = 'cover'; ai.lastOrderAt = world.time;
+        ai.autonomous = false;
+        ai.stance = 'crouch';
+      }
+      bark(world, units[0], 'cover', { x: cx, z: cz });
+    });
     accepted++;
-    bark(world, units[0], 'cover', { x: cx, z: cz });
   }
   return accepted > 0;
 }
@@ -150,18 +183,19 @@ export function issueSuppress(world, entities, targetId = null) {
   for (const [sid, units] of groups) {
     if (!squadHasCommand(world, sid)) { deny(world, sid, units); continue; }
     const order = { type: 'suppress', targetId, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
-    for (const u of units) {
-      const ai = u.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = 'suppress'; ai.lastOrderAt = world.time;
-      ai.fireMode = 'auto';
-      ai.suppressUntil = world.time + 12;
-      if (targetId) { ai.targetId = targetId; ai.targetVisible = false; }
-      ai.autonomous = false;
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      for (const u of units) {
+        const ai = u.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = 'suppress'; ai.lastOrderAt = world.time;
+        ai.fireMode = 'auto';
+        ai.suppressUntil = world.time + 12;
+        if (targetId) { ai.targetId = targetId; ai.targetVisible = false; }
+        ai.autonomous = false;
+      }
+      bark(world, units[0], 'engage', {});
+    });
     accepted++;
-    bark(world, units[0], 'engage', {});
   }
   return accepted > 0;
 }
@@ -174,17 +208,18 @@ export function issueRetreat(world, entities, x = null, z = null) {
     const ex = x ?? world.session?.extractionPoint?.x ?? units[0].get('transform').x;
     const ez = z ?? world.session?.extractionPoint?.z ?? units[0].get('transform').z;
     const order = { type: 'retreat', x: ex, z: ez, issuedAt: world.time };
-    world.squadOrders.set(sid, order);
-    for (const u of units) {
-      const ai = u.get('ai');
-      if (!ai) continue;
-      ai.order = order; ai.orderType = 'retreat'; ai.lastOrderAt = world.time;
-      ai.sprint = true; ai.stance = 'stand'; ai.trigger = false;
-      ai.autonomous = false;
-      setMoveTarget(world, u, ex, ez);
-    }
+    applySquadOrder(world, sid, units, order, () => {
+      for (const u of units) {
+        const ai = u.get('ai');
+        if (!ai) continue;
+        ai.order = order; ai.orderType = 'retreat'; ai.lastOrderAt = world.time;
+        ai.sprint = true; ai.stance = 'stand'; ai.trigger = false;
+        ai.autonomous = false;
+        setMoveTarget(world, u, ex, ez);
+      }
+      bark(world, units[0], 'retreat', { x: ex, z: ez });
+    });
     accepted++;
-    bark(world, units[0], 'retreat', { x: ex, z: ez });
   }
   return accepted > 0;
 }
@@ -210,12 +245,13 @@ export function requestArtillery(world, x, z) {
     world.notify(`火炮冷却中：${Math.ceil(world.artillery.cooldown)}s`, 'warn');
     return false;
   }
-  const radios = world.query(e => e.isPlayer() && e.get('unit')?.def?.radio && !e.get('health')?.downed);
-  if (!radios.length) {
-    world.notify('没有可用的 IRI-4 无线电中继', 'bad');
+  const receivers = world.queryTeam('player').filter(e =>
+    e.get('unit')?.def?.role === 'radio' && !e.get('health')?.downed);
+  if (!receivers.length) {
+    world.notify('没有可用的腐化接收者引导炮火', 'bad');
     return false;
   }
-  const radio = radios[0];
+  const radio = receivers[0];
   const ai = radio.get('ai');
   if (ai && dist2(radio.get('transform').x, radio.get('transform').z, x, z) > 900) {
     world.notify('目标超出无线电引导范围', 'warn');
@@ -241,8 +277,8 @@ function deny(world, squadId, units) {
   world.lastDenied = world.lastDenied || {};
   if (world.time - (world.lastDenied[key] || -999) < 3) return;
   world.lastDenied[key] = world.time;
-  world.notify(`小队 ${squadId} 失去 IRI-4 中继，无法接受指令`, 'bad');
-  const lead = units.find(u => u.get('unit')?.def?.radio) || units[0];
+  world.notify(`小队 ${squadId} 失去通讯链路，无法接受指令`, 'bad');
+  const lead = units.find(u => u.get('unit')?.def?.comms?.receiver) || units[0];
   if (lead) bark(world, lead, 'orderDenied', {}, true);
   for (const u of units) {
     const ai = u.get('ai');

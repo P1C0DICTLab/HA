@@ -3,6 +3,7 @@ import { medicalUpdate } from '../sim/systems/MedicalSystem.js';
 import { perceptionUpdate } from '../sim/systems/PerceptionSystem.js';
 import { dataLineUpdate } from '../sim/systems/DataLineSystem.js';
 import { commandUpdate } from '../sim/systems/CommandSystem.js';
+import { commandQueueUpdate } from '../sim/command/SquadCommand.js';
 import { movementUpdate } from '../sim/systems/MovementSystem.js';
 import { combatUpdate } from '../sim/systems/CombatSystem.js';
 import { projectileUpdate } from '../sim/systems/ProjectileSystem.js';
@@ -25,6 +26,7 @@ export class GameSession {
     this.sim.addSystem(medicalUpdate);
     this.sim.addSystem(perceptionUpdate);
     this.sim.addSystem(dataLineUpdate);
+    this.sim.addSystem(commandQueueUpdate);
     this.sim.addSystem(commandUpdate);
     this.sim.addSystem(movementUpdate);
     this.sim.addSystem(combatUpdate);

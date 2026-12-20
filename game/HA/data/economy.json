@@ -1,51 +1,212 @@
 {
-  "startingMoney": 900,
+  "startingMoney": 1000,
   "startingRoster": [
-    { "type": "IRI-3", "name": "灰隼" },
-    { "type": "IRI-4", "name": "紫噪" },
-    { "type": "IRI-1", "name": "铁屑" },
-    { "type": "IRI-1", "name": "灰烬" },
-    { "type": "IRI-2", "name": "白绷带" },
-    { "type": "IRI-6", "name": "夯土" }
+    {
+      "type": "IRI-3",
+      "name": "灰隼"
+    },
+    {
+      "type": "IRI-4",
+      "name": "紫噪"
+    },
+    {
+      "type": "IRI-1",
+      "name": "铁屑"
+    },
+    {
+      "type": "IRI-1",
+      "name": "灰烬"
+    },
+    {
+      "type": "IRI-2",
+      "name": "白绷带"
+    },
+    {
+      "type": "IRI-6",
+      "name": "夯土"
+    }
   ],
-  "squadSize": 5,
+  "squadSize": 8,
   "maxSquads": 2,
   "rosterLimit": 24,
   "recoveryBase": 45,
-  "extractionBonus": 60,
+  "extractionBonus": 0,
   "armor": {
-    "轻型护甲": { "name": "轻型护甲", "mass": 2.0, "price": 90, "reduction": 0.05, "sealed": false, "speedMul": 1.0, "desc": "轻便，几乎不增加负重。" },
-    "标准护甲": { "name": "标准护甲", "mass": 6.0, "price": 180, "reduction": 0.10, "sealed": false, "speedMul": 0.97, "desc": "制式复合护甲。" },
-    "重型护甲": { "name": "重型护甲", "mass": 12.0, "price": 340, "reduction": 0.18, "sealed": false, "speedMul": 0.9, "desc": "牺牲机动换取生存。" },
-    "真空护甲": { "name": "真空护甲", "mass": 9.0, "price": 420, "reduction": 0.10, "sealed": true, "speedMul": 0.92, "desc": "密封外骨骼，可在真空/缺氧环境作战。" },
-    "侦察护甲": { "name": "侦察护甲", "mass": 3.5, "price": 240, "reduction": 0.06, "sealed": true, "speedMul": 1.04, "desc": "轻量密封，适合侦察兵。" }
+    "轻型护甲": {
+      "name": "轻型护甲",
+      "mass": 2.0,
+      "price": 90,
+      "reduction": 0.05,
+      "sealed": false,
+      "speedMul": 1.0,
+      "desc": "轻便，几乎不增加负重。"
+    },
+    "标准护甲": {
+      "name": "标准护甲",
+      "mass": 6.0,
+      "price": 180,
+      "reduction": 0.1,
+      "sealed": false,
+      "speedMul": 0.97,
+      "desc": "制式复合护甲。"
+    },
+    "重型护甲": {
+      "name": "重型护甲",
+      "mass": 12.0,
+      "price": 340,
+      "reduction": 0.18,
+      "sealed": false,
+      "speedMul": 0.9,
+      "desc": "牺牲机动换取生存。"
+    },
+    "真空护甲": {
+      "name": "真空护甲",
+      "mass": 9.0,
+      "price": 420,
+      "reduction": 0.1,
+      "sealed": true,
+      "speedMul": 0.92,
+      "desc": "密封外骨骼，可在真空/缺氧环境作战。"
+    },
+    "侦察护甲": {
+      "name": "侦察护甲",
+      "mass": 3.5,
+      "price": 240,
+      "reduction": 0.06,
+      "sealed": true,
+      "speedMul": 1.04,
+      "desc": "轻量密封，适合侦察兵。"
+    }
   },
   "weaponPrices": {
-    "手枪": 60, "制式步枪": 240, "狙击步枪": 520, "冲锋枪": 190,
-    "霰弹枪": 210, "磁轨步枪": 620, "激光步枪": 680, "激光狙击枪": 980,
-    "榴弹发射器": 760, "火箭发射器": 1100
+    "手枪": 60,
+    "制式步枪": 240,
+    "狙击步枪": 520,
+    "冲锋枪": 190,
+    "霰弹枪": 210,
+    "磁轨步枪": 620,
+    "激光步枪": 680,
+    "激光狙击枪": 980,
+    "榴弹发射器": 760,
+    "火箭发射器": 1100
   },
   "upgrades": {
-    "marksmanship": { "name": "射击训练", "max": 5, "price": 220, "step": 260, "desc": "全队命中率 +4%/级" },
-    "plating": { "name": "装甲镀层", "max": 5, "price": 260, "step": 300, "desc": "全队部位 HP +6%/级" },
-    "medical": { "name": "医疗储备", "max": 4, "price": 200, "step": 240, "desc": "治疗速度 +15%/级，部署时额外绷带" },
-    "radio": { "name": "无线电增益", "max": 3, "price": 240, "step": 280, "desc": "IRI-4 指挥范围与抗干扰 +1 级" },
-    "artillery": { "name": "火炮协调", "max": 3, "price": 320, "step": 380, "desc": "炮击冷却 -15%/级，弹数 +1/级" },
-    "carry": { "name": "负重强化", "max": 4, "price": 180, "step": 220, "desc": "全队负重上限 +5kg/级" },
-    "squad": { "name": "小队编制", "max": 3, "price": 400, "step": 500, "desc": "每小队人数 +1/级" }
+    "marksmanship": {
+      "name": "射击训练",
+      "max": 5,
+      "price": 220,
+      "step": 260,
+      "desc": "全队命中率 +4%/级"
+    },
+    "plating": {
+      "name": "装甲镀层",
+      "max": 5,
+      "price": 260,
+      "step": 300,
+      "desc": "全队部位 HP +6%/级"
+    },
+    "medical": {
+      "name": "医疗储备",
+      "max": 4,
+      "price": 200,
+      "step": 240,
+      "desc": "治疗速度 +15%/级，部署时额外绷带"
+    },
+    "radio": {
+      "name": "无线电增益",
+      "max": 3,
+      "price": 240,
+      "step": 280,
+      "desc": "腐化接收者的指挥范围与抗干扰 +1 级"
+    },
+    "artillery": {
+      "name": "火炮协调",
+      "max": 3,
+      "price": 320,
+      "step": 380,
+      "desc": "炮击冷却 -15%/级，弹数 +1/级"
+    },
+    "carry": {
+      "name": "负重强化",
+      "max": 4,
+      "price": 180,
+      "step": 220,
+      "desc": "全队负重上限 +5kg/级"
+    },
+    "squad": {
+      "name": "小队编制",
+      "max": 3,
+      "price": 400,
+      "step": 500,
+      "desc": "每小队人数 +1/级"
+    }
   },
   "lootItems": {
-    "废料": { "name": "废料", "mass": 0.4, "price": 12, "desc": "可回收的金属与零件。" },
-    "情报芯片": { "name": "情报芯片", "mass": 0.05, "price": 85, "desc": "加密的战场数据，指挥部愿意收购。" },
-    "军用电池": { "name": "军用电池", "mass": 1.2, "price": 60, "desc": "仍有余电的军用电源。" },
-    "生物样本": { "name": "生物样本", "mass": 0.2, "price": 140, "desc": "来自半生物机兵的组织样本。" },
-    "加密数据": { "name": "加密数据", "mass": 0.05, "price": 220, "desc": "高价值的情报包。" }
+    "废料": {
+      "name": "废料",
+      "mass": 0.4,
+      "price": 12,
+      "desc": "可回收的金属与零件。"
+    },
+    "情报芯片": {
+      "name": "情报芯片",
+      "mass": 0.05,
+      "price": 85,
+      "desc": "加密的战场数据，指挥部愿意收购。"
+    },
+    "军用电池": {
+      "name": "军用电池",
+      "mass": 1.2,
+      "price": 60,
+      "desc": "仍有余电的军用电源。"
+    },
+    "生物样本": {
+      "name": "生物样本",
+      "mass": 0.2,
+      "price": 140,
+      "desc": "来自半生物机兵的组织样本。"
+    },
+    "加密数据": {
+      "name": "加密数据",
+      "mass": 0.05,
+      "price": 220,
+      "desc": "高价值的情报包。"
+    },
+    "研究记录芯片": {
+      "name": "研究记录芯片",
+      "price": 450,
+      "mass": 0.1,
+      "desc": "帝国研究部门的加密记录。带回母舰后可解锁研究。"
+    }
   },
   "missionRewards": {
-    "tutorial": { "money": 260 },
-    "ruins": { "money": 520 },
-    "sandstorm": { "money": 760 },
-    "vacuum": { "money": 980 },
-    "rebel": { "money": 1400 }
-  }
+    "tutorial": {
+      "money": 260
+    },
+    "ruins": {
+      "money": 520
+    },
+    "sandstorm": {
+      "money": 760
+    },
+    "vacuum": {
+      "money": 980
+    },
+    "rebel": {
+      "money": 1400
+    }
+  },
+  "airdropBase": 20,
+  "airdropPerPerson": 5,
+  "returnPodBase": 60,
+  "returnPodPerPerson": 0,
+  "items": {
+    "催化剂": {
+      "name": "催化剂",
+      "price": 90,
+      "mass": 0.05,
+      "desc": "溶解射线的反应催化剂。携带时射线伤害提高，耗尽后仍可射击但效率降低。"
+    }
+  },
+  "returnPodCapacity": 10
 }

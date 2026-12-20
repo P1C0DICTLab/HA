@@ -1,114 +1,646 @@
 {
   "_comment": "任务模板。地图由 seed 确定性生成；enemies 为初始/驻军/波次配置。",
   "tutorial": {
-    "id": "tutorial", "name": "锈蚀的降落点", "difficulty": 1,
+    "id": "tutorial",
+    "name": "锈蚀的降落点",
+    "difficulty": 1,
     "briefing": "第一批克隆体降落在一座废弃哨站附近。确认周边安全，回收补给，然后撤离。这是你们第一次呼吸这片空气。",
-    "map": { "size": 600, "biome": "ruins", "seed": 20241, "waterCoverage": 0.13, "outposts": 2, "ruins": 0.6 },
-    "environment": { "oxygen": 1.0, "sandstorm": 0.0, "temperature": 12, "wind": 3 },
-    "support": { "artillery": false, "orbital": false },
-    "objectives": [
-      { "type": "recon", "id": "recon1", "label": "侦察旧哨站", "radius": 38, "count": 1, "marker": 0 },
-      { "type": "loot", "id": "loot1", "label": "回收 2 个补给箱", "count": 2 }
-    ],
-    "extraction": { "auto": true, "radius": 28, "hold": 5 },
-    "enemies": {
-      "initial": [ { "type": "ScrapBot", "count": 4 } ],
-      "garrison": [ { "type": "ScrapBot", "count": 2 }, { "type": "RogueBot", "count": 1 } ],
-      "waves": [ { "time": 240, "types": ["ScrapBot"], "count": 3, "growth": 0.1 } ]
+    "map": {
+      "size": 600,
+      "biome": "ruins",
+      "seed": 20241,
+      "waterCoverage": 0.13,
+      "outposts": 2,
+      "ruins": 0.6
     },
-    "reward": { "money": 260, "unlock": ["ruins"] },
-    "limits": { "squads": 1, "roster": 6 }
+    "environment": {
+      "oxygen": 1.0,
+      "sandstorm": 0.0,
+      "temperature": 12,
+      "wind": 3
+    },
+    "support": {
+      "artillery": false,
+      "orbital": false
+    },
+    "objectives": [
+      {
+        "type": "recon",
+        "id": "recon1",
+        "label": "侦察旧哨站",
+        "radius": 38,
+        "count": 1,
+        "marker": 0
+      },
+      {
+        "type": "loot",
+        "id": "loot1",
+        "label": "回收 2 个补给箱",
+        "count": 2
+      }
+    ],
+    "extraction": {
+      "auto": true,
+      "radius": 28,
+      "hold": 5
+    },
+    "enemies": {
+      "initial": [
+        {
+          "type": "ScrapBot",
+          "count": 4
+        }
+      ],
+      "garrison": [
+        {
+          "type": "ScrapBot",
+          "count": 2
+        },
+        {
+          "type": "RogueBot",
+          "count": 1
+        }
+      ],
+      "waves": [
+        {
+          "time": 240,
+          "types": [
+            "ScrapBot"
+          ],
+          "count": 3,
+          "growth": 0.1
+        }
+      ]
+    },
+    "reward": {
+      "money": 260,
+      "unlock": [
+        "ruins"
+      ]
+    },
+    "limits": {
+      "squads": 1,
+      "roster": 6
+    }
   },
   "ruins": {
-    "id": "ruins", "name": "无声的街区", "difficulty": 2,
+    "id": "ruins",
+    "name": "无声的街区",
+    "difficulty": 2,
     "briefing": "废弃城区里还有一台仍在广播的指挥机。找到它，清除它，顺手带回任何能证明这里曾经发生过什么的东西。",
-    "map": { "size": 1000, "biome": "temperate", "seed": 77123, "waterCoverage": 0.16, "outposts": 4, "ruins": 0.75 },
-    "environment": { "oxygen": 1.0, "sandstorm": 0.0, "temperature": 18, "wind": 5 },
-    "support": { "artillery": true, "orbital": false },
-    "objectives": [
-      { "type": "recon", "id": "recon1", "label": "侦察广播源", "radius": 45, "count": 1, "marker": 0 },
-      { "type": "eliminate", "id": "hvt1", "label": "消灭指挥机 HVT", "target": "HVT", "count": 1 },
-      { "type": "loot", "id": "loot1", "label": "回收 3 个补给箱", "count": 3 }
-    ],
-    "extraction": { "auto": true, "radius": 30, "hold": 5 },
-    "enemies": {
-      "initial": [ { "type": "ScrapBot", "count": 5 }, { "type": "RogueBot", "count": 2 } ],
-      "garrison": [ { "type": "ScrapBot", "count": 3 }, { "type": "RogueBot", "count": 2 }, { "type": "SplinterBot", "count": 1 } ],
-      "waves": [ { "time": 300, "types": ["ScrapBot", "RogueBot"], "count": 5, "growth": 0.15 } ]
+    "map": {
+      "size": 1000,
+      "biome": "temperate",
+      "seed": 77123,
+      "waterCoverage": 0.16,
+      "outposts": 4,
+      "ruins": 0.75
     },
-    "reward": { "money": 520, "unlock": ["sandstorm"] },
-    "limits": { "squads": 2, "roster": 10 }
+    "environment": {
+      "oxygen": 1.0,
+      "sandstorm": 0.0,
+      "temperature": 18,
+      "wind": 5
+    },
+    "support": {
+      "artillery": true,
+      "orbital": false
+    },
+    "objectives": [
+      {
+        "type": "recon",
+        "id": "recon1",
+        "label": "侦察广播源",
+        "radius": 45,
+        "count": 1,
+        "marker": 0
+      },
+      {
+        "type": "eliminate",
+        "id": "hvt1",
+        "label": "消灭指挥机 HVT",
+        "target": "HVT",
+        "count": 1
+      },
+      {
+        "type": "loot",
+        "id": "loot1",
+        "label": "回收 3 个补给箱",
+        "count": 3
+      }
+    ],
+    "extraction": {
+      "auto": true,
+      "radius": 30,
+      "hold": 5
+    },
+    "enemies": {
+      "initial": [
+        {
+          "type": "ScrapBot",
+          "count": 5
+        },
+        {
+          "type": "RogueBot",
+          "count": 2
+        }
+      ],
+      "garrison": [
+        {
+          "type": "ScrapBot",
+          "count": 3
+        },
+        {
+          "type": "RogueBot",
+          "count": 2
+        },
+        {
+          "type": "SplinterBot",
+          "count": 1
+        }
+      ],
+      "waves": [
+        {
+          "time": 300,
+          "types": [
+            "ScrapBot",
+            "RogueBot"
+          ],
+          "count": 5,
+          "growth": 0.15
+        }
+      ]
+    },
+    "reward": {
+      "money": 520,
+      "unlock": [
+        "sandstorm",
+        "iceRelay"
+      ]
+    },
+    "limits": {
+      "squads": 2,
+      "roster": 10
+    }
   },
   "sandstorm": {
-    "id": "sandstorm", "name": "沙暴中的信标", "difficulty": 3,
+    "id": "sandstorm",
+    "name": "沙暴中的信标",
+    "difficulty": 3,
     "briefing": "沙暴遮蔽了轨道观测。叛军与雇佣兵正在争夺一座矿区中继站。占领它，坚持到撤离窗口打开。",
-    "map": { "size": 1200, "biome": "desert", "seed": 99017, "waterCoverage": 0.08, "outposts": 5, "ruins": 0.3 },
-    "environment": { "oxygen": 0.95, "sandstorm": 0.7, "temperature": 41, "wind": 22 },
-    "support": { "artillery": false, "orbital": false },
-    "objectives": [
-      { "type": "control", "id": "ctrl1", "label": "控制中继站 120 秒", "radius": 45, "seconds": 120, "marker": 0 },
-      { "type": "loot", "id": "loot1", "label": "回收 4 个补给箱", "count": 4 }
-    ],
-    "extraction": { "auto": true, "radius": 30, "hold": 6 },
-    "enemies": {
-      "initial": [ { "type": "Mercenary", "count": 3 }, { "type": "Rebel", "count": 4 } ],
-      "garrison": [ { "type": "Mercenary", "count": 3 }, { "type": "Rebel", "count": 4 }, { "type": "RogueBot", "count": 2 } ],
-      "waves": [ { "time": 260, "types": ["Rebel", "Mercenary"], "count": 6, "growth": 0.2 } ]
+    "map": {
+      "size": 1200,
+      "biome": "desert",
+      "seed": 99017,
+      "waterCoverage": 0.08,
+      "outposts": 5,
+      "ruins": 0.3
     },
-    "reward": { "money": 760, "unlock": ["vacuum"] },
-    "limits": { "squads": 2, "roster": 14 }
+    "environment": {
+      "oxygen": 0.95,
+      "sandstorm": 0.7,
+      "temperature": 41,
+      "wind": 22
+    },
+    "support": {
+      "artillery": false,
+      "orbital": false
+    },
+    "objectives": [
+      {
+        "type": "control",
+        "id": "ctrl1",
+        "label": "控制中继站 120 秒",
+        "radius": 45,
+        "seconds": 120,
+        "marker": 0
+      },
+      {
+        "type": "loot",
+        "id": "loot1",
+        "label": "回收 4 个补给箱",
+        "count": 4
+      }
+    ],
+    "extraction": {
+      "auto": true,
+      "radius": 30,
+      "hold": 6
+    },
+    "enemies": {
+      "initial": [
+        {
+          "type": "Mercenary",
+          "count": 3
+        },
+        {
+          "type": "Rebel",
+          "count": 4
+        }
+      ],
+      "garrison": [
+        {
+          "type": "Mercenary",
+          "count": 3
+        },
+        {
+          "type": "Rebel",
+          "count": 4
+        },
+        {
+          "type": "RogueBot",
+          "count": 2
+        }
+      ],
+      "waves": [
+        {
+          "time": 260,
+          "types": [
+            "Rebel",
+            "Mercenary"
+          ],
+          "count": 6,
+          "growth": 0.2
+        }
+      ]
+    },
+    "reward": {
+      "money": 760,
+      "unlock": [
+        "vacuum"
+      ]
+    },
+    "limits": {
+      "squads": 2,
+      "roster": 14
+    }
   },
   "vacuum": {
-    "id": "vacuum", "name": "没有空气的前哨", "difficulty": 4,
+    "id": "vacuum",
+    "name": "没有空气的前哨",
+    "difficulty": 4,
     "briefing": "前哨站的生命维持系统已经停机。没有密封护甲的克隆体撑不了多久。EMP 武器对这里的机兵效果显著。",
-    "map": { "size": 1000, "biome": "vacuum", "seed": 314159, "waterCoverage": 0.02, "outposts": 4, "ruins": 0.5 },
-    "environment": { "oxygen": 0.03, "sandstorm": 0.0, "temperature": -58, "wind": 0 },
-    "support": { "artillery": true, "orbital": false },
-    "objectives": [
-      { "type": "recon", "id": "recon1", "label": "侦察生命维持中心", "radius": 45, "count": 1, "marker": 0 },
-      { "type": "eliminate", "id": "hvt1", "label": "摧毁指挥机 HVT", "target": "HVT", "count": 1 },
-      { "type": "loot", "id": "loot1", "label": "回收 4 个补给箱", "count": 4 }
-    ],
-    "extraction": { "auto": true, "radius": 32, "hold": 6 },
-    "enemies": {
-      "initial": [ { "type": "RogueBot", "count": 3 }, { "type": "SplinterBot", "count": 2 } ],
-      "garrison": [ { "type": "SplinterBot", "count": 3 }, { "type": "Hybrid", "count": 1 }, { "type": "RogueBot", "count": 2 } ],
-      "waves": [ { "time": 300, "types": ["RogueBot", "SplinterBot"], "count": 5, "growth": 0.18 } ]
+    "map": {
+      "size": 1000,
+      "biome": "vacuum",
+      "seed": 314159,
+      "waterCoverage": 0.02,
+      "outposts": 4,
+      "ruins": 0.5
     },
-    "reward": { "money": 980, "unlock": ["rebel"] },
-    "limits": { "squads": 2, "roster": 16 }
+    "environment": {
+      "oxygen": 0.03,
+      "sandstorm": 0.0,
+      "temperature": -58,
+      "wind": 0
+    },
+    "support": {
+      "artillery": true,
+      "orbital": false
+    },
+    "objectives": [
+      {
+        "type": "recon",
+        "id": "recon1",
+        "label": "侦察生命维持中心",
+        "radius": 45,
+        "count": 1,
+        "marker": 0
+      },
+      {
+        "type": "eliminate",
+        "id": "hvt1",
+        "label": "摧毁指挥机 HVT",
+        "target": "HVT",
+        "count": 1
+      },
+      {
+        "type": "loot",
+        "id": "loot1",
+        "label": "回收 4 个补给箱",
+        "count": 4
+      }
+    ],
+    "extraction": {
+      "auto": true,
+      "radius": 32,
+      "hold": 6
+    },
+    "enemies": {
+      "initial": [
+        {
+          "type": "RogueBot",
+          "count": 3
+        },
+        {
+          "type": "SplinterBot",
+          "count": 2
+        }
+      ],
+      "garrison": [
+        {
+          "type": "SplinterBot",
+          "count": 3
+        },
+        {
+          "type": "Hybrid",
+          "count": 1
+        },
+        {
+          "type": "RogueBot",
+          "count": 2
+        }
+      ],
+      "waves": [
+        {
+          "time": 300,
+          "types": [
+            "RogueBot",
+            "SplinterBot"
+          ],
+          "count": 5,
+          "growth": 0.18
+        }
+      ]
+    },
+    "reward": {
+      "money": 980,
+      "unlock": [
+        "rebel"
+      ]
+    },
+    "limits": {
+      "squads": 2,
+      "roster": 16
+    }
   },
   "rebel": {
-    "id": "rebel", "name": "叛军据点", "difficulty": 5,
+    "id": "rebel",
+    "name": "叛军据点",
+    "difficulty": 5,
     "briefing": "叛军把一座旧工业区改成了据点。指挥部批准了轨道火力支援。清除指挥节点，控制中央区域，把能带走的都带走。",
-    "map": { "size": 1400, "biome": "temperate", "seed": 888888, "waterCoverage": 0.14, "outposts": 6, "ruins": 0.9 },
-    "environment": { "oxygen": 1.0, "sandstorm": 0.0, "temperature": 24, "wind": 8 },
-    "support": { "artillery": true, "orbital": true },
-    "objectives": [
-      { "type": "eliminate", "id": "hvt1", "label": "消灭叛军指挥机", "target": "HVT", "count": 1 },
-      { "type": "control", "id": "ctrl1", "label": "控制中央工业区 180 秒", "radius": 55, "seconds": 180, "marker": 0 },
-      { "type": "loot", "id": "loot1", "label": "回收 5 个补给箱", "count": 5 }
-    ],
-    "extraction": { "auto": true, "radius": 34, "hold": 6 },
-    "enemies": {
-      "initial": [ { "type": "Rebel", "count": 6 }, { "type": "Mercenary", "count": 3 } ],
-      "garrison": [ { "type": "Rebel", "count": 5 }, { "type": "Mercenary", "count": 3 }, { "type": "SplinterBot", "count": 2 }, { "type": "HVT", "count": 1 } ],
-      "waves": [ { "time": 240, "types": ["Rebel", "Mercenary"], "count": 7, "growth": 0.22 } ]
+    "map": {
+      "size": 1400,
+      "biome": "temperate",
+      "seed": 888888,
+      "waterCoverage": 0.14,
+      "outposts": 6,
+      "ruins": 0.9
     },
-    "reward": { "money": 1400, "unlock": [] },
-    "limits": { "squads": 2, "roster": 20 }
+    "environment": {
+      "oxygen": 1.0,
+      "sandstorm": 0.0,
+      "temperature": 24,
+      "wind": 8
+    },
+    "support": {
+      "artillery": true,
+      "orbital": true
+    },
+    "objectives": [
+      {
+        "type": "eliminate",
+        "id": "hvt1",
+        "label": "消灭叛军指挥机",
+        "target": "HVT",
+        "count": 1
+      },
+      {
+        "type": "control",
+        "id": "ctrl1",
+        "label": "控制中央工业区 180 秒",
+        "radius": 55,
+        "seconds": 180,
+        "marker": 0
+      },
+      {
+        "type": "loot",
+        "id": "loot1",
+        "label": "回收 5 个补给箱",
+        "count": 5
+      }
+    ],
+    "extraction": {
+      "auto": true,
+      "radius": 34,
+      "hold": 6
+    },
+    "enemies": {
+      "initial": [
+        {
+          "type": "Rebel",
+          "count": 6
+        },
+        {
+          "type": "Mercenary",
+          "count": 3
+        }
+      ],
+      "garrison": [
+        {
+          "type": "Rebel",
+          "count": 5
+        },
+        {
+          "type": "Mercenary",
+          "count": 3
+        },
+        {
+          "type": "SplinterBot",
+          "count": 2
+        },
+        {
+          "type": "HVT",
+          "count": 1
+        }
+      ],
+      "waves": [
+        {
+          "time": 240,
+          "types": [
+            "Rebel",
+            "Mercenary"
+          ],
+          "count": 7,
+          "growth": 0.22
+        }
+      ]
+    },
+    "reward": {
+      "money": 1400,
+      "unlock": []
+    },
+    "limits": {
+      "squads": 2,
+      "roster": 20
+    }
   },
   "procedural": {
-    "biomes": ["temperate", "desert", "ruins", "vacuum", "night"],
-    "objectivePool": ["recon", "eliminate", "control", "loot", "survive"],
+    "biomes": [
+      "temperate",
+      "desert",
+      "ruins",
+      "vacuum",
+      "night"
+    ],
+    "objectivePool": [
+      "recon",
+      "eliminate",
+      "control",
+      "loot",
+      "survive"
+    ],
     "enemyPools": {
-      "1": ["ScrapBot", "Rebel"],
-      "2": ["ScrapBot", "RogueBot", "Rebel", "Mercenary"],
-      "3": ["RogueBot", "Mercenary", "Rebel", "SplinterBot"],
-      "4": ["SplinterBot", "Hybrid", "RogueBot", "Mercenary"],
-      "5": ["SplinterBot", "Hybrid", "Mercenary", "HVT"]
+      "1": [
+        "ScrapBot",
+        "Rebel"
+      ],
+      "2": [
+        "ScrapBot",
+        "RogueBot",
+        "Rebel",
+        "Mercenary"
+      ],
+      "3": [
+        "RogueBot",
+        "Mercenary",
+        "Rebel",
+        "SplinterBot"
+      ],
+      "4": [
+        "SplinterBot",
+        "Hybrid",
+        "RogueBot",
+        "Mercenary"
+      ],
+      "5": [
+        "SplinterBot",
+        "Hybrid",
+        "Mercenary",
+        "HVT"
+      ]
     },
-    "sizeByDifficulty": [600, 800, 1000, 1200, 1400],
-    "rewardByDifficulty": [280, 480, 720, 1000, 1350]
+    "sizeByDifficulty": [
+      600,
+      800,
+      1000,
+      1200,
+      1400
+    ],
+    "rewardByDifficulty": [
+      280,
+      480,
+      720,
+      1000,
+      1350
+    ]
+  },
+  "iceRelay": {
+    "name": "冰封中继站",
+    "briefing": "叛军占领了冰层下的中继站。取回研究记录芯片，并从北侧广场或南侧车站撤离。地下干扰会让命令延迟，最近的空地可能处于防空火力覆盖下。",
+    "map": {
+      "size": 1200,
+      "biome": "ice",
+      "seed": 612501,
+      "waterCoverage": 0.18,
+      "outposts": 5,
+      "ruins": 0.65
+    },
+    "environment": {
+      "oxygen": 1.0,
+      "sandstorm": 0.0,
+      "temperature": -42,
+      "wind": 14,
+      "interference": 0.5
+    },
+    "limits": {
+      "squads": 2,
+      "roster": 20
+    },
+    "reward": {
+      "money": 1100,
+      "unlock": [
+        "sandstorm"
+      ]
+    },
+    "support": {
+      "artillery": true,
+      "orbital": false
+    },
+    "objectives": [
+      {
+        "type": "recon",
+        "id": "recon_ice",
+        "label": "侦察冰下中继入口",
+        "radius": 42
+      },
+      {
+        "type": "loot",
+        "id": "chip",
+        "label": "取回研究记录芯片",
+        "count": 1,
+        "item": "研究记录芯片"
+      },
+      {
+        "type": "eliminate",
+        "id": "clear",
+        "label": "清除档案室守军",
+        "count": 6,
+        "target": "rebel"
+      }
+    ],
+    "enemies": {
+      "initial": [
+        {
+          "type": "Rebel",
+          "count": 6
+        },
+        {
+          "type": "Mercenary",
+          "count": 3
+        },
+        {
+          "type": "ScrapBot",
+          "count": 3
+        }
+      ],
+      "garrison": [
+        {
+          "type": "Rebel",
+          "count": 4
+        },
+        {
+          "type": "Mercenary",
+          "count": 2
+        },
+        {
+          "type": "ScrapBot",
+          "count": 2
+        },
+        {
+          "type": "HVT",
+          "count": 1
+        }
+      ],
+      "waves": [
+        {
+          "time": 360,
+          "types": [
+            "Rebel",
+            "Mercenary"
+          ],
+          "count": 4,
+          "growth": 0.15
+        }
+      ],
+      "hvt": true,
+      "hvtType": "HVT"
+    },
+    "id": "iceRelay",
+    "extraction": {
+      "radius": 30,
+      "hold": 5,
+      "antiAir": true
+    }
   }
 }

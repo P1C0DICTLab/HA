@@ -66,14 +66,23 @@ export class Campaign {
       s.armory = s.armory || { ammo: {}, items: {} };
       s.contracts = s.contracts || [];
       s.unlocked = s.unlocked || ['tutorial'];
+      if ((s.unlocked.includes('ruins') || s.unlocked.includes('sandstorm')) && !s.unlocked.includes('iceRelay')) s.unlocked.push('iceRelay');
       s.completed = s.completed || [];
       s.upgrades = s.upgrades || {};
       s.roster = s.roster || [];
       for (const c of s.roster) {
         c.equipment = c.equipment || {};
+        const defaults = this.data.units[c.type]?.defaultLoadout || {};
+        c.equipment.primary = c.equipment.primary !== undefined ? c.equipment.primary : (defaults.primary || null);
+        c.equipment.sidearm = c.equipment.sidearm !== undefined ? c.equipment.sidearm : (defaults.sidearm || null);
+        c.equipment.armor = c.equipment.armor || defaults.armor || '标准护甲';
         c.equipment.ammo = c.equipment.ammo || {};
         c.equipment.items = c.equipment.items || {};
         c.wounds = c.wounds || {};
+        c.status = c.status || 'ready';
+        c.recoveryMissions = c.recoveryMissions || 0;
+        c.xp = c.xp || 0;
+        c.rank = c.rank || 0;
       }
       s.nextCloneId = s.nextCloneId || (s.roster.length + 1);
       s.nextContractId = s.nextContractId || 1;

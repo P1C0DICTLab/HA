@@ -21,6 +21,9 @@ export function dataLineUpdate(world, dt) {
 }
 
 export function recentTargets(world, faction, ttl = 5.0) {
+  // 数据链由精英（IRI-3）读写；没有精英时成员只能依赖自身目视。
+  if (faction === 'player' && !world.queryTeam('player').some(e =>
+    e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed)) return [];
   const map = new Map();
   for (const o of world.dataLine) {
     if (o.type !== 'enemy') continue;

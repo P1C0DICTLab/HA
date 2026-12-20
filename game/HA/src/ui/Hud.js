@@ -1,6 +1,7 @@
 import { Minimap } from './Minimap.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { ammoState } from '../sim/ai/MemberAI.js';
+import { weaponAmmoSummary } from '../sim/systems/CombatSystem.js';
 
 const PART_ORDER = ['head', 'chest', 'abdomen', 'handL', 'handR', 'legL', 'legR', 'wingL', 'wingR'];
 const BP_TEXT = {
@@ -13,8 +14,8 @@ const WOUND_TEXT = {
 };
 const OBJ_TEXT = { recon: '侦察', loot: '回收', eliminate: '清除', control: '控制', survive: '坚守' };
 const ROLE_TEXT = {
-  line: '线列', medic: '医疗', commander: '指挥', radio: '无线电',
-  scout: '侦察', heavy: '重装', marksman: '射手', laser: '溶解'
+  line: '普通', medic: '萤火', commander: '精英', radio: '腐化',
+  scout: '天翼', heavy: '蜘蛛', marksman: '幻星', laser: '溶解'
 };
 
 export class Hud {
@@ -42,7 +43,7 @@ export class Hud {
       <div class="hud-top">
         <div>
           <div class="mission-name">${s.mission.name}</div>
-          <div class="mission-sub">${s.mission.id.toUpperCase()} · ${s.environment.biome}</div>
+          <div class="mission-sub">${this.app.data.mapgen.biomes[s.environment.biome]?.name || s.environment.biome} · ${s.mission.id === 'iceRelay' ? '冰下中继' : '战区行动'}</div>
         </div>
         <div class="hud-obj" id="hud-objs"></div>
         <div class="hud-clock"><span id="hud-time">0:00</span><small id="hud-threat">威胁 1.0</small></div>
@@ -68,6 +69,9 @@ export class Hud {
           <button data-cmd="extract">前往撤离点 <b>E</b></button>
           <button data-cmd="artillery">炮击 <b>T</b></button>
           <button data-cmd="grenade">投掷 <b>G</b></button>
+          <button data-cmd="reinforce">增援 <b>N</b></button>
+          <button data-cmd="split">拆分 <b>,</b></button>
+          <button data-cmd="merge">合并 <b>.</b></button>
         </div>
         <div class="group">
           <button data-cmd="reload">装填 <b>R</b></button>
@@ -131,6 +135,9 @@ export class Hud {
       case 'suppress': app.armCommand('suppress'); break;
       case 'artillery': app.armCommand('artillery'); break;
       case 'grenade': app.armCommand('grenade'); break;
+      case 'reinforce': app.reinforce(); break;
+      case 'split': app.splitSquad(); break;
+      case 'merge': app.mergeSquads(); break;
       case 'stop': app.stopSelected(); break;
       case 'hold': app.holdSelected(); break;
       case 'cover': app.coverSelected(); break;
@@ -190,7 +197,7 @@ export class Hud {
     const th = this.root.querySelector('#hud-threat');
     if (th) {
       const enemies = this.world.aliveEnemies().length;
-      th.textContent = `威胁 ${s.threat.toFixed(1)} · 敌 ${enemies} · ${s.extractionUnlocked ? '撤离已激活' : '撤离未激活'}`;
+      th.textContent = `威胁 ${s.threat.toFixed(1)} · 敌 ${enemies} · 预备 ${s.reserve?.length || 0} · ${s.extractionUnlocked ? '撤离已激活' : '撤离未激活'}`;
     }
     const objs = this.root.querySelector('#hud-objs');
     if (objs) {
@@ -214,9 +221,14 @@ export class Hud {
     let html = '';
     for (const sid of ids) {
       const members = playerUnits.filter(e => e.get('team').squadId === sid);
-      const radio = members.some(e => e.get('unit').def.radio && !e.get('health').downed);
+      const receiver = this.world.squadReceiver(sid);
+      const captain = this.world.squadCaptain(sid);
+      const delay = this.world.squadLinkDelay(sid);
       const cmd = members.some(e => e.get('unit').def.role === 'commander' && !e.get('health').downed);
-      html += `<div class="squad-head ${radio ? '' : 'lost'}"><span>小队 ${sid}</span><span>${radio ? '链路正常' : '链路中断'}${cmd ? '' : ' · 无指挥'}</span></div>`;
+      const linkText = receiver
+        ? `链路 ${Number.isFinite(delay) ? delay.toFixed(1) + 's' : '--'}${receiver.relay ? ' · 中继' : ''}`
+        : '链路中断';
+      html += `<div class="squad-head ${receiver ? '' : 'lost'}"><span>小队 ${sid}${captain ? ' · ' + captain.get('team').name : ''}</span><span>${linkText}${cmd ? '' : ' · 无精英'}</span></div>`;
       if (!members.length) {
         html += `<div class="tiny muted" style="padding:2px 4px 6px">全灭 / 已撤离</div>`;
         continue;
@@ -235,7 +247,7 @@ export class Hud {
           <div class="uc-top"><span>${e.get('team').name}</span><span class="uc-type">${ROLE_TEXT[def.role] || def.label}</span></div>
           <div class="bar"><i style="width:${hp * 100}%;background:${hp > .5 ? '#7dffb0' : hp > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div>
           ${blood >= 0 ? `<div class="bar blood"><i style="width:${Math.min(100, blood * 100)}%"></i></div>` : ''}
-          <div class="uc-bottom"><span>${aw ? `${aw.def.name} ${aw.def.builtin ? '∞' : aw.mag + (e.get('inventory').ammo[aw.def.ammo] || 0)}` : '无武器'}</span><span class="status ${status.cls}">${status.text}</span></div>
+          <div class="uc-bottom"><span>${aw ? weaponAmmoSummary(e) : '无武器'}</span><span class="status ${status.cls}">${status.text}</span></div>
         </div>`;
       }
     }
@@ -251,6 +263,7 @@ export class Hud {
     const ammo = ammoState(e);
     if (h?.downed) return { text: '倒地', cls: 'bad' };
     if (h?.empStun > 0) return { text: 'EMP', cls: 'bad' };
+    if (e.isPlayer() && !this.world.squadHasLink(e.get('team')?.squadId)) return { text: '失联', cls: 'bad' };
     if (!ammo.any) return { text: '无弹药', cls: 'bad' };
     if (ai?.treating) return { text: '治疗中', cls: 'good' };
     if (ai?.suppression > 60) return { text: '被压制', cls: 'bad' };
@@ -310,7 +323,7 @@ export class Hud {
     const target = ai?.targetId ? this.world.get(ai.targetId) : null;
     panel.innerHTML = `
       <h3>${e.get('team').name}</h3>
-      <div class="sub">${def.name} · ${ROLE_TEXT[def.role] || def.label} · Lv.${ai?.rank || 0} · ${ai?.xp || 0} XP</div>
+      <div class="sub">${def.name} · ${ROLE_TEXT[def.role] || def.label} · 等级 ${ai?.rank || 0} · ${ai?.xp || 0} 经验</div>
       <div class="row between small"><span>生命 ${Math.ceil(h?.total || 0)} / ${Math.ceil(h?.maxTotal || 0)}</span><span class="${status.cls}">${status.text}</span></div>
       <div class="stat-bar"><i style="width:${hp * 100}%;background:${hp > .5 ? '#7dffb0' : hp > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div>
       <div class="parts-grid">${parts}</div>
@@ -357,6 +370,7 @@ export class Hud {
       }).join('')}</div>
       <div class="sep"></div>
       <div class="stat-line"><span>撤离</span><b class="${s.extractionUnlocked ? 'green' : 'amber'}">${s.extractionUnlocked ? '已激活' : '完成目标后激活'}</b></div>
+      ${s.extractionAntiAir ? '<div class="stat-line"><span>撤离风险</span><b class="red">防空火力覆盖</b></div>' : ''}
       <div class="stat-line"><span>存活单位</span><b>${sel.length}</b></div>
       <div class="stat-line"><span>环境</span><b>氧 ${Math.round(env.oxygen * 100)}% · 沙暴 ${Math.round((env.sandstorm || 0) * 100)}%</b></div>
       <div class="sep"></div>

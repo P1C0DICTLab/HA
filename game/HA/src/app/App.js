@@ -6,11 +6,12 @@ import { Hud } from '../ui/Hud.js';
 import { GameLoop } from './GameLoop.js';
 import {
   issueMove, issueAttack, issueHold, issueCover, issueSuppress,
-  issueRetreat, issueExtract, issueFocus, requestArtillery
+  issueRetreat, issueExtract, issueFocus, requestArtillery, cancelSquadQueue
 } from '../sim/command/SquadCommand.js';
 import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
 import { startTreatment } from '../sim/systems/MedicalSystem.js';
 import { throwExplosive } from '../sim/systems/ProjectileSystem.js';
+import { spawnClone } from '../sim/EntityFactory.js';
 import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { clamp } from '../core/math.js';
@@ -74,6 +75,16 @@ export class App {
 
   // ---------------------------------------------------------------- mission
   startMission(mission, deployment) {
+    this.fatal = false;
+    const econ = this.data.economy;
+    const count = deployment?.squads?.reduce((n, sq) => n + (sq.units?.length || 0), 0) || 0;
+    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
+    if (this.campaign.state.money < cost) {
+      this.ui.toast(`空投费用不足：需要 ₡${cost}`, 'bad');
+      return false;
+    }
+    this.campaign.state.money -= cost;
+    this.campaign.save();
     this.cleanupMission();
     this.ui.clear();
     try {
@@ -83,6 +94,7 @@ export class App {
       return;
     }
     this.world = this.session.world;
+    this.world.session.deploymentCost = cost;
     this.selected = new Set(this.world.queryTeam('player'));
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
     this.view.showVision = this.campaign.state.settings?.showVision === true;
@@ -248,14 +260,14 @@ export class App {
     const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 34 });
     if (enemy) {
       const ok = issueAttack(this.world, units, enemy.id);
-      this.ui.toast(ok ? `攻击：${enemy.get('team').name}` : '指令被拒绝：检查 IRI-4 中继', ok ? 'info' : 'bad');
+      this.ui.toast(ok ? `攻击：${enemy.get('team').name}` : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
       return;
     }
     const ground = this.view.screenToGround(ev.clientX, ev.clientY);
     if (!ground) return;
     const type = ev.ctrlKey ? 'attackMove' : 'move';
     const ok = issueMove(this.world, units, ground.x, ground.z, type);
-    if (!ok) this.ui.toast('指令被拒绝：检查 IRI-4 中继', 'bad');
+    if (!ok) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
   }
 
   onWheel(ev) {
@@ -362,6 +374,9 @@ export class App {
     if (k === 'r') { this.reloadSelected(); return; }
     if (k === 't') { this.armCommand('artillery'); return; }
     if (k === 'g') { this.armCommand('grenade'); return; }
+    if (k === 'n') { this.reinforce(); return; }
+    if (k === ',') { this.splitSquad(); return; }
+    if (k === '.') { this.mergeSquads(); return; }
     if (k === 'tab') { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
     if (ev.ctrlKey && k === 'a') { ev.preventDefault(); this.selectAll(); return; }
     if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
@@ -436,15 +451,15 @@ export class App {
       if (cmd === 'attack') ok = issueAttack(this.world, units, enemy.id);
       else if (cmd === 'focus') ok = issueFocus(this.world, units, enemy.id);
       else ok = issueSuppress(this.world, units, enemy.id);
-      if (!ok) this.ui.toast('指令被拒绝：检查 IRI-4 中继', 'bad');
+      if (!ok) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
       return;
     }
     const ground = this.view.screenToGround(ev.clientX, ev.clientY);
     if (!ground) return;
     if (cmd === 'move') {
-      if (!issueMove(this.world, units, ground.x, ground.z, 'move')) this.ui.toast('指令被拒绝：检查 IRI-4 中继', 'bad');
+      if (!issueMove(this.world, units, ground.x, ground.z, 'move')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
     } else if (cmd === 'attackMove') {
-      if (!issueMove(this.world, units, ground.x, ground.z, 'attackMove')) this.ui.toast('指令被拒绝：检查 IRI-4 中继', 'bad');
+      if (!issueMove(this.world, units, ground.x, ground.z, 'attackMove')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
     } else if (cmd === 'artillery') {
       requestArtillery(this.world, ground.x, ground.z);
     } else if (cmd === 'grenade') {
@@ -464,30 +479,30 @@ export class App {
         ai.trigger = false; ai.coverPoint = null;
       }
     }
-    for (const sid of squads) this.world.squadOrders.delete(sid);
+    for (const sid of squads) { this.world.squadOrders.delete(sid); cancelSquadQueue(this.world, sid); }
     this.ui.toast('停止', 'info');
   }
 
   holdSelected() {
     const ok = issueHold(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '坚守' : '指令被拒绝：检查 IRI-4 中继', ok ? 'info' : 'bad');
+    this.ui.toast(ok ? '坚守' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
   }
 
   coverSelected() {
     const ok = issueCover(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '寻找掩体' : '指令被拒绝：检查 IRI-4 中继', ok ? 'info' : 'bad');
+    this.ui.toast(ok ? '寻找掩体' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
   }
 
   retreatSelected() {
     const ok = issueRetreat(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '后撤' : '指令被拒绝：检查 IRI-4 中继', ok ? 'info' : 'bad');
+    this.ui.toast(ok ? '后撤' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
   }
 
   extractSelected() {
     const s = this.session;
     if (!s?.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return; }
     const ok = issueExtract(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '前往撤离点' : '指令被拒绝：检查 IRI-4 中继', ok ? 'good' : 'bad');
+    this.ui.toast(ok ? '前往撤离点' : '指令被拒绝：检查通讯链路', ok ? 'good' : 'bad');
   }
 
   reloadSelected() {
@@ -497,10 +512,150 @@ export class App {
     this.ui.toast(any ? '装填中' : '无需装填或没有备弹', any ? 'info' : 'warn');
   }
 
+  splitSquad() {
+    const selected = this.selectedUnits();
+    if (!selected.length) { this.ui.toast('先选择要拆分的成员', 'warn'); return false; }
+    const groups = new Map();
+    for (const e of selected) {
+      const sid = e.get('team')?.squadId;
+      if (!groups.has(sid)) groups.set(sid, []);
+      groups.get(sid).push(e);
+    }
+    let oldId = null, members = null;
+    for (const [sid, list] of groups) {
+      const total = this.world.querySquad(sid, 'player').length;
+      if (total >= 2 && list.length < total) { oldId = sid; members = list; break; }
+    }
+    if (!oldId) {
+      for (const [sid, list] of groups) {
+        const total = this.world.querySquad(sid, 'player');
+        if (total.length >= 2) { oldId = sid; members = total.slice(0, Math.ceil(total.length / 2)); break; }
+      }
+    }
+    if (!oldId || !members?.length) { this.ui.toast('至少需要 2 名成员才能拆分', 'warn'); return false; }
+    const newId = this.nextSquadId();
+    const oldCaptainId = this.world.squadCaptains.get(oldId);
+    for (const e of members) this.moveSquadEntity(e, newId);
+    this.world.squadOrders.delete(newId);
+    cancelSquadQueue(this.world, newId);
+    this.world.squadCaptains.set(newId, this.pickCaptain(members).id);
+    if (oldCaptainId && members.some(e => e.id === oldCaptainId)) this.world.squadCaptains.delete(oldId);
+    const remaining = this.world.querySquad(oldId, 'player');
+    if (remaining.length) this.world.squadCaptains.set(oldId, this.pickCaptain(remaining).id);
+    this.selected = new Set(members);
+    this.view?.setSelection(this.selected);
+    this.ui.toast(`已拆分：小队 ${oldId} / 小队 ${newId}`, 'good');
+    this.hud?.refreshUnitPanel();
+    return true;
+  }
+
+  mergeSquads() {
+    const selected = this.selectedUnits();
+    if (!selected.length) { this.ui.toast('先选择要合并的成员', 'warn'); return false; }
+    const ids = [...new Set(selected.map(e => e.get('team')?.squadId))];
+    if (ids.length < 2) { this.ui.toast('至少选择两个小队', 'warn'); return false; }
+    const targetId = ids[0];
+    const moved = [];
+    for (const sid of ids.slice(1)) {
+      for (const e of this.world.querySquad(sid, 'player')) {
+        this.moveSquadEntity(e, targetId);
+        moved.push(e);
+      }
+      this.world.squadOrders.delete(sid);
+      cancelSquadQueue(this.world, sid);
+      this.world.squadCaptains.delete(sid);
+    }
+    const all = this.world.querySquad(targetId, 'player');
+    this.world.squadCaptains.set(targetId, this.pickCaptain(all).id);
+    this.selected = new Set(all);
+    this.view?.setSelection(this.selected);
+    this.ui.toast(`已合并 ${ids.length} 支小队 → 小队 ${targetId}`, 'good');
+    this.hud?.refreshUnitPanel();
+    return true;
+  }
+
+  nextSquadId() {
+    const used = new Set(this.world.queryTeam('player').map(e => e.get('team')?.squadId));
+    let i = 1;
+    while (used.has('S' + i)) i++;
+    return 'S' + i;
+  }
+
+  pickCaptain(members) {
+    return members.find(e => e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed)
+      || members.find(e => e.get('unit')?.def?.comms?.receiver && !e.get('health')?.downed)
+      || members.find(e => !e.get('health')?.downed)
+      || members[0];
+  }
+
+  moveSquadEntity(entity, squadId) {
+    const team = entity.get('team');
+    const ai = entity.get('ai');
+    if (team) team.squadId = squadId;
+    if (ai) {
+      ai.squadId = squadId;
+      ai.order = null;
+      ai.orderType = null;
+      ai.autonomous = false;
+    }
+  }
+
+  reinforce() {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
+    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const ids = s.reserve.slice(0, size);
+    const econ = this.data.economy;
+    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
+    if (this.campaign.state.money < cost) { this.ui.toast(`增援空投费用不足：需要 ₡${cost}`, 'bad'); return false; }
+    this.campaign.state.money -= cost;
+    this.campaign.save();
+    const sid = 'R' + (s.nextReinforceSquad = (s.nextReinforceSquad || 0) + 1);
+    const center = s.insertionPoint;
+    let first = null;
+    ids.forEach((rid, i) => {
+      const clone = this.campaign.getClone(rid);
+      if (!clone) return;
+      const ang = (i / Math.max(1, ids.length)) * Math.PI * 2;
+      const r = 5 + Math.sqrt(i) * 2.2;
+      let x = center.x + Math.cos(ang) * r;
+      let z = center.z + Math.sin(ang) * r;
+      if (this.world.mapService.isBlocked(x, z) || this.world.mapService.isDeepWater(x, z)) {
+        const open = this.world.pathService.findNearbyOpen(x, z, 12);
+        x = open.x; z = open.z;
+      }
+      const e = spawnClone(this.world, {
+        id: 'P-' + clone.id,
+        rosterId: clone.id,
+        type: clone.type,
+        squadId: sid,
+        x, z,
+        loadout: clone.equipment,
+        xp: clone.xp,
+        rank: clone.rank,
+        wounds: clone.wounds
+      });
+      s.playerUnitIds.add(e.id);
+      if (!first) first = e;
+    });
+    s.reserve = s.reserve.filter(id => !ids.includes(id));
+    if (first) {
+      this.world.squadCaptains.set(sid, first.id);
+      this.selected = new Set([first]);
+      this.view?.setSelection(this.selected);
+    }
+    this.ui.toast(`增援抵达：${ids.length} 人 · 费用 ₡${cost}`, 'good');
+    this.world.notify(`增援小队 ${sid} 已空投`, 'good');
+    this.hud?.refreshUnitPanel();
+    return true;
+  }
+
   throwGrenadeAt(x, z) {
     for (const e of this.selectedUnits()) {
       const inv = e.get('inventory');
       if (!inv) continue;
+      if (!this.world.squadHasLink(e.get('team')?.squadId)) { this.ui.toast('该小队已失联，无法投掷', 'bad'); return; }
       const item = ['进攻手榴弹', '防御手榴弹', '燃烧瓶', 'FCG-emp', '炸药块'].find(k => (inv.items[k] || 0) > 0);
       if (!item) continue;
       const r = throwExplosive(this.world, e, item, x, z);
@@ -586,7 +741,14 @@ export class App {
     const units = this.selectedUnits();
     if (!units.length) { this.ui.toast('先选择要接管的单位', 'warn'); return; }
     const e = units[0];
+    const sid = e.get('team')?.squadId;
+    if (!this.world.squadHasLink(sid)) {
+      this.ui.toast('该小队已失联，无法直接接管', 'bad');
+      return;
+    }
     this.directUnit = e;
+    this.directPending = null;
+    this.directDesiredSig = '';
     e.get('ai').directControl = true;
     e.get('ai').input = { x: 0, z: 0, sprint: false };
     this.view.setDirectUnit(e);
@@ -595,7 +757,8 @@ export class App {
     const c = document.getElementById('crosshair');
     if (c) c.classList.remove('hidden');
     try { document.getElementById('game-canvas').requestPointerLock(); } catch {}
-    this.ui.toast(`已接管 ${e.get('team').name} · WASD 移动 · 鼠标瞄准 · 左键射击 · V/Esc 退出`, 'good');
+    const delay = this.world.squadLinkDelay(sid);
+    this.ui.toast(`已接管 ${e.get('team').name} · 链路延迟 ${delay.toFixed(1)}s · WASD 移动 · 左键射击 · V/Esc 退出`, 'good');
   }
 
   exitDirectControl(silent = false) {
@@ -603,6 +766,8 @@ export class App {
       const ai = this.directUnit.get('ai');
       if (ai) { ai.directControl = false; ai.input = { x: 0, z: 0, sprint: false }; ai.forceFire = false; ai.trigger = false; }
       this.directFiring = false;
+      this.directPending = null;
+      this.directDesiredSig = '';
       this.directUnit = null;
     }
     if (this.view && this.view.mode === 'direct') this.view.setDirectUnit(null);
@@ -616,17 +781,40 @@ export class App {
   updateDirectControl(dt) {
     if (!this.directUnit || !this.view) return;
     if (!this.directUnit.alive || this.directUnit.get('health')?.downed) { this.exitDirectControl(); return; }
+    if (!this.world.squadHasLink(this.directUnit.get('team')?.squadId)) {
+      this.ui.toast('通讯中断，直接控制已释放', 'bad');
+      this.exitDirectControl(true);
+      return;
+    }
     const ai = this.directUnit.get('ai');
     const fwd = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
     const strafe = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
-    ai.input = { x: strafe, z: fwd, sprint: !!this.keys.shift };
     const canvas = document.getElementById('game-canvas');
     const rect = canvas.getBoundingClientRect();
     const picked = this.view.pickEntity(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
     const tgt = picked && picked.get('health') && picked.get('team')?.faction !== this.directUnit.get('team').faction ? picked : null;
-    if (tgt) { ai.targetId = tgt.id; ai.targetPos = { x: tgt.get('transform').x, z: tgt.get('transform').z }; }
-    else ai.targetId = null;
-    ai.trigger = !!tgt && !!this.directFiring;
+    const desired = {
+      x: strafe, z: fwd, sprint: !!this.keys.shift,
+      targetId: tgt?.id || null,
+      targetPos: tgt ? { x: tgt.get('transform').x, z: tgt.get('transform').z } : null,
+      fire: !!tgt && !!this.directFiring
+    };
+    const sig = `${desired.x},${desired.z},${desired.sprint},${desired.targetId},${desired.fire}`;
+    const delay = this.world.squadLinkDelay(this.directUnit.get('team')?.squadId);
+    if (!Number.isFinite(delay)) { this.exitDirectControl(true); return; }
+    if (sig !== this.directDesiredSig) {
+      this.directDesiredSig = sig;
+      this.directPending = { ...desired, at: this.world.time + delay };
+    }
+    if (this.directPending && this.world.time >= this.directPending.at) {
+      const d = this.directPending;
+      ai.input = { x: d.x, z: d.z, sprint: d.sprint };
+      ai.targetId = d.targetId;
+      ai.targetPos = d.targetPos;
+      ai.trigger = d.fire;
+      ai.forceFire = d.fire;
+      this.directPending = null;
+    }
   }
 
   // ------------------------------------------------------------------ misc
@@ -674,7 +862,7 @@ export class App {
             B 切换 2.5D/3D；V 接管单个单位（WASD 移动，鼠标瞄准，左键射击）。<br>
             R 装填 · C 找掩体 · X 压制 · H 坚守 · Y 撤退 · E 前往撤离点 · T 炮击 · G 投掷。<br>
             医疗物品在右侧单位面板中点击使用；IRI-2 会自动救治伤员。<br>
-            失去 IRI-4 的小队无法接受玩家指令；失去 IRI-3 后不再自动分配目标。
+            失去通讯接收者的小队无法接受玩家指令；失去精英后不再自动分配目标。
           </div>
           <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-p="resume">继续</button></div>`;
         root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();

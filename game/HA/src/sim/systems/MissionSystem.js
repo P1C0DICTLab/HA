@@ -19,9 +19,20 @@ function updateEnvironment(world, s, dt) {
   const env = s.environment;
   // 缺氧的体力/血容损失由 MedicalSystem 统一处理，避免重复扣减。
   if (env.temperature < -20) {
+    const guards = world.queryTeam('player').filter(e => {
+      const c = e.get('unit')?.def?.comms;
+      return c?.coldGuard && !e.get('health')?.downed;
+    });
     for (const e of world.queryTeam('player')) {
       const med = e.get('medical');
-      if (med) med.stamina = clamp(med.stamina - 0.8 * dt, 0, 100);
+      if (!med) continue;
+      const t = e.get('transform');
+      const protectedByGuard = guards.some(g => {
+        const gt = g.get('transform');
+        const r = g.get('unit')?.def?.comms?.coldGuard || 0;
+        return gt && t && dist2(t.x, t.z, gt.x, gt.z) <= r * r;
+      });
+      med.stamina = clamp(med.stamina - (protectedByGuard ? 0.35 : 0.8) * dt, 0, 100);
     }
   }
 }
@@ -164,7 +175,14 @@ function extractUnit(world, s, e) {
   e.alive = false;
   world.remove(e.id);
   world.notify(`${e.get('team')?.name || '单位'} 已撤离`, 'good');
-  world.eventBus.emit('extracted', { entity: e, rosterId: e.get('unit')?.rosterId });
+  const rosterId = e.get('unit')?.rosterId;
+  for (const obj of s.objectives) {
+    if (!obj.done && obj.requiresExtraction && obj.holderId && obj.holderId === rosterId) {
+      completeObjective(world, obj);
+      world.notify(`${obj.item} 已带回母舰`, 'good');
+    }
+  }
+  world.eventBus.emit('extracted', { entity: e, rosterId });
 }
 
 function updateWaves(world, s, dt) {
@@ -204,8 +222,23 @@ function checkEnd(world, s) {
   const alive = world.queryTeam('player');
   const allDone = s.objectives.every(o => o.done);
   if (alive.length === 0) {
-    if (allDone && s.extracted.length > 0) finishMission(world, s, true, s.extracted.length >= s.startPlayerCount ? '任务完成，全员撤离' : '任务完成，部分人员撤离');
-    else finishMission(world, s, false, allDone ? '全员阵亡' : '任务未完成且全员阵亡');
+    if (allDone && s.extracted.length > 0) {
+      finishMission(world, s, true, s.extracted.length >= s.startPlayerCount ? '任务完成，全员撤离' : '任务完成，部分人员撤离');
+      return;
+    }
+    if (s.reserve?.length) {
+      if (!s._reserveNotified) {
+        s._reserveNotified = true;
+        world.notify('地面小队全灭，预备队仍可用：按 N 呼叫增援', 'warn');
+      }
+      return;
+    }
+    finishMission(world, s, false, allDone ? '全员阵亡' : '任务未完成且全员阵亡');
+    return;
+  }
+  const allLost = alive.every(e => !world.squadHasLink(e.get('team')?.squadId));
+  if (allLost) {
+    finishMission(world, s, false, '地面全员失联');
     return;
   }
   if (allDone && s.extractionUnlocked && alive.length === 0 && s.extracted.length > 0) {
@@ -227,9 +260,17 @@ export function finishMission(world, s, success, reason) {
   }
   let lootValue = 0;
   for (const [k, n] of Object.entries(lootItems)) lootValue += (econ.lootItems[k]?.price || 0) * n;
-  const base = success ? (s.mission.reward?.money || 0) : 0;
+  const objectivesDone = s.objectives.every(o => o.done);
+  const base = success
+    ? (s.mission.reward?.money || 0)
+    : (objectivesDone ? Math.round((s.mission.reward?.money || 0) * 0.1) : 0);
   const extractionBonus = (econ.extractionBonus || 0) * s.extracted.length;
-  const money = base + extractionBonus + lootMoney + lootValue;
+  const podCapacity = Math.max(1, econ.returnPodCapacity || 10);
+  const returnPodCost = s.extracted.length
+    ? Math.ceil(s.extracted.length / podCapacity) * (econ.returnPodBase || 0)
+      + (econ.returnPodPerPerson || 0) * s.extracted.length
+    : 0;
+  const money = Math.max(0, base + extractionBonus + lootMoney + lootValue - returnPodCost);
   // 未撤离的单位在任务结束时视为失踪/损失
   for (const e of world.queryTeam('player')) {
     const rid = e.get('unit')?.rosterId;
@@ -239,7 +280,8 @@ export function finishMission(world, s, success, reason) {
     success, reason,
     missionId: s.mission.id, missionName: s.mission.name,
     money, baseReward: base, lootMoney, lootValue, lootItems,
-    extractionBonus,
+    extractionBonus, returnPodCost,
+    deploymentCost: s.deploymentCost || 0,
     extracted: s.extracted.map(u => ({ ...u, xp: u.xp, rank: u.rank, hpRatio: u.hpRatio })),
     deadRosterIds: s.deadRosterIds.slice(),
     kills: s.kills,

@@ -17,6 +17,8 @@ export class World {
     this.playerKnowledge = new Map();
     this.eventBus = new EventBus();
     this.squadOrders = new Map();
+    this.squadCaptains = new Map();
+    this.commandQueue = [];
     this.artillery = { cooldown: 0, missions: [] };
     this.tick = 0;
     this.time = 0;
@@ -126,14 +128,76 @@ export class World {
     return this.querySquad(squadId, faction);
   }
 
+  squadMembers(squadId) {
+    return this.querySquad(squadId, 'player').filter(e => !e.get('health')?.downed);
+  }
+
+  squadCaptain(squadId) {
+    const members = this.squadMembers(squadId);
+    if (!members.length) return null;
+    let captain = this.get(this.squadCaptains.get(squadId));
+    if (!captain || !captain.alive || captain.get('health')?.downed || captain.get('team')?.squadId !== squadId) {
+      captain = members[0];
+      this.squadCaptains.set(squadId, captain.id);
+    }
+    return captain;
+  }
+
+  squadReceiver(squadId) {
+    const members = this.squadMembers(squadId);
+    if (!members.length) return null;
+    const hasMarksman = members.some(e => e.get('unit')?.def?.role === 'marksman');
+    const hasRadio = members.some(e => e.get('unit')?.def?.role === 'radio');
+    // 原稿：IRI-7 只能经 IRI-4 接令；没有腐化接收者时不得借 IRI-3 直连。
+    if (hasMarksman && !hasRadio) {
+      const relay = this.nearbyReceiver(members, 'radio');
+      return relay ? { entity: relay, relay: true } : null;
+    }
+    const local = hasMarksman
+      ? members.find(e => e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver)
+      : members.find(e => e.get('unit')?.def?.comms?.receiver);
+    if (local) return { entity: local, relay: false };
+    const relay = this.nearbyReceiver(members);
+    if (relay) return { entity: relay, relay: true };
+    // GDD：任何克隆人都可任队长，队长携带通讯设备；普通队长仍有延迟。
+    const captain = this.squadCaptain(squadId);
+    return captain ? { entity: captain, relay: false, captain: true } : null;
+  }
+
+  nearbyReceiver(members, role = null) {
+    const cx = members.reduce((s, e) => s + e.get('transform').x, 0) / members.length;
+    const cz = members.reduce((s, e) => s + e.get('transform').z, 0) / members.length;
+    for (const e of this.queryTeam('player')) {
+      if (members.includes(e) || e.get('health')?.downed) continue;
+      const def = e.get('unit')?.def;
+      if (!def?.comms?.receiver) continue;
+      if (role && def.role !== role) continue;
+      const tr = e.get('transform');
+      if (tr && Math.hypot(tr.x - cx, tr.z - cz) <= 60) return e;
+    }
+    return null;
+  }
+
+  squadLinkDelay(squadId) {
+    const receiver = this.squadReceiver(squadId);
+    if (!receiver) return Infinity;
+    const comms = receiver.entity.get('unit')?.def?.comms || {};
+    let delay = comms.delay ?? 0.3;
+    if (receiver.relay) delay += 0.3;
+    const env = this.session?.environment || {};
+    if (env.interference || env.underground) delay += 0.5;
+    return delay;
+  }
+
+  squadHasLink(squadId) {
+    return !!this.squadReceiver(squadId);
+  }
+
   squadHasRadio(squadId) {
-    return this.querySquad(squadId, 'player').some(e => {
-      const u = e.get('unit');
-      return u?.def?.radio && !e.get('health')?.downed;
-    });
+    return this.squadHasLink(squadId);
   }
 
   squadCommander(squadId) {
-    return this.querySquad(squadId, 'player').find(e => e.get('unit')?.def?.role === 'commander') || null;
+    return this.querySquad(squadId, 'player').find(e => e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed) || null;
   }
 }

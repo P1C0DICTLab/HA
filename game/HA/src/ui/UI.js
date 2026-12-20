@@ -72,7 +72,7 @@ export class UI {
             <span>累计击杀 <b>${c.state.totalKills}</b></span>
           </div>
           <div class="menu-line"></div>
-          <div class="tiny muted">RTS × 搜打撤 · 2.5D / 3D · 本地存档</div>
+          <div class="tiny muted">即时战术 × 搜打撤 · 2.5D / 3D · 本地存档</div>
         </div>
       </div>`;
     this.show(html, (root) => {
@@ -132,7 +132,7 @@ export class UI {
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
-          <h1>行动选择<small>CAMPAIGN / CONTRACTS</small></h1>
+          <h1>行动选择<small>战役 / 合同</small></h1>
           <div class="head-actions">
             ${this.money()}
             <button data-a="roster">兵营</button>
@@ -145,7 +145,7 @@ export class UI {
         <div class="panel-title" style="margin:26px 0 12px">行动记录</div>
         <div class="panel small muted" style="line-height:1.9">
           已完成行动 ${this.campaign.state.missionsDone} 次 · 累计击杀 ${this.campaign.state.totalKills} · 累计撤离 ${this.campaign.state.totalExtracted} 人次<br>
-          提示：失去 IRI-4 的小队将无法接受玩家指令；失去 IRI-3 后小队不再进行目标分配。任务完成后前往撤离点带走战利品。
+          提示：任何克隆人都可任队长并携带通讯设备；幻星（IRI-7）只能经腐化（IRI-4）接令。失去精英后小队不再进行目标分配。任务完成后前往撤离点带走战利品。
         </div>
       </div></div>`;
     this.show(html, (root) => {
@@ -173,13 +173,16 @@ export class UI {
         extractionIndex: 0,
         selectedSquad: 'A',
         selectedCloneId: null,
-        squads: Array.from({ length: maxSquads }, (_, i) => ({ id: String.fromCharCode(65 + i), units: [] }))
+        squads: Array.from({ length: maxSquads }, (_, i) => ({ id: String.fromCharCode(65 + i), units: [], captainId: null }))
       };
     }
     this.deployment.mission = mission;
     this.deployment.maxSquads = maxSquads;
     const readyIds = new Set(this.campaign.readyRoster().map(c => c.id));
-    for (const sq of this.deployment.squads) sq.units = sq.units.filter(u => readyIds.has(u.rosterId));
+    for (const sq of this.deployment.squads) {
+      sq.units = sq.units.filter(u => readyIds.has(u.rosterId));
+      if (!sq.units.some(u => u.rosterId === sq.captainId)) sq.captainId = sq.units[0]?.rosterId || null;
+    }
     this.ensurePreview(mission);
     this.renderDeployment();
   }
@@ -221,24 +224,30 @@ export class UI {
       const disabled = !inSquad && (selectedSquadFull || totalSelected >= maxRoster);
       return `<div class="clone-row ${dep.selectedCloneId === c.id ? 'selected' : ''} ${disabled ? 'disabled' : ''}" data-clone="${c.id}">
         <input type="checkbox" ${inSquad ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
-        <div class="clone-name"><b>${esc(c.name)}</b><small>${esc(def.label)} · ${c.xp} XP · ${inSquad ? '小队 ' + inSquad.id : '待命'}</small></div>
+        <div class="clone-name"><b>${esc(c.name)}</b><small>${esc(def.label)} · ${c.xp} 经验 · ${inSquad ? '小队 ' + inSquad.id : '待命'}</small></div>
         <span class="tiny muted">${c.status === 'recovering' ? '恢复中' : ''}</span>
       </div>`;
     }).join('') || '<div class="empty-note">没有可部署的克隆体。去兵营招募。</div>';
 
     const squadHtml = dep.squads.map(sq => {
-      const hasRadio = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.radio);
+      const hasMarksman = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.role === 'marksman');
+      const hasRadio = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.role === 'radio');
       const hasCmd = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.role === 'commander');
       const units = sq.units.map(u => {
         const c = this.campaign.getClone(u.rosterId);
         if (!c) return '';
         return `<div class="row between small" style="padding:2px 0"><span>${esc(c.name)} <span class="muted">${esc(this.data.units[c.type].label)}</span></span><button class="small-btn ghost" data-remove="${c.id}">×</button></div>`;
       }).join('') || '<div class="tiny muted">空</div>';
+      const captainOptions = sq.units.map(u => {
+        const c = this.campaign.getClone(u.rosterId);
+        return c ? `<option value="${c.id}" ${sq.captainId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(this.data.units[c.type].label)}</option>` : '';
+      }).join('');
       return `<div class="squad-box">
         <h4>小队 ${sq.id} · ${sq.units.length}/${squadSize}</h4>
+        ${sq.units.length ? `<div class="row between tiny" style="margin-bottom:4px"><span>队长</span><select data-captain="${sq.id}" style="max-width:140px">${captainOptions}</select></div>` : ''}
         ${units}
-        ${sq.units.length && !hasRadio ? '<div class="warn">缺少 IRI-4：该小队无法接受指令</div>' : ''}
-        ${sq.units.length && !hasCmd ? '<div class="warn">缺少 IRI-3：无目标分配</div>' : ''}
+        ${sq.units.length && hasMarksman && !hasRadio ? '<div class="warn">幻星只能经腐化（IRI-4）接令：该小队将失联</div>' : ''}
+        ${sq.units.length && !hasCmd ? '<div class="warn">缺少精英：无目标分配</div>' : ''}
       </div>`;
     }).join('');
 
@@ -276,6 +285,7 @@ export class UI {
                 <span>沙暴 <b>${Math.round((mission.environment?.sandstorm || 0) * 100)}%</b></span>
                 <span>火力支援 <b>${mission.support?.artillery ? '可用' : '不可用'}</b></span>
                 <span>轨道支援 <b>${mission.support?.orbital ? '可用' : '不可用'}</b></span>
+                <span>撤离风险 <b class="${mission.extraction?.antiAir ? 'red' : 'green'}">${mission.extraction?.antiAir ? '防空覆盖' : '低'}</b></span>
               </div>
             </div>
             <div class="panel">
@@ -319,7 +329,7 @@ export class UI {
             </div>
             <div class="panel">
               <div class="row between">
-                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : ''}</span>
+                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : `空投 ₡${(this.data.economy.airdropBase || 0) + (this.data.economy.airdropPerPerson || 0) * totalSelected} · 返回舱（${this.data.economy.returnPodCapacity || 10} 人/具）₡${Math.ceil(totalSelected / (this.data.economy.returnPodCapacity || 10)) * (this.data.economy.returnPodBase || 0)}`}</span>
                 <button class="primary" id="start-mission" ${totalSelected === 0 ? 'disabled' : ''}>开始任务 →</button>
               </div>
             </div>
@@ -351,6 +361,12 @@ export class UI {
       root.querySelectorAll('[data-remove]').forEach(b => {
         b.onclick = (ev) => { ev.stopPropagation(); this.removeFromSquad(b.dataset.remove); this.renderDeployment(); };
       });
+      root.querySelectorAll('[data-captain]').forEach(sel => {
+        sel.onchange = () => {
+          const sq = dep.squads.find(q => q.id === sel.dataset.captain);
+          if (sq) { sq.captainId = sel.value; this.renderDeployment(); }
+        };
+      });
       root.querySelectorAll('[data-insertion]').forEach(el => {
         el.onclick = () => { dep.insertionIndex = parseInt(el.dataset.insertion, 10); this.renderDeployment(); };
       });
@@ -369,7 +385,7 @@ export class UI {
     const max = mission.limits?.roster || 20;
     const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
     const ready = this.campaign.readyRoster();
-    for (const sq of dep.squads) sq.units = [];
+    for (const sq of dep.squads) { sq.units = []; sq.captainId = null; }
     let i = 0;
     for (const c of ready) {
       if (i >= max) break;
@@ -377,6 +393,11 @@ export class UI {
       if (sq.units.length >= size) { i++; continue; }
       sq.units.push({ rosterId: c.id, loadout: c.equipment });
       i++;
+    }
+    for (const sq of dep.squads) {
+      if (!sq.units.length) continue;
+      const receiver = sq.units.find(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.comms?.receiver);
+      sq.captainId = (receiver || sq.units[0]).rosterId;
     }
     dep.selectedCloneId = ready[0]?.id || null;
     this.renderDeployment();
@@ -391,11 +412,13 @@ export class UI {
     if (sq.units.length >= size) return;
     if (this.allDeployedIds().size >= max) return;
     sq.units.push({ rosterId: cloneId, loadout: this.campaign.getClone(cloneId).equipment });
+    if (!sq.captainId) sq.captainId = cloneId;
   }
 
   removeFromSquad(cloneId) {
     for (const sq of this.deployment.squads) {
       sq.units = sq.units.filter(u => u.rosterId !== cloneId);
+      if (sq.captainId === cloneId) sq.captainId = sq.units[0]?.rosterId || null;
     }
   }
 
@@ -420,7 +443,7 @@ export class UI {
     const pdef = e.primary ? this.data.weapons[e.primary] : null;
 
     return `
-      <div class="row between"><div><div style="font-size:16px">${esc(clone.name)}</div><div class="tiny muted">${esc(def.label)} · ${clone.xp} XP · 等级 ${clone.rank}</div></div><span class="tag">${esc(def.role)}</span></div>
+      <div class="row between"><div><div style="font-size:16px">${esc(clone.name)}</div><div class="tiny muted">${esc(def.label)} · ${clone.xp} 经验 · 等级 ${clone.rank}</div></div><span class="tag">${esc(def.label)}</span></div>
       <div class="sep"></div>
       <div class="loadout-row"><label>主武器</label><select data-eq="primary">${primaryOptions.map(w => `<option value="${esc(w)}" ${e.primary === w ? 'selected' : ''}>${esc(w)}${this.data.economy.weaponPrices[w] ? ' · ₡' + this.data.economy.weaponPrices[w] : ''}</option>`).join('')}</select></div>
       <div class="loadout-row"><label>副武器</label><select data-eq="sidearm">${sidearmOptions.map(w => `<option value="${esc(w)}" ${e.sidearm === w ? 'selected' : ''}>${w ? esc(w) : '无'}</option>`).join('')}</select></div>
@@ -628,10 +651,15 @@ export class UI {
     const mission = dep.mission;
     const squads = dep.squads.filter(s => s.units.length).map(s => ({
       id: s.id,
+      captainId: s.captainId,
       units: s.units.filter(u => this.campaign.getClone(u.rosterId))
         .map(u => ({ rosterId: u.rosterId, loadout: this.campaign.getClone(u.rosterId).equipment }))
     })).filter(s => s.units.length);
     if (!squads.length) { this.toast('没有可部署的克隆体', 'warn'); return; }
+    const count = squads.reduce((n, sq) => n + sq.units.length, 0);
+    const econ = this.data.economy;
+    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
+    if (this.campaign.state.money < cost) { this.toast(`空投费用不足：需要 ₡${cost}`, 'bad'); return; }
     const payload = {
       insertionIndex: dep.insertionIndex,
       extractionIndex: dep.extractionIndex,
@@ -679,7 +707,7 @@ export class UI {
       body = Object.entries(this.data.economy.upgrades).map(([key, u]) => {
         const lv = this.campaign.upgrades[key] || 0;
         const price = u.price + lv * u.step;
-        return card(`${u.name} · Lv.${lv}/${u.max}`, `${esc(u.desc)}`, lv >= u.max ? '已满级' : price, 'upgrade:' + key, lv >= u.max || this.campaign.money < price);
+        return card(`${u.name} · 等级 ${lv}/${u.max}`, `${esc(u.desc)}`, lv >= u.max ? '已满级' : price, 'upgrade:' + key, lv >= u.max || this.campaign.money < price);
       }).join('');
     }
 
@@ -735,7 +763,7 @@ export class UI {
       return `<div class="roster-row">
         <span><b>${esc(c.name)}</b><br><span class="tiny muted">${c.id}</span></span>
         <span>${esc(def.label)}</span>
-        <span>Lv.${c.rank} · ${c.xp}XP</span>
+        <span>等级 ${c.rank} · ${c.xp} 经验</span>
         <span class="tiny muted">${esc(e.primary || '无主武器')} / ${esc(e.sidearm || '无副武器')} / ${esc(e.armor)}<br>负重 ${mass.toFixed(1)}/${cap.toFixed(1)}kg</span>
         <span class="row">${status}<button class="small-btn" data-equip="${c.id}">装备</button></span>
       </div>`;
@@ -753,7 +781,7 @@ export class UI {
         <div class="panel" style="margin-top:14px">
           <div class="panel-title">编制说明</div>
           <div class="small muted" style="line-height:1.8">
-            每支小队建议包含 1 名 IRI-4（无线电）与 1 名 IRI-3（指挥官）。IRI-4 阵亡后该小队无法接受玩家指令；IRI-3 阵亡后不再进行目标分配。<br>
+            每支小队建议包含 1 名精英（IRI-3）或腐化（IRI-4）作为接收者。接收者阵亡后，小队只能依靠附近友军中继；无中继则失联。<br>
             克隆体阵亡后永久损失；撤离时生命值低于 75% 的克隆体需要休整 1–2 次任务。
           </div>
         </div>
@@ -853,7 +881,7 @@ export class UI {
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
-          <h1>行动报告<small>AFTER ACTION REPORT</small></h1>
+          <h1>行动报告<small>作战记录</small></h1>
           <div class="head-actions">${this.money()}<button data-a="roster">兵营</button></div>
         </div>
         <div class="aa-grid">
@@ -874,14 +902,15 @@ export class UI {
               <div>物品价值 <span class="loot">₡ ${result.lootValue || 0}</span></div>
               <div>物品 ${loot}</div>
               <div>任务奖励 <span class="loot">₡ ${result.baseReward || 0}</span></div>
-              <div>撤离奖励 <span class="loot">₡ ${result.extractionBonus || 0}</span></div>
-              <div style="margin-top:8px;font-size:14px">合计 <span class="amber">₡ ${result.money || 0}</span></div>
+              <div>空投费用 <span class="red">−₡ ${result.deploymentCost || 0}</span></div>
+              <div>返回舱费用 <span class="red">−₡ ${result.returnPodCost || 0}</span></div>
+              <div style="margin-top:8px;font-size:14px">本次结算 <span class="amber">₡ ${result.money || 0}</span></div>
             </div>
           </div>
           <div class="stack">
             <div class="panel">
               <div class="panel-title">撤离人员</div>
-              <div class="aa-list">${extracted.map(u => `<div>${esc(u.name)} <span class="muted">${esc(this.data.units[u.type]?.label || u.type)}</span> · Lv.${u.rank} · ${u.xp}XP · HP ${Math.round((u.hpRatio || 1) * 100)}%</div>`).join('') || '<div class="muted">无人撤离</div>'}</div>
+              <div class="aa-list">${extracted.map(u => `<div>${esc(u.name)} <span class="muted">${esc(this.data.units[u.type]?.label || u.type)}</span> · 等级 ${u.rank} · ${u.xp} 经验 · 生命 ${Math.round((u.hpRatio || 1) * 100)}%</div>`).join('') || '<div class="muted">无人撤离</div>'}</div>
               <div class="sep"></div>
               <div class="panel-title">损失</div>
               <div class="aa-list red">${(result.deadNames || result.deadRosterIds || []).map(n => `<div>${esc(n)} 阵亡</div>`).join('') || '<div class="muted">无</div>'}</div>

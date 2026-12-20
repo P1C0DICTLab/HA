@@ -37,6 +37,12 @@ export function findCover(world, entity, threats, opts = {}) {
   const occupied = world.querySquad(entity.get('team')?.squadId, entity.get('team')?.faction)
     .filter(e => e !== entity)
     .map(e => e.get('transform')).filter(Boolean);
+  const enemies = cfg.preferFewEnemies
+    ? world.aliveEnemies().sort((a, b) => {
+        const at = a.get('transform'), bt = b.get('transform');
+        return dist2(tr.x, tr.z, at?.x ?? 0, at?.z ?? 0) - dist2(tr.x, tr.z, bt?.x ?? 0, bt?.z ?? 0);
+      }).slice(0, 8)
+    : [];
 
   for (const r of RINGS) {
     if (r > maxR) break;
@@ -48,7 +54,15 @@ export function findCover(world, entity, threats, opts = {}) {
       if (occupied.some(o => dist2(o.x, o.z, x, z) < 2.2)) continue;
       const q = coverQualityAt(world, x, z, list, stance);
       if (q < cfg.minQuality) continue;
-      let score = q * 100 - r * cfg.distanceWeight * 10;
+      let exposure = 0;
+      if (enemies.length) {
+        const y = map.getHeightAt(x, z) + (stance === 'crouch' ? 0.95 : 1.55);
+        for (const en of enemies) {
+          const et = en.get('transform');
+          if (et && map.losCached(x, y, z, et.x, et.y + 1.35, et.z)) exposure++;
+        }
+      }
+      let score = q * 100 - r * cfg.distanceWeight * 10 - exposure * (cfg.enemyLosWeight || 2.4);
       if (opts.preferForward) {
         const fwd = { x: Math.sin(tr.yaw), z: Math.cos(tr.yaw) };
         score += ((x - tr.x) * fwd.x + (z - tr.z) * fwd.z) * 0.15;
