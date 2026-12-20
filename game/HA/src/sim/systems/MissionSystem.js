@@ -132,6 +132,19 @@ function updateExtraction(world, s, dt) {
   if (!zone) return;
   const zt = zone.get('transform');
   const z = zone.get('zone');
+  let antiAirThreat = 0;
+  if (s.extractionAntiAir) {
+    for (const e of world.entities.values()) {
+      if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
+      const et = e.get('transform');
+      if (et && dist2(et.x, et.z, zt.x, zt.z) <= 500 * 500) antiAirThreat++;
+    }
+    if (antiAirThreat && (!s._antiAirWarnAt || world.time - s._antiAirWarnAt > 6)) {
+      s._antiAirWarnAt = world.time;
+      world.notify(`撤离点处于防空威胁：${antiAirThreat} 个敌军在 500 米内，撤离速度减半`, 'warn');
+    }
+  }
+  const rate = antiAirThreat ? 0.5 : 1;
   const inside = new Set();
   for (const e of world.queryTeam('player')) {
     const h = e.get('health');
@@ -143,7 +156,7 @@ function updateExtraction(world, s, dt) {
       continue;
     }
     inside.add(e.id);
-    const timer = (s.extractionTimers.get(e.id) || 0) + dt;
+    const timer = (s.extractionTimers.get(e.id) || 0) + dt * rate;
     s.extractionTimers.set(e.id, timer);
     if (timer >= (s.extractionHold || 5)) extractUnit(world, s, e);
   }
