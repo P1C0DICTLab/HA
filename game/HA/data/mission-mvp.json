@@ -1,0 +1,12 @@
+{
+  "name": "MVP1.0",
+  "mapSize": 500,
+  "seed": 1337,
+  "entities": [
+    { "id": "P-1", "unit": "IRI-3",   "team": "player", "squadId": "A", "x": -20, "z": -20 },
+    { "id": "P-2", "unit": "IRI-1",   "team": "player", "squadId": "A", "x": -25, "z": -20 },
+    { "id": "P-3", "unit": "IRI-1",   "team": "player", "squadId": "A", "x": -15, "z": -20 },
+    { "id": "E-1", "unit": "Enemy-1", "team": "enemy",  "squadId": "E", "x":  20, "z":  40 },
+    { "id": "E-2", "unit": "Enemy-1", "team": "enemy",  "squadId": "E", "x":  25, "z":  25 }
+  ]
+}

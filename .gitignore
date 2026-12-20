@@ -1,0 +1,4 @@
+*.pdf
+PCWengine/
+.vscode/
+.backup/

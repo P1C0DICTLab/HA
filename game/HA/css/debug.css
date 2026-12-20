@@ -1,0 +1,10 @@
+#debug-panel {
+  position: fixed; top: 8px; right: 8px; width: 360px;
+  background: rgba(0, 0, 0, 0.85); padding: 8px 10px;
+  border-radius: 4px; border: 1px solid #444;
+  font-family: ui-monospace, monospace; font-size: 11px;
+  color: #8f8; z-index: 50; pointer-events: none;
+  max-height: 90vh; overflow-y: auto; line-height: 1.4;
+}
+#debug-panel b { color: #ff8; }
+#debug-panel hr { border: none; border-top: 1px solid #444; margin: 4px 0; }

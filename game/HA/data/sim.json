@@ -1,0 +1,17 @@
+{
+  "tickRate": 40,
+  "gravity": 9.8,
+  "visionRanges": [
+    { "angleDeg": 360, "distance": 5 },
+    { "angleDeg": 140, "distance": 150 },
+    { "angleDeg": 60, "distance": 400 },
+    { "angleDeg": 20, "distance": 1300, "requireRangedWeapon": true }
+  ],
+  "projectile": {
+    "rayAngleThresholdDeg": 30
+  },
+  "dataLine": {
+    "observationTTL": 5.0,
+    "maxObservations": 4096
+  }
+}

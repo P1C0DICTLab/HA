@@ -1,0 +1,18 @@
+{
+  "制式步枪": {
+    "damage": 120,
+    "cooldown": 0.1,
+    "mag": 21,
+    "reload": 2.0,
+    "range": 1200,
+    "preferredRange": 200
+  },
+  "莫辛纳甘": {
+    "damage": 120,
+    "cooldown": 0.5,
+    "mag": 5,
+    "reload": 3.0,
+    "range": 800,
+    "preferredRange": 30
+  }
+}

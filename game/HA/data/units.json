@@ -1,0 +1,26 @@
+{
+  "IRI-1": {
+    "name": "基础炮灰",
+    "hp": 160,
+    "armor": [0.9, 0.8, 0.8, 0.8],
+    "speed": 5,
+    "defaultWeapon": "制式步枪",
+    "color": "#66ccff"
+  },
+  "IRI-3": {
+    "name": "指挥官",
+    "hp": 240,
+    "armor": [0.8, 0.8, 0.8, 0.8],
+    "speed": 5,
+    "defaultWeapon": "制式步枪",
+    "color": "#33aaff"
+  },
+  "Enemy-1": {
+    "name": "敌人",
+    "hp": 1000,
+    "armor": [0.9, 0.9, 0.9, 0.9],
+    "speed": 4,
+    "defaultWeapon": "莫辛纳甘",
+    "color": "#ff6666"
+  }
+}
