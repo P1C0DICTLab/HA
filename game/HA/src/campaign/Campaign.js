@@ -22,6 +22,8 @@ export class Campaign {
       roster,
       upgrades: { marksmanship: 0, plating: 0, medical: 0, radio: 0, artillery: 0, carry: 0, squad: 0 },
       completed: [],
+      mainDone: [],
+      ending: null,
       unlocked: ['tutorial'],
       contracts: [],
       missionsDone: 0,
@@ -68,6 +70,8 @@ export class Campaign {
       s.unlocked = s.unlocked || ['tutorial'];
       if ((s.unlocked.includes('ruins') || s.unlocked.includes('sandstorm')) && !s.unlocked.includes('iceRelay')) s.unlocked.push('iceRelay');
       s.completed = s.completed || [];
+      s.mainDone = s.mainDone || [];
+      s.ending = s.ending || null;
       s.upgrades = s.upgrades || {};
       s.roster = s.roster || [];
       for (const c of s.roster) {
@@ -305,8 +309,12 @@ export class Campaign {
       const idx = this.state.roster.findIndex(c => c.id === id);
       if (idx >= 0) this.state.roster.splice(idx, 1);
     }
-    if (result.success && result.missionId?.startsWith('proc-') && !this.state.completed.includes(result.missionId)) {
-      this.state.completed.push(result.missionId);
+    if (result.success && result.missionId) {
+      if (result.missionId.startsWith('proc-')) {
+        if (!this.state.completed.includes(result.missionId)) this.state.completed.push(result.missionId);
+      } else if (!this.state.mainDone.includes(result.missionId)) {
+        this.state.mainDone.push(result.missionId);
+      }
     }
     for (const id of result.unlock || []) {
       if (!this.state.unlocked.includes(id)) this.state.unlocked.push(id);

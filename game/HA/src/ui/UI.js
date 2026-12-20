@@ -80,6 +80,8 @@ export class UI {
       root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      const endingBtn = root.querySelector('[data-a="ending"]');
+      if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
       root.querySelector('[data-a="settings"]').onclick = () => this.showSettings();
       root.querySelector('[data-a="about"]').onclick = () => this.showAbout();
     });
@@ -105,6 +107,55 @@ export class UI {
   }
 
   // ------------------------------------------------------------ mission select
+  mainStoryComplete() {
+    const ids = ['tutorial', 'ruins', 'sandstorm', 'vacuum', 'rebel', 'iceRelay'];
+    return ids.every(id => (this.campaign.state.mainDone || []).includes(id));
+  }
+
+  showEndingChoice() {
+    const ending = this.campaign.state.ending;
+    if (ending) { this.showEpilogue(ending); return; }
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head"><h1>终局抉择<small>母舰 · 伊年</small></h1><div class="head-actions">${this.money()}</div></div>
+        <div class="panel">
+          <div class="small muted" style="line-height:1.9;margin-bottom:18px">
+            六次行动已经结束。母舰要求你返回汇报，但你可以选择自己的结局。历史行动会改变尾声，但不会替你做出选择。
+          </div>
+          <div class="grid cols-3">
+            <div class="panel"><div class="panel-title">继续效命</div><div class="small muted">回到机械帝国的编制，继续执行下一轮回收与清剿。你会活下去，但仍是资产。</div><button class="primary" style="width:100%;margin-top:14px" data-ending="loyal">选择忠诚</button></div>
+            <div class="panel"><div class="panel-title">主动反抗</div><div class="small muted">把枪口转向培育你的帝国。胜算很低，但这是你自己的决定。</div><button class="danger" style="width:100%;margin-top:14px" data-ending="betray">选择背叛</button></div>
+            <div class="panel"><div class="panel-title">脱离监管</div><div class="small muted">带着战利品和还能信任的同伴离开航线，消失在星图边缘。</div><button style="width:100%;margin-top:14px" data-ending="flee">选择逃离</button></div>
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      root.querySelectorAll('[data-ending]').forEach(b => {
+        b.onclick = () => {
+          this.campaign.state.ending = b.dataset.ending;
+          this.campaign.save();
+          this.showEpilogue(b.dataset.ending);
+        };
+      });
+    });
+  }
+
+  showEpilogue(ending) {
+    const text = {
+      loyal: '你回到母舰，交出记录芯片。帝国为你更换了新的编号，也为你保留了旧的伤。下一批克隆人会在清晨被唤醒。',
+      betray: '你关闭了敌我识别，把第一发子弹送进母舰的指挥舱。星图上多了一条无法回头的航线，也多了几个愿意跟随你的名字。',
+      flee: '返回舱没有按预定航线降落。你们切断通讯，带着战利品和伤员消失在冰层之下。帝国会记住你们，但暂时找不到你们。'
+    }[ending] || '行动结束。';
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head"><h1>尾声<small>HA / 伊利卡拉</small></h1><div class="head-actions">${this.money()}</div></div>
+        <div class="panel"><div class="panel-title">你的选择</div><div class="small" style="line-height:2;font-size:16px">${esc(text)}</div>
+        <div class="sep"></div><div class="tiny muted">累计完成行动 ${this.campaign.state.missionsDone} 次 · 累计击杀 ${this.campaign.state.totalKills} · 累计撤离 ${this.campaign.state.totalExtracted} 人次</div>
+        <button class="primary" style="margin-top:18px" id="epilogue-back">返回行动选择 →</button></div>
+      </div></div>`;
+    this.show(html, (root) => { root.querySelector('#epilogue-back').onclick = () => this.showMissionSelect(); });
+  }
+
   showMissionSelect() {
     if (this.campaign.state.missionsDone >= 2) {
       while (this.campaign.state.contracts.length < 3) this.campaign.generateContract(this.data.missions);
@@ -137,6 +188,7 @@ export class UI {
             ${this.money()}
             <button data-a="roster">兵营</button>
             <button data-a="shop">装备商店</button>
+            ${this.mainStoryComplete() ? `<button class="primary" data-a="ending">${this.campaign.state.ending ? '查看终局' : '终局抉择'}</button>` : ''}
             ${this.backButton()}
           </div>
         </div>
@@ -159,6 +211,8 @@ export class UI {
       this.bindBack(() => this.showMainMenu());
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      const endingBtn = root.querySelector('[data-a="ending"]');
+      if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
     });
   }
 
@@ -340,6 +394,8 @@ export class UI {
       this.bindBack(() => this.showMissionSelect());
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      const endingBtn = root.querySelector('[data-a="ending"]');
+      if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
       const pick = root.querySelector('#squad-pick');
       pick.onchange = () => { dep.selectedSquad = pick.value; this.renderDeployment(); };
       root.querySelector('#auto-fill').onclick = () => this.autoFill();
@@ -919,6 +975,7 @@ export class UI {
               <div class="panel-title">解锁</div>
               <div class="aa-list">${(result.unlock || []).map(u => `<div class="green">新行动：${esc(this.data.missions[u]?.name || u)}</div>`).join('') || '<div class="muted">无</div>'}</div>
               <div class="sep"></div>
+              ${this.mainStoryComplete() && !this.campaign.state.ending ? '<button class="primary" style="width:100%;margin-bottom:8px" id="aa-ending">主线完成：终局抉择 →</button>' : ''}
               <button class="primary" style="width:100%" id="aa-continue">返回行动选择 →</button>
             </div>
           </div>
@@ -926,6 +983,8 @@ export class UI {
       </div></div>`;
     this.show(html, (root) => {
       root.querySelector('#aa-continue').onclick = () => this.showMissionSelect();
+      const aaEnding = root.querySelector('#aa-ending');
+      if (aaEnding) aaEnding.onclick = () => this.showEndingChoice();
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
     });
   }
