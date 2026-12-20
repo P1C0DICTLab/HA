@@ -89,7 +89,7 @@ export class World {
     const ttl = this.config.sim?.dataLine?.observationTTL || 6;
     for (const o of this.dataLine) {
       if (o.type !== 'enemy') continue;
-      if (o.faction !== 'player') continue;
+      if (o.sourceFaction !== 'player') continue;
       const target = this.entities.get(o.target);
       if (!target || !target.alive) continue;
       const prev = this.playerKnowledge.get(o.target);

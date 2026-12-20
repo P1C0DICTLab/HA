@@ -65,7 +65,7 @@
     "arriveDistance": 1.2
   },
   "loot": {
-    "pickupRadius": 4,
+    "pickupRadius": 10,
     "crateMoney": [30, 90],
     "crateLoot": ["废料", "情报芯片", "军用电池", "生物样本", "加密数据"],
     "crateWeights": [0.45, 0.2, 0.15, 0.12, 0.08]

@@ -32,12 +32,20 @@ export class GameSession {
     this.sim.addSystem(explosionUpdate);
     this.sim.addSystem(missionUpdate);
     this.sim.addSystem(effectsUpdate);
-
+    this._acc = 0;
+    this._step = 1 / (data.sim.tickRate || 40);
   }
 
   tick(dt) {
     if (this.session.status !== 'active') return;
-    this.sim.tick(dt);
+    this._acc += Math.min(0.25, dt);
+    let steps = 0;
+    while (this._acc >= this._step && steps < 8) {
+      this.sim.tick(this._step);
+      this._acc -= this._step;
+      steps++;
+    }
+    if (steps >= 8) this._acc = 0;
   }
 
   get mission() { return this.session.mission; }

@@ -38,9 +38,12 @@ function updatePlayerSquad(world, squadId, members, dt) {
   const commander = alive.find(e => e.get('unit')?.def?.role === 'commander');
   const order = world.squadOrders.get(squadId);
 
-  if (!radio) {
-    if (order) {
-      world.squadOrders.delete(squadId);
+  if (radio) {
+    if (!world._radioSeen) world._radioSeen = {};
+    world._radioSeen[squadId] = true;
+  } else {
+    if (order) world.squadOrders.delete(squadId);
+    if (world._radioSeen?.[squadId]) {
       if (!world._radioLostNotified) world._radioLostNotified = {};
       if (!world._radioLostNotified[squadId]) {
         world._radioLostNotified[squadId] = true;
@@ -49,7 +52,10 @@ function updatePlayerSquad(world, squadId, members, dt) {
     }
     for (const m of alive) m.get('ai').autonomous = true;
   }
-  if (!commander) {
+  if (commander) {
+    if (!world._commanderSeen) world._commanderSeen = {};
+    world._commanderSeen[squadId] = true;
+  } else if (world._commanderSeen?.[squadId]) {
     if (!world._commanderLostNotified) world._commanderLostNotified = {};
     if (!world._commanderLostNotified[squadId]) {
       world._commanderLostNotified[squadId] = true;
@@ -140,7 +146,9 @@ function updateEnemySquad(world, squadId, members, dt) {
 }
 
 function maybeCallArtillery(world, squadId, alive, radio, threats) {
-  if (!threats.length) return;
+  if (!threats.length || world.time < 15) return;
+  const avgSupp = alive.reduce((n, e) => n + (e.get('ai').suppression || 0), 0) / alive.length;
+  if (avgSupp < 18 && threats.length < 3) return;
   const cfg = world.config.ai.artillery;
   if (world.artillery.cooldown > 0) return;
   if (threats.length < 2) return;
@@ -166,7 +174,7 @@ function maybeCallArtillery(world, squadId, alive, radio, threats) {
     blast: { damage: cfg.damage, R: cfg.R, radius: cfg.radius, damageType: 'impact', suppression: 70 }
   });
   world._lastAIArtillery = world.time;
-  world.notify(`IRI-4 自动呼叫炮火：${shells} 发，8 秒后弹着`, 'good');
+  world.notify(`IRI-4 自动呼叫炮火：${shells} 发，${Math.round(cfg.delay)} 秒后弹着`, 'good');
   bark(world, radio, 'artillery', { x: center.x, z: center.z });
 }
 

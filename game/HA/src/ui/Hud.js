@@ -7,6 +7,11 @@ const BP_TEXT = {
   normal: '正常', hypotensionMild: '轻度低血压', hypotension: '低血压',
   hypertensionMild: '轻度高血压', hypertension: '高血压'
 };
+const WOUND_TEXT = {
+  graze: '擦伤', bullet: '枪伤', bulletDeep: '贯通伤', shrapnel: '破片伤',
+  burn: '灼伤', amputate: '断肢', blunt: '钝击伤'
+};
+const OBJ_TEXT = { recon: '侦察', loot: '回收', eliminate: '清除', control: '控制', survive: '坚守' };
 const ROLE_TEXT = {
   line: '线列', medic: '医疗', commander: '指挥', radio: '无线电',
   scout: '侦察', heavy: '重装', marksman: '射手', laser: '溶解'
@@ -24,10 +29,7 @@ export class Hud {
     this.barks = [];
     this._lastPanel = 0;
     this._lastBark = 0;
-    this._toastHandler = (e) => {
-      if (this.app.campaign.state.settings?.showBarks === false) return;
-      this.app.ui.toast(e.text, e.kind || 'info');
-    };
+    this._toastHandler = (e) => this.app.ui.toast(e.text, e.kind || 'info');
     this.world.eventBus.on('notify', this._toastHandler);
     this.world.eventBus.on('bark', (b) => this.addBark(b));
     this.bind();
@@ -246,7 +248,7 @@ export class Hud {
     if (ai?.treating) return { text: '治疗中', cls: 'good' };
     if (ai?.suppression > 60) return { text: '被压制', cls: 'bad' };
     if (activeWeapon(e)?.state === 'reloading') return { text: '装填', cls: '' };
-    if (med?.bpState !== 'normal') return { text: BP_TEXT[med.bpState] || '异常', cls: 'bad' };
+    if (med && med.bpState !== 'normal') return { text: BP_TEXT[med.bpState] || '异常', cls: 'bad' };
     if (ai?.morale < 25) return { text: '士气低', cls: 'bad' };
     if (ai?.coverQuality > 0.35) return { text: '掩体', cls: 'good' };
     if (ai?.targetId) return { text: '交战', cls: '' };
@@ -286,12 +288,12 @@ export class Hud {
       const r = p.hp / p.max;
       return `<div class="part ${p.disabled ? 'disabled' : ''}"><span style="width:26px">${this.partName(k)}</span><div class="pbar"><i style="width:${r * 100}%;background:${r > .5 ? '#7dffb0' : r > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div><span>${Math.ceil(p.hp)}</span></div>`;
     }).join('');
-    const medButtons = Object.entries(this.app.data.medical.treatments).map(([k, t]) => {
+    const medButtons = Object.entries(this.app.data.medical.treatments).filter(([k]) => !k.startsWith('_')).map(([k, t]) => {
       const n = inv?.items[k] || 0;
       const cd = med?.cooldowns[k] || 0;
       return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
     }).join('');
-    const wounds = med?.wounds?.length ? med.wounds.map(w => `<span class="w">${this.partName(w.part)} ${w.kind}${w.large ? '（大创口）' : ''}${w.treated ? '·已处理' : ''}</span>`).join('<br>') : '<span class="muted">无创口</span>';
+    const wounds = med?.wounds?.length ? med.wounds.map(w => `<span class="w">${this.partName(w.part)} ${WOUND_TEXT[w.kind] || w.kind}${w.large ? '（大创口）' : ''}${w.treated ? '·已处理' : ''}</span>`).join('<br>') : '<span class="muted">无创口</span>';
     const ammoList = Object.entries(inv?.ammo || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
     const itemList = Object.entries(inv?.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
     const lootItems = Object.entries(inv?.lootItems || {}).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
@@ -341,7 +343,7 @@ export class Hud {
       <div class="panel-title">目标</div>
       <div class="objective-list">${s.objectives.map(o => {
         const meta = o.type === 'loot' ? `${o.progress}/${o.count}` : o.type === 'eliminate' ? `${o.progress}/${o.count}` : o.type === 'control' || o.type === 'survive' ? `${Math.floor(o.progress)}/${o.seconds}s` : '';
-        return `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${o.label}</div><div class="meta">${o.type} ${meta}</div></div>`;
+        return `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${o.label}</div><div class="meta">${OBJ_TEXT[o.type] || o.type} ${meta}</div></div>`;
       }).join('')}</div>
       <div class="sep"></div>
       <div class="stat-line"><span>撤离</span><b class="${s.extractionUnlocked ? 'green' : 'amber'}">${s.extractionUnlocked ? '已激活' : '完成目标后激活'}</b></div>

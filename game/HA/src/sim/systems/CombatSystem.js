@@ -60,7 +60,9 @@ function updateCombat(world, entity, dt) {
   }
 
   const target = ai.targetId ? world.get(ai.targetId) : null;
-  if (!target || !target.alive) {
+  if (!target || !target.alive || !target.get('health') ||
+      target.get('team')?.faction === entity.get('team')?.faction) {
+    if (target) ai.targetId = null;
     ai.trigger = false;
     w.aimTime = Math.max(0, w.aimTime - dt * 0.6);
     return;
@@ -78,7 +80,7 @@ function updateCombat(world, entity, dt) {
   }
   ai.targetSeenAt = world.time;
 
-  tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 6);
+  if (!ai.directControl) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 6);
   const wantFire = ai.trigger || ai.forceFire;
   if (!wantFire) {
     w.aimTime = Math.max(0, w.aimTime - dt * 0.4);
@@ -177,12 +179,14 @@ function fireOnce(world, entity, target, w) {
   const tt = target.get('transform');
   const ai = entity.get('ai');
   if (!tr || !tt) return;
-  if (w.mag <= 0) return;
-  w.mag--;
-  w.durability -= 1 + (def.class === 'mg' ? 0.5 : 0);
-  if (w.durability <= 0) {
-    w.broken = true;
-    world.eventBus.emit('notify', { text: `${entity.get('team').name} 的${def.name}损坏`, kind: 'warn' });
+  if (!def.builtin && w.mag <= 0) return;
+  if (!def.builtin) {
+    w.mag--;
+    w.durability -= 1 + (def.class === 'mg' ? 0.5 : 0);
+    if (w.durability <= 0) {
+      w.broken = true;
+      world.eventBus.emit('notify', { text: `${entity.get('team').name} 的${def.name}损坏`, kind: 'warn' });
+    }
   }
   world.stats.shots++;
   const dist = dist2(tr.x, tr.z, tt.x, tt.z);

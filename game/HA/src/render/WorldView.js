@@ -31,6 +31,8 @@ export class WorldView {
     this.directPitch = 0.16;
     this.time = 0;
     this._lastFeatureSync = -1;
+    this.showVision = false;
+    this.visionViews = new Map();
 
     this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.webgl.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -43,7 +45,7 @@ export class WorldView {
     this.directCamera = new THREE.PerspectiveCamera(72, w / h, 0.1, 3000);
     this.orbit = new OrbitController(this.orbitCamera, canvas);
     this.orbit.enabled = false;
-    this.orbit.radius = 180;
+    this.orbit.radius = 110;
     this.orbit.phi = Math.PI / 3;
     this.orbit.setTarget(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0);
 
@@ -100,7 +102,9 @@ export class WorldView {
     this.crateGroup = new THREE.Group();
     this.projectileGroup = new THREE.Group();
     this.ghostGroup = new THREE.Group();
-    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup);
+    this.visionGroup = new THREE.Group();
+    this.visionGroup.visible = false;
+    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup, this.visionGroup);
 
     this.unitViews.clear();
     this.ghosts.clear();
@@ -270,17 +274,19 @@ export class WorldView {
     if (!this.directUnit || !this.directUnit.alive) { this.directUnit = null; this.mode = 'rts'; return; }
     const t = this.directUnit.get('transform');
     if (!t) return;
-    const dist = 5.5, height = 2.5;
+    const dist = 6.4, height = 2.9, side = 1.0;
     const fx = Math.sin(t.yaw), fz = Math.cos(t.yaw);
-    this.directCamera.position.set(t.x - fx * dist, t.y + height, t.z - fz * dist);
-    const lookY = t.y + 1.3 + Math.sin(this.directPitch) * 8;
-    this.directCamera.lookAt(t.x + fx * 8, lookY, t.z + fz * 8);
+    const rx = Math.cos(t.yaw), rz = -Math.sin(t.yaw);
+    this.directCamera.position.set(t.x - fx * dist + rx * side, t.y + height, t.z - fz * dist + rz * side);
+    const lookY = t.y + 1.5 + Math.sin(this.directPitch) * 8;
+    this.directCamera.lookAt(t.x + fx * 12 + rx * side, lookY, t.z + fz * 12 + rz * side);
   }
 
   render(dt = 1 / 60) {
     this.time += dt;
     this.syncFeatures();
     this.syncUnits();
+    this.syncVision();
     this.syncZones();
     this.syncCrates();
     this.syncEffects();
@@ -509,8 +515,7 @@ export class WorldView {
       const team = e.get('team');
       const isPlayer = team?.faction === 'player';
       const observed = this.isObserved(e);
-      const known = isPlayer || observed || this.world.know(e, this.world.time, 5);
-      if (!isPlayer && !known) {
+      if (!isPlayer && !observed) {
         this.hideUnitView(e);
         this.updateGhost(e);
         continue;
@@ -525,14 +530,8 @@ export class WorldView {
         this.unitViews.set(e.id, view);
       }
       const ud = view.userData;
-      view.visible = isPlayer || observed;
-      if (!isPlayer && !observed && known) {
-        // 最后已知位置：显示半透明幽灵而非实时位置
-        const k = this.world.playerKnowledge.get(e.id);
-        if (k) view.position.set(k.x, k.y || tr.y, k.z);
-      } else {
-        view.position.set(tr.x, tr.y, tr.z);
-      }
+      view.visible = true;
+      view.position.set(tr.x, tr.y, tr.z);
       view.rotation.y = tr.yaw;
       const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
       const moving = speed > 0.35;
@@ -558,11 +557,12 @@ export class WorldView {
       else ud.model.scale.y = 1;
       if (e.get('health')?.empStun > 0) view.visible = Math.floor(this.time * 10) % 2 === 0;
 
+      const direct = this.mode === 'direct' && this.directUnit === e;
       this.updateHealthBar(ud.bar, e);
-      ud.bar.visible = isPlayer || observed;
-      ud.ring.visible = this.selection.has(e);
-      ud.hover.visible = this.hovered === e;
-      if (ud.squadMarker) ud.squadMarker.visible = isPlayer;
+      ud.bar.visible = !direct && (isPlayer || observed);
+      ud.ring.visible = this.selection.has(e) && !direct;
+      ud.hover.visible = this.hovered === e && !direct;
+      if (ud.squadMarker) ud.squadMarker.visible = isPlayer && !direct;
     }
     for (const [id, view] of this.unitViews) {
       if (!alive.has(id)) {
@@ -620,6 +620,51 @@ export class WorldView {
     this.ghostGroup.remove(g);
     this.disposeObject(g);
     this.ghosts.delete(id);
+  }
+
+  syncVision() {
+    this.visionGroup.visible = !!this.showVision;
+    if (!this.showVision) return;
+    const seen = new Set();
+    for (const e of this.world.queryTeam('player')) {
+      const tr = e.get('transform');
+      if (!tr || !e.alive) continue;
+      seen.add(e.id);
+      let v = this.visionViews.get(e.id);
+      if (!v) {
+        v = new THREE.Group();
+        const layers = [
+          { radius: 6, angle: 360, color: 0x7fe3ff, opacity: 0.08 },
+          { radius: 42, angle: 140, color: 0x7dffb0, opacity: 0.055 },
+          { radius: 78, angle: 60, color: 0xffd27a, opacity: 0.045 },
+          { radius: 130, angle: 20, color: 0xff7a6a, opacity: 0.04 }
+        ];
+        for (const l of layers) {
+          const half = l.angle * Math.PI / 360;
+          const geo = new THREE.CircleGeometry(l.radius, 28, -Math.PI / 2 - half, half * 2);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            color: l.color, transparent: true, opacity: l.opacity,
+            side: THREE.DoubleSide, depthWrite: false
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.y = 0.12;
+          v.add(mesh);
+        }
+        this.visionGroup.add(v);
+        this.visionViews.set(e.id, v);
+      }
+      v.position.set(tr.x, tr.y, tr.z);
+      v.rotation.y = tr.yaw;
+      v.visible = true;
+    }
+    for (const [id, v] of this.visionViews) {
+      if (!seen.has(id)) {
+        this.visionGroup.remove(v);
+        this.disposeObject(v);
+        this.visionViews.delete(id);
+      }
+    }
   }
 
   syncZones() {

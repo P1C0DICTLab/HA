@@ -1,4 +1,5 @@
 import { clamp, weightedPick } from '../core/math.js';
+import { barkIf } from './Bark.js';
 
 export const DAMAGE_TYPES = ['physical', 'burn', 'impact', 'emp'];
 export const PART_NAMES = {
@@ -98,7 +99,7 @@ export function applyDamage(world, target, amount, type = 'physical', source = n
 
   const protection = protectionFor(def, type);
   const armorReduction = (health.armor?.reduction || 0) * data.sim.damage.armorReductionWeight;
-  const combined = 1 - (1 - protection) * (1 - armorReduction);
+  const combined = protection * (1 - armorReduction);
   let dmg = amount * combined * partMultiplier(part, data);
 
   if (type === 'emp' && health.kind === 'robot') {
@@ -158,7 +159,7 @@ export function applyDamage(world, target, amount, type = 'physical', source = n
 
 export function downEntity(world, target, source = null, reason = '失血') {
   const health = target.get('health');
-  if (!health || health.downed) return;
+  if (!health || health.downed || health.kind !== 'clone') return;
   health.downed = true;
   health.downedTimer = world.config.medical.constants.downedBleedOut;
   const ai = target.get('ai');
@@ -190,8 +191,7 @@ export function killEntity(world, target, source = null, part = null) {
   }
   const targetTeam = target.get('team');
   world.eventBus.emit('entityDied', { entity: target, source, part, faction: targetTeam?.faction });
-  world.eventBus.emit('bark', { entity: target, kind: 'downed' });
-  if (source) world.eventBus.emit('bark', { entity: source, kind: 'kill' });
+  if (source) barkIf(world, source, 'kill', 4);
   world.remove(target.id);
 }
 
@@ -217,6 +217,12 @@ export function healPart(world, entity, part, amount) {
   p.hp += add;
   h.total += add;
   if (p.hp > 0) p.disabled = false;
+  const ai = entity.get('ai');
+  if (ai) {
+    if (!h.parts.legL?.disabled && !h.parts.legR?.disabled) ai.legDisabled = false;
+    if (!h.parts.handL?.disabled && !h.parts.handR?.disabled) ai.handDisabled = false;
+    if (!h.parts.wingL?.disabled && !h.parts.wingR?.disabled) ai.wingDisabled = false;
+  }
 }
 
 export function entitySummary(entity) {

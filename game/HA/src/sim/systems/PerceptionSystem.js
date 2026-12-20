@@ -20,7 +20,7 @@ export function perceptionUpdate(world, dt) {
     const team = u.get('team');
     const ai = u.get('ai');
     if (!tr || !team) continue;
-    if (ai && (ai.downed || u.get('health')?.empStun > 0)) continue;
+    if (ai && (u.get('health')?.downed || u.get('health')?.empStun > 0)) continue;
 
     // 扫描：无目标时缓慢转头
     if (ai && !ai.targetId && !ai.moveTarget) {

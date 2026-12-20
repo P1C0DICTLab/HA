@@ -31,6 +31,14 @@ export function memberAI(world, entity, dt) {
 
   if (ai.treating) { ai.trigger = false; return; }
 
+  // 自主/强制后撤：先脱离交战，不被目标获取逻辑拉回
+  if (ai.orderType === 'retreat' && ai.moveTarget) {
+    ai.trigger = false;
+    ai.sprint = true;
+    ensureMove(world, entity, ai.moveTarget.x, ai.moveTarget.z);
+    return;
+  }
+
   if (def.role === 'medic' && isPlayer && tryMedic(world, entity, dt)) {
     ai.trigger = false;
     return;
@@ -330,8 +338,9 @@ function tryMedic(world, entity, dt) {
   }
   if (!best) {
     const med = entity.get('medical');
-    if (med && med.wounds.length && ai.suppression < 25 && (inv.items['绷带'] || 0) > 0) {
-      startTreatment(world, entity, '绷带', med.wounds[0].part);
+    const ownWound = med?.wounds.find(w => !w.bandaged);
+    if (ownWound && ai.suppression < 25 && (inv.items['绷带'] || 0) > 0) {
+      startTreatment(world, entity, '绷带', ownWound.part);
       return true;
     }
     return false;
@@ -350,9 +359,11 @@ function tryMedic(world, entity, dt) {
     ai.reviveTimer = 3.2;
     return true;
   }
-  if (bm.wounds.length) {
-    const item = (inv.items['绷带'] || 0) > 0 ? '绷带' : ((inv.items['缝合线'] || 0) > 0 ? '缝合线' : null);
-    if (item) { startTreatment(world, entity, item, bm.wounds[0].part, best); return true; }
+  const bw = bm.wounds.find(w => !w.bandaged);
+  if (bw) {
+    const item = (inv.items['绷带'] || 0) > 0 ? '绷带'
+      : (bw.large ? null : ((inv.items['缝合线'] || 0) > 0 ? '缝合线' : ((inv.items['504胶'] || 0) > 0 ? '504胶' : null)));
+    if (item) { startTreatment(world, entity, item, bw.part, best); return true; }
   }
   return false;
 }

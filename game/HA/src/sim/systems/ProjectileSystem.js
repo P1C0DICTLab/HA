@@ -108,7 +108,7 @@ export function throwExplosive(world, entity, itemName, tx, tz) {
     x: tr.x + Math.sin(tr.yaw) * 0.5, y: tr.y + 1.4, z: tr.z + Math.cos(tr.yaw) * 0.5,
     targetX: tx, targetY: world.mapService.getHeightAt(tx, tz) + 0.2, targetZ: tz,
     blast: { ...def, damageType: def.damageType }, owner: entity,
-    speed: 18, fuse: def.delay || 0.1,
+    speed: 18, fuse: Math.max(0.8, def.delay || 0), life: Math.max(8, (def.delay || 0) + 3),
     color: def.color === '#7ad4ff' ? 0x7ad4ff : 0xffcf6a
   });
   for (const e of world.query(q => q.get('team')?.faction !== ownerFaction)) {

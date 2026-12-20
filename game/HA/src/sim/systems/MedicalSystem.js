@@ -59,19 +59,20 @@ function updateMedical(world, entity, med, health, dt) {
 
   med.lossB = loss;
   med.stopB = stop;
-  med.BL = clamp(med.BL + (stop - loss) * dt, 0, med.B * 1.5);
+  // 止血只能抵消失血，不能凭空补充血容
+  med.BL = clamp(med.BL - Math.max(0, loss - stop) * dt, 0, med.B * 1.5);
 
   const PO = med.BL * med.PBC;
   if (PO < 1.2 * med.B && med.PBC < 1.2) med.PBC += C.pbcGain * dt;
-  else if (med.PBC < 1.0) med.PBC += C.pbcGain * dt;
+  if (med.PBC < 1.0) med.PBC += C.pbcGain * dt;
   if (PO > 1.05 * med.B && med.PBC > 1.05) med.PBC -= C.pbcDecay * dt;
   med.PBC = clamp(med.PBC, 0.5, 1.6);
   med.PO = med.BL * med.PBC;
 
   const ratio = med.BL / med.B;
   if (ratio >= 0.9 && ratio <= 1.1) med.bpState = 'normal';
-  else if (ratio >= T.hypotensionMild && ratio < 0.9) med.bpState = 'hypotensionMild';
-  else if (ratio < T.hypotensionMild) med.bpState = 'hypotension';
+  else if (ratio >= T.hypotensionSevere && ratio < 0.9) med.bpState = 'hypotensionMild';
+  else if (ratio < T.hypotensionSevere) med.bpState = 'hypotension';
   else if (ratio > 1.1 && ratio <= T.hypertensionMild) med.bpState = 'hypertensionMild';
   else med.bpState = 'hypertension';
 
@@ -83,7 +84,8 @@ function updateMedical(world, entity, med, health, dt) {
   for (const p of Object.values(health.parts)) {
     if (p.max > 0) pain += (1 - p.hp / p.max) * 12;
   }
-  med.pain = clamp(pain, 0, 160);
+  med.painMod = (med.painMod || 0) - Math.sign(med.painMod || 0) * Math.min(Math.abs(med.painMod || 0), 1.2 * dt);
+  med.pain = clamp(pain + (med.painMod || 0), 0, 160);
   if (med.pain > 90) med.canFight = false;
 
   med.AP = clamp(med.AP - C.apDecay * dt, 0, C.apMax);
@@ -153,32 +155,38 @@ export function startTreatment(world, entity, itemName, partKey = null, targetEn
   if ((inv.items[itemName] || 0) <= 0) return { ok: false, reason: `没有${itemName}` };
   if ((med.cooldowns[itemName] || 0) > 0) return { ok: false, reason: `${itemName} 冷却中` };
   if (med.treatTimer > 0) return { ok: false, reason: '正在治疗' };
-  if (def.maxAp !== undefined && med.AP > def.maxAp) return { ok: false, reason: 'AP 因子过高，无法使用' };
   const target = targetEntity || entity;
   const tmed = target.get('medical');
   if (!tmed) return { ok: false, reason: '目标无法治疗' };
-  if (def.applies && partKey) {
-    const w = tmed.wounds.find(w => w.part === partKey && !w.bandaged);
-    if (w?.large && !def.applies.includes('large')) return { ok: false, reason: '该物品对大创口无效' };
-  }
-  med.treatTimer = def.useTime;
+  if (target === entity && target.get('health')?.downed) return { ok: false, reason: '倒地状态无法自救' };
+  if (def.maxAp !== undefined && tmed.AP > def.maxAp) return { ok: false, reason: 'AP 因子过高，无法使用' };
+  const wound = def.applies ? (partKey
+    ? tmed.wounds.find(w => w.part === partKey)
+    : tmed.wounds.find(w => !w.bandaged)) : null;
+  if (def.applies && !wound) return { ok: false, reason: '没有需要处理的创口' };
+  if (def.applies && wound?.bandaged) return { ok: false, reason: '该创口已经处理' };
+  if (wound?.large && !def.applies.includes('large')) return { ok: false, reason: '该物品对大创口无效' };
+  const useTime = def.useTime * (1 - clamp(med.skill || 0, 0, 1) * 0.3);
+  med.treatTimer = useTime;
   med.treatItem = itemName;
-  med.treatPart = partKey || null;
+  med.treatPart = wound?.part || partKey || null;
   med.treatTargetId = target.id;
   inv.items[itemName]--;
   if (inv.items[itemName] <= 0) delete inv.items[itemName];
   if (def.cooldown) med.cooldowns[itemName] = def.cooldown;
   entity.get('ai').treating = true;
-  return { ok: true, time: def.useTime };
+  return { ok: true, time: useTime };
 }
 
 function finishTreatment(world, entity, med) {
   const def = world.config.medical.treatments[med.treatItem];
   const item = med.treatItem;
   const target = med.treatTargetId ? world.get(med.treatTargetId) : entity;
+  const treatPart = med.treatPart;
   med.treatTimer = 0;
   med.treatItem = null;
   med.treatTargetId = null;
+  med.treatPart = null;
   entity.get('ai').treating = false;
   if (!def || !target) return;
   const tmed = target.get('medical');
@@ -190,29 +198,27 @@ function finishTreatment(world, entity, med) {
     tmed.PBC = ((tmed.BL * tmed.PBC) + (N * NPBC)) / (tmed.BL + N);
     tmed.BL += N;
     tmed.PO = tmed.BL * tmed.PBC;
+    if (tmed.downed && tmed.BL >= tmed.B * 0.4) reviveEntity(world, target, entity);
     return;
   }
   if (def.stopMul) { tmed.active[item] = def.duration || 15; return; }
   if (def.stopAdd && def.duration) { tmed.active[item] = def.duration || 15; return; }
-  if (def.pain) tmed.pain = clamp(tmed.pain + def.pain, 0, 160);
+  const wound = treatPart ? tmed.wounds.find(w => w.part === treatPart && !w.bandaged) : null;
+  if (wound) {
+    if (def.stopAdd) wound.stopAdd += def.stopAdd;
+    if (def.lossMul) wound.lossMul *= def.lossMul;
+    if (def.lossFlat) wound.lossFlat += def.lossFlat;
+    wound.bandaged = true;
+    wound.treated = true;
+    if (def.heal && wound.kind !== 'amputate') {
+      const part = target.get('health')?.parts?.[wound.part];
+      if (part) healPart(world, target, wound.part, part.max * def.heal);
+    }
+  }
+  if (def.pain) tmed.painMod = clamp((tmed.painMod || 0) + def.pain, -90, 40);
   if (def.ap) tmed.AP = clamp(tmed.AP + def.ap, 0, 100);
   if (def.stamina) tmed.stamina = clamp(tmed.stamina + def.stamina * 100, 0, 100);
-
-  const targets = tmed.wounds.filter(w => !w.treated || !w.bandaged);
-  for (const w of targets) {
-    if (med.treatPart && w.part !== med.treatPart) continue;
-    if (def.applies && w.large && !def.applies.includes('large')) continue;
-    if (def.applies && !w.large && !def.applies.includes('small')) continue;
-    if (def.stopAdd) w.stopAdd += def.stopAdd;
-    if (def.lossMul) w.lossMul *= def.lossMul;
-    if (def.lossFlat) w.lossFlat += def.lossFlat;
-    if (def.heal) {
-      w.severity = Math.max(0, w.severity - def.heal);
-      healPart(world, target, w.part, def.heal * 60);
-    }
-    w.treated = true;
-    w.bandaged = true;
-  }
+  if (tmed.downed && tmed.BL >= tmed.B * 0.4) reviveEntity(world, target, entity);
 }
 
 export function reviveEntity(world, entity, medic = null) {
@@ -224,9 +230,11 @@ export function reviveEntity(world, entity, medic = null) {
   health.downedTimer = 0;
   med.downed = false;
   med.BL = Math.max(med.BL, med.B * 0.55);
+  med.AP = Math.min(med.AP, (world.config.medical.constants.apCollapse || 80) * 0.55);
   if (health.parts.abdomen) {
     health.parts.abdomen.hp = Math.max(health.parts.abdomen.hp, health.parts.abdomen.max * 0.15);
   }
+  health.total = Object.values(health.parts).reduce((n, p) => n + p.hp, 0);
   const ai = entity.get('ai');
   if (ai) { ai.state = 'idle'; ai.morale = Math.max(ai.morale, 35); }
   world.eventBus.emit('notify', { text: `${entity.get('team').name} 被救起`, kind: 'good' });

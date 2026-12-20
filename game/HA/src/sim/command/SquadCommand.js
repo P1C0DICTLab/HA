@@ -224,7 +224,7 @@ export function requestArtillery(world, x, z) {
     spread: cfg.spread, faction: 'player',
     blast: { damage: cfg.damage, R: cfg.R, radius: cfg.radius, damageType: 'impact', suppression: 70 }
   });
-  world.notify('炮击请求已发出，8 秒后弹着', 'good');
+  world.notify(`炮击请求已发出，${Math.round(cfg.delay)} 秒后弹着`, 'good');
   bark(world, radio, 'artillery', { x, z });
   world.eventBus.emit('artillery', { x, z, delay: cfg.delay, shells });
   return true;

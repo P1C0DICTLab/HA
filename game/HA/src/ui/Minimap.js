@@ -94,8 +94,13 @@ export class Minimap {
       if (!t) continue;
       const team = e.get('team');
       const isPlayer = team?.faction === 'player';
-      if (!isPlayer && !this.world.know(e, this.world.time, 4)) continue;
-      const p = this.toPx(t.x, t.z);
+      let mx = t.x, mz = t.z;
+      if (!isPlayer) {
+        const k = this.world.playerKnowledge.get(e.id);
+        if (!k || this.world.time - k.time > 4) continue;
+        mx = k.x; mz = k.z;
+      }
+      const p = this.toPx(mx, mz);
       const h = e.get('health');
       ctx.beginPath();
       ctx.arc(p.x, p.y, isPlayer ? 3.2 : 2.7, 0, Math.PI * 2);

@@ -33,9 +33,11 @@ export function spawnClone(world, spec) {
   e.add('vision', createVision(data.sim.visionRanges));
   e.add('cover', createCover());
   const xp = spec.xp || 0;
+  const rank = spec.rank || 0;
   e.add('ai', createAI(def.role, spec.squadId || 'A', {
-    xp, skill: 0.45 + Math.min(0.45, xp / 3000), morale: 70
+    xp, skill: Math.min(1, 0.45 + Math.min(0.45, xp / 3000) + rank * 0.04), morale: 70
   }));
+  e.get('ai').rank = rank;
   e.add('bark', { text: '', color: def.barkColor, until: 0, kind: '' });
   if (def.role === 'radio') e.get('ai').radio = true;
   world.spawn(e);

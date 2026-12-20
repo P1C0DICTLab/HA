@@ -52,12 +52,12 @@ export function createHealth(def, data, upgrades = {}, armorName = null) {
 export function createMedical(def, data) {
   const B = (def.mass || 65) * data.medical.constants.bloodPerKg;
   return {
-    B, BL: B, PBC: 1, PO: B, AP: 0, pain: 0,
+    B, BL: B, PBC: 1, PO: B, AP: 0, pain: 0, painMod: 0,
     lossB: 0, stopB: data.medical.constants.baseStopB,
     wounds: [], downed: false, downedTimer: 0,
     bpState: 'normal', canFight: true, accuracyMul: 1, moraleMul: 0,
     active: { 止血剂: 0, 促凝剂: 0 }, cooldowns: {}, treatTimer: 0, treatItem: null, treatPart: null,
-    lastTreat: -999, stamina: 100, energyMul: 1
+    lastTreat: -999, stamina: 100, energyMul: 1, skill: def.medicSkill || 0
   };
 }
 

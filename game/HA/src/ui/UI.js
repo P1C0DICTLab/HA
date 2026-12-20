@@ -2,6 +2,7 @@ import { MapGenerator } from '../map/MapGenerator.js';
 import { clamp } from '../core/math.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const OBJ_TEXT = { recon: '侦察', loot: '回收', eliminate: '清除', control: '控制', survive: '坚守' };
 const fmtTime = (s) => {
   const m = Math.floor(s / 60), ss = Math.floor(s % 60);
   return `${m}:${String(ss).padStart(2, '0')}`;
@@ -55,7 +56,7 @@ export class UI {
       <div class="screen">
         <div class="menu-wrap">
           <div class="menu-title">伊利卡拉</div>
-          <div class="menu-sub">IRLIKURIA · HA</div>
+          <div class="menu-sub">IRIKURIA · HA</div>
           <div class="menu-line"></div>
           <div class="menu-buttons">
             <button data-a="continue">继续战役</button>
@@ -242,6 +243,9 @@ export class UI {
 
     let loadoutHtml = '<div class="empty-note">从左侧选择一名克隆体来编辑装备。</div>';
     if (selectedClone) loadoutHtml = this.loadoutEditor(selectedClone);
+    const lowOxygen = (mission.environment?.oxygen ?? 1) < 0.35;
+    const unsealed = dep.squads.flatMap(s => s.units).map(u => this.campaign.getClone(u.rosterId)).filter(c => c && !this.data.economy.armor[c.equipment.armor]?.sealed);
+    const oxygenWarning = lowOxygen && unsealed.length ? `<div class="danger-box">缺氧环境：${unsealed.length} 名克隆体未装备密封护甲，部署后会持续窒息。</div>` : '';
 
     const ins = this.previewMap?.insertionZones || [];
     const ext = this.previewMap?.extractionZones || [];
@@ -309,6 +313,7 @@ export class UI {
           <div class="stack">
             <div class="panel">
               <div class="panel-title">装备与负重</div>
+              ${oxygenWarning}
               ${loadoutHtml}
             </div>
             <div class="panel">
@@ -400,13 +405,13 @@ export class UI {
     const canGuns = def.canUseGuns !== false;
     const primaryOptions = canGuns ? weapons : [def.builtinWeapon || '溶解射线'];
     const sidearmOptions = canGuns ? ['', ...weapons.filter(w => this.data.weapons[w]?.class === 'pistol')] : [''];
-    const armorOptions = Object.keys(this.data.economy.armor);
+    const armorOptions = Object.keys(this.data.economy.armor).filter(k => !k.startsWith('_'));
     const ammoTypes = new Set();
     if (e.primary && this.data.weapons[e.primary]?.ammo) ammoTypes.add(this.data.weapons[e.primary].ammo);
     if (e.sidearm && this.data.weapons[e.sidearm]?.ammo) ammoTypes.add(this.data.weapons[e.sidearm].ammo);
     for (const k of Object.keys(e.ammo)) ammoTypes.add(k);
-    const treatmentKeys = Object.keys(this.data.medical.treatments);
-    const explosiveKeys = Object.keys(this.data.explosives);
+    const treatmentKeys = Object.keys(this.data.medical.treatments).filter(k => !k.startsWith('_'));
+    const explosiveKeys = Object.keys(this.data.explosives).filter(k => !k.startsWith('_'));
     const itemKeys = [...treatmentKeys, ...explosiveKeys];
     const mass = this.campaign.loadoutMass(clone);
     const cap = this.campaign.capacity(clone);
@@ -425,11 +430,26 @@ export class UI {
       ${[...ammoTypes].map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.ammo[k] || 0}" data-ammo="${esc(k)}"><span class="tiny muted">× ${this.data.ammo[k]?.mass || 0.02}kg</span></div></div>`).join('') || '<div class="tiny muted">无</div>'}
       <div class="tiny muted" style="margin:8px 0 4px">物品（件）</div>
       ${itemKeys.map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.items[k] || 0}" data-item="${esc(k)}"><span class="tiny muted">× ${(this.data.medical.treatments[k] || this.data.explosives[k])?.mass || 0.1}kg</span></div></div>`).join('')}
+      ${this.armoryHtml(canGuns)}
       <div class="sep"></div>
       <div class="row between tiny"><span>负重</span><span class="${over ? 'red' : 'muted'}">${mass.toFixed(1)} / ${cap.toFixed(1)} kg</span></div>
       <div class="mass-bar ${over ? 'over' : ''}"><i style="width:${Math.min(100, mass / Math.max(1, cap) * 100)}%"></i></div>
       ${over ? '<div class="danger-box">超重：移动速度与命中率下降。</div>' : ''}
       <div class="row" style="margin-top:8px"><button class="small-btn" data-autoammo="1">补满弹药</button><button class="small-btn" data-clear="1">清空</button></div>`;
+  }
+
+  armoryHtml(canGuns) {
+    const a = this.campaign.state.armory || {};
+    const weapons = Object.entries(a.weapons || {}).filter(([, n]) => n > 0);
+    const ammo = Object.entries(a.ammo || {}).filter(([, n]) => n > 0);
+    const items = Object.entries(a.items || {}).filter(([, n]) => n > 0);
+    if (!weapons.length && !ammo.length && !items.length) return '';
+    return `<div class="sep"></div><div class="tiny muted" style="margin-bottom:4px">军械库（点击领取）</div>
+      <div class="row wrap" style="gap:4px">
+        ${weapons.map(([k, n]) => `<button class="small-btn" data-armory-weapon="${esc(k)}" ${canGuns ? '' : 'disabled'}>${esc(k)} ×${n}</button>`).join('')}
+        ${ammo.map(([k, n]) => `<button class="small-btn" data-armory-ammo="${esc(k)}">${esc(k)} ×${n}</button>`).join('')}
+        ${items.map(([k, n]) => `<button class="small-btn" data-armory-item="${esc(k)}">${esc(k)} ×${n}</button>`).join('')}
+      </div>`;
   }
 
   bindLoadout(root) {
@@ -439,46 +459,110 @@ export class UI {
     root.querySelectorAll('[data-eq]').forEach(sel => {
       sel.onchange = () => {
         const key = sel.dataset.eq;
-        if (key === 'primary') {
-          e.primary = sel.value || null;
-          const ammo = this.data.weapons[e.primary]?.ammo;
-          if (ammo && !e.ammo[ammo]) e.ammo[ammo] = (this.data.weapons[e.primary].mag || 10) * 6;
-        } else if (key === 'sidearm') {
-          e.sidearm = sel.value || null;
-          const ammo = this.data.weapons[e.sidearm]?.ammo;
-          if (ammo && !e.ammo[ammo]) e.ammo[ammo] = (this.data.weapons[e.sidearm].mag || 10) * 3;
-        } else {
-          e.armor = sel.value;
+        if (key === 'primary' || key === 'sidearm') {
+          const next = sel.value || null;
+          if (!next) { e[key] = null; this.campaign.save(); this.renderDeployment(); return; }
+          if (next === e[key]) return;
+          const r = this.campaign.buyWeapon(next, clone.id, key);
+          if (!r.ok) { this.toast(r.reason || '无法装备', 'bad'); sel.value = e[key] || ''; return; }
+        } else if (key === 'armor') {
+          if (sel.value === e.armor) return;
+          const r = this.campaign.buyArmor(sel.value, clone.id);
+          if (!r.ok) { this.toast(r.reason || '无法装备', 'bad'); sel.value = e.armor; return; }
         }
-        this.campaign.save();
         this.renderDeployment();
       };
     });
     root.querySelectorAll('[data-ammo]').forEach(inp => {
       inp.onchange = () => {
+        const name = inp.dataset.ammo;
+        const old = e.ammo[name] || 0;
         const n = Math.max(0, Math.floor(Number(inp.value) || 0));
-        if (n > 0) e.ammo[inp.dataset.ammo] = n; else delete e.ammo[inp.dataset.ammo];
-        this.campaign.save();
+        if (n > old) {
+          const r = this.campaign.buyAmmo(name, n - old, clone.id);
+          if (!r.ok) { this.toast(r.reason || '无法购买弹药', 'bad'); inp.value = old; return; }
+        } else {
+          if (n > 0) e.ammo[name] = n; else delete e.ammo[name];
+          this.campaign.save();
+        }
         this.renderDeployment();
       };
     });
     root.querySelectorAll('[data-item]').forEach(inp => {
       inp.onchange = () => {
+        const name = inp.dataset.item;
+        const old = e.items[name] || 0;
         const n = Math.max(0, Math.floor(Number(inp.value) || 0));
-        if (n > 0) e.items[inp.dataset.item] = n; else delete e.items[inp.dataset.item];
+        if (n > old) {
+          const r = this.campaign.buyItem(name, n - old, clone.id);
+          if (!r.ok) { this.toast(r.reason || '无法购买物品', 'bad'); inp.value = old; return; }
+        } else {
+          if (n > 0) e.items[name] = n; else delete e.items[name];
+          this.campaign.save();
+        }
+        this.renderDeployment();
+      };
+    });
+    root.querySelectorAll('[data-armory-weapon]').forEach(b => {
+      b.onclick = () => {
+        const name = b.dataset.armoryWeapon;
+        const a = this.campaign.state.armory;
+        if (!a?.weapons?.[name]) return;
+        if (e.primary) a.weapons[e.primary] = (a.weapons[e.primary] || 0) + 1;
+        a.weapons[name]--;
+        if (a.weapons[name] <= 0) delete a.weapons[name];
+        e.primary = name;
+        const ammo = this.data.weapons[name]?.ammo;
+        if (ammo && !(e.ammo[ammo] > 0)) e.ammo[ammo] = (this.data.weapons[name].mag || 10) * 3;
+        this.campaign.save();
+        this.renderDeployment();
+      };
+    });
+    root.querySelectorAll('[data-armory-ammo]').forEach(b => {
+      b.onclick = () => {
+        const name = b.dataset.armoryAmmo;
+        const a = this.campaign.state.armory;
+        if (!a?.ammo?.[name]) return;
+        const n = Math.min(30, a.ammo[name]);
+        a.ammo[name] -= n;
+        if (a.ammo[name] <= 0) delete a.ammo[name];
+        e.ammo[name] = (e.ammo[name] || 0) + n;
+        this.campaign.save();
+        this.renderDeployment();
+      };
+    });
+    root.querySelectorAll('[data-armory-item]').forEach(b => {
+      b.onclick = () => {
+        const name = b.dataset.armoryItem;
+        const a = this.campaign.state.armory;
+        if (!a?.items?.[name]) return;
+        a.items[name]--;
+        if (a.items[name] <= 0) delete a.items[name];
+        e.items[name] = (e.items[name] || 0) + 1;
         this.campaign.save();
         this.renderDeployment();
       };
     });
     const auto = root.querySelector('[data-autoammo]');
     if (auto) auto.onclick = () => {
+      let failed = null;
       for (const slot of ['primary', 'sidearm']) {
         const name = e[slot];
         const def = name ? this.data.weapons[name] : null;
-        if (def?.ammo) e.ammo[def.ammo] = Math.max(e.ammo[def.ammo] || 0, def.mag * (slot === 'primary' ? 6 : 3));
+        if (!def?.ammo) continue;
+        const target = def.mag * (slot === 'primary' ? 6 : 3);
+        const need = Math.max(0, target - (e.ammo[def.ammo] || 0));
+        if (need > 0) {
+          const r = this.campaign.buyAmmo(def.ammo, need, clone.id);
+          if (!r.ok) failed = r.reason || '资金不足';
+        }
       }
-      if (!e.items['绷带']) e.items['绷带'] = 2;
-      this.campaign.save();
+      if ((e.items['绷带'] || 0) < 2) {
+        const r = this.campaign.buyItem('绷带', 2 - (e.items['绷带'] || 0), clone.id);
+        if (!r.ok) failed = r.reason || '资金不足';
+      }
+      if (failed) this.toast(`补满未完成：${failed}`, 'bad');
+      else this.toast('弹药与绷带已补满', 'good');
       this.renderDeployment();
     };
     const clear = root.querySelector('[data-clear]');
@@ -561,8 +645,8 @@ export class UI {
       ['explosives', '爆炸物'], ['clones', '克隆体'], ['upgrades', '升级']
     ];
     const ready = this.campaign.readyRoster();
-    if (!this.shopCloneId || !this.campaign.getClone(this.shopCloneId)) this.shopCloneId = ready[0]?.id || null;
-    const targetOptions = `<option value="">军械库（不指定克隆体）</option>` +
+    if (this.shopCloneId === null || this.shopCloneId === undefined || (this.shopCloneId && !this.campaign.getClone(this.shopCloneId))) this.shopCloneId = ready[0]?.id || '';
+    const targetOptions = `<option value="" ${this.shopCloneId === '' ? 'selected' : ''}>军械库（不指定克隆体）</option>` +
       this.campaign.roster.map(c => `<option value="${c.id}" ${this.shopCloneId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(this.data.units[c.type].label)}</option>`).join('');
     let body = '';
     const card = (title, stats, price, action, disabled = false) => `
@@ -578,13 +662,13 @@ export class UI {
         return card(name, `伤害 ${w.damage}${w.pellets > 1 ? '×' + w.pellets : ''} · ${w.damageType}<br>弹匣 ${w.mag} · 冷却 ${w.cooldown}s · 换弹 ${w.reload}s<br>射程 ${w.range}m · 优势 ${w.preferredRange}m · 质量 ${w.mass}kg`, price, 'weapon:' + name, this.campaign.money < price);
       }).join('');
     } else if (tab === 'ammo') {
-      body = Object.entries(this.data.ammo).map(([name, a]) => card(name, `质量 ${a.mass}kg/发 · 价格 ₡${a.price}/发`, `30 发 · ₡${Math.ceil(a.price * 30)}`, 'ammo:' + name, this.campaign.money < a.price * 30)).join('');
+      body = Object.entries(this.data.ammo).filter(([name]) => !name.startsWith('_')).map(([name, a]) => card(name, `质量 ${a.mass}kg/发 · 价格 ₡${a.price}/发`, `30 发 · ₡${Math.ceil(a.price * 30)}`, 'ammo:' + name, this.campaign.money < a.price * 30)).join('');
     } else if (tab === 'armor') {
       body = Object.entries(this.data.economy.armor).map(([name, a]) => card(name, `${esc(a.desc)}<br>减伤 ${(a.reduction * 100).toFixed(0)}% · 质量 ${a.mass}kg · 速度 ×${a.speedMul}${a.sealed ? ' · 密封' : ''}`, a.price, 'armor:' + name, this.campaign.money < a.price)).join('');
     } else if (tab === 'medical') {
-      body = Object.entries(this.data.medical.treatments).map(([name, t]) => card(name, `${esc(t.desc)}<br>质量 ${t.mass}kg · 使用 ${t.useTime}s${t.cooldown ? ' · 冷却 ' + t.cooldown + 's' : ''}`, `${t.price} / 件`, 'item:' + name, this.campaign.money < t.price)).join('');
+      body = Object.entries(this.data.medical.treatments).filter(([name]) => !name.startsWith('_')).map(([name, t]) => card(name, `${esc(t.desc)}<br>质量 ${t.mass}kg · 使用 ${t.useTime}s${t.cooldown ? ' · 冷却 ' + t.cooldown + 's' : ''}`, `${t.price} / 件`, 'item:' + name, this.campaign.money < t.price)).join('');
     } else if (tab === 'explosives') {
-      body = Object.entries(this.data.explosives).filter(([, e]) => e.price > 0).map(([name, e]) => card(name, `伤害 ${e.damage} ${e.damageType} · R ${e.R}<br>半径 ${e.radius}m · 延迟 ${e.delay}s · 质量 ${e.mass}kg`, `${e.price} / 件`, 'item:' + name, this.campaign.money < e.price)).join('');
+      body = Object.entries(this.data.explosives).filter(([name, e]) => !name.startsWith('_') && e.price > 0).map(([name, e]) => card(name, `伤害 ${e.damage} ${e.damageType} · R ${e.R}<br>半径 ${e.radius}m · 延迟 ${e.delay}s · 质量 ${e.mass}kg`, `${e.price} / 件`, 'item:' + name, this.campaign.money < e.price)).join('');
     } else if (tab === 'clones') {
       body = Object.entries(this.data.units).filter(([, u]) => u.kind === 'clone' && u.cost).map(([type, u]) => card(`${u.name} · ${u.label}`, `${esc(u.description)}<br>部位倍率 ×${u.multiplier} · 射击稳定 ${(u.stability * 100).toFixed(0)}%<br>负重 ${u.mass}/${u.capacity}kg · 防护 ${u.protection.join('/')}`, u.cost, 'clone:' + type, this.campaign.money < u.cost)).join('');
     } else if (tab === 'upgrades') {
@@ -615,7 +699,7 @@ export class UI {
       this.bindBack(() => this.showMainMenu());
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       const target = root.querySelector('#shop-target');
-      target.onchange = () => { this.shopCloneId = target.value || null; };
+      target.onchange = () => { this.shopCloneId = target.value || ''; };
       root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => this.showShop(b.dataset.tab));
       root.querySelectorAll('[data-buy]').forEach(b => {
         b.onclick = () => {
@@ -699,8 +783,8 @@ export class UI {
             <div class="panel-title">操作</div>
             <div class="small muted" style="line-height:1.9">
               左键框选 / 点击单位 · 右键移动或攻击<br>
-              中键拖拽 / WASD 平移 · 滚轮缩放 · Q/E 旋转<br>
-              H 切换 2.5D / 3D · V 接管单个单位<br>
+              中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转<br>
+              B 切换 2.5D / 3D · V 接管单个单位<br>
               空格 暂停 · Esc 菜单 · F3 调试<br>
               R 装填 · C 找掩体 · X 压制 · G 投掷物 · T 炮击<br>
               1–9 选择小队 · Tab 循环单位 · E 前往撤离点
@@ -778,7 +862,7 @@ export class UI {
               <div><div class="tiny muted">撤离</div><div class="cyan">${extracted.length} 人</div></div>
             </div>
             <div class="panel-title">目标</div>
-            <div class="objective-list">${objectives.map(o => `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${esc(o.label)}</div><div class="meta">${o.type}${o.seconds ? ' · ' + Math.min(o.seconds, Math.floor(o.progress)) + '/' + o.seconds + 's' : ''}</div></div>`).join('')}</div>
+            <div class="objective-list">${objectives.map(o => `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${esc(o.label)}</div><div class="meta">${OBJ_TEXT[o.type] || o.type}${o.seconds ? ' · ' + Math.min(o.seconds, Math.floor(o.progress)) + '/' + o.seconds + 's' : ''}</div></div>`).join('')}</div>
             <div class="sep"></div>
             <div class="panel-title">战利品</div>
             <div class="aa-list">
@@ -796,11 +880,11 @@ export class UI {
               <div class="aa-list">${extracted.map(u => `<div>${esc(u.name)} <span class="muted">${esc(this.data.units[u.type]?.label || u.type)}</span> · Lv.${u.rank} · ${u.xp}XP · HP ${Math.round((u.hpRatio || 1) * 100)}%</div>`).join('') || '<div class="muted">无人撤离</div>'}</div>
               <div class="sep"></div>
               <div class="panel-title">损失</div>
-              <div class="aa-list red">${(result.deadRosterIds || []).map(id => `<div>${esc(id)} 阵亡</div>`).join('') || '<div class="muted">无</div>'}</div>
+              <div class="aa-list red">${(result.deadNames || result.deadRosterIds || []).map(n => `<div>${esc(n)} 阵亡</div>`).join('') || '<div class="muted">无</div>'}</div>
             </div>
             <div class="panel">
               <div class="panel-title">解锁</div>
-              <div class="aa-list">${(result.unlock || []).map(u => `<div class="green">新行动：${esc(u)}</div>`).join('') || '<div class="muted">无</div>'}</div>
+              <div class="aa-list">${(result.unlock || []).map(u => `<div class="green">新行动：${esc(this.data.missions[u]?.name || u)}</div>`).join('') || '<div class="muted">无</div>'}</div>
               <div class="sep"></div>
               <button class="primary" style="width:100%" id="aa-continue">返回行动选择 →</button>
             </div>

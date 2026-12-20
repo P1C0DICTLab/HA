@@ -35,6 +35,7 @@ export class App {
     this._panStart = null;
     this.hovered = null;
     this.directUnit = null;
+    this.directFiring = false;
     this.directPitch = 0.14;
     this.ending = false;
     this.debug = false;
@@ -84,6 +85,7 @@ export class App {
     this.world = this.session.world;
     this.selected = new Set(this.world.queryTeam('player'));
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
+    this.view.showVision = this.campaign.state.settings?.showVision === true;
     this.view.setSelection(this.selected);
     this.hud = new Hud(this);
     this.paused = false;
@@ -128,6 +130,8 @@ export class App {
     }
     const barks = document.getElementById('barks');
     if (barks) barks.innerHTML = '';
+    const toasts = document.getElementById('toasts');
+    if (toasts) toasts.innerHTML = '';
     this.session = null;
     this.world = null;
     this.selected.clear();
@@ -155,7 +159,7 @@ export class App {
     if (!this.session) return;
     this.ui.closeModal();
     this.paused = false;
-    finishMission(this.world, this.session, false, '主动放弃任务');
+    finishMission(this.world, this.session.session, false, '主动放弃任务');
   }
 
   // ------------------------------------------------------------------ input
@@ -186,7 +190,7 @@ export class App {
   onMouseDown(ev) {
     if (!this.session) return;
     if (this.view?.mode === 'direct') {
-      if (ev.button === 0 && this.directUnit) this.directUnit.get('ai').forceFire = true;
+      if (ev.button === 0 && this.directUnit) { this.directFiring = true; this.directUnit.get('ai').forceFire = true; }
       return;
     }
     if (ev.button === 1) {
@@ -206,6 +210,7 @@ export class App {
       if (document.pointerLockElement && this.directUnit) {
         this.directUnit.get('transform').yaw += ev.movementX * 0.0023;
         this.directPitch = clamp(this.directPitch - ev.movementY * 0.0016, -0.35, 0.65);
+        this.view.directPitch = this.directPitch;
       }
       return;
     }
@@ -227,7 +232,7 @@ export class App {
   onMouseUp(ev) {
     if (!this.session) return;
     if (this.view?.mode === 'direct') {
-      if (ev.button === 0 && this.directUnit) this.directUnit.get('ai').forceFire = false;
+      if (ev.button === 0 && this.directUnit) { this.directFiring = false; this.directUnit.get('ai').forceFire = false; }
       return;
     }
     if (ev.button === 1) { this._panStart = null; return; }
@@ -288,6 +293,7 @@ export class App {
     const rect = canvas.getBoundingClientRect();
     sb.x1 = ev.clientX - rect.left;
     sb.y1 = ev.clientY - rect.top;
+    if (this.view?.mode === '3d') return;
     const box = document.getElementById('selection-box');
     box.style.left = (Math.min(sb.x0, sb.x1) + rect.left) + 'px';
     box.style.top = (Math.min(sb.y0, sb.y1) + rect.top) + 'px';
@@ -300,6 +306,7 @@ export class App {
     sb.active = false;
     this.hideSelectionBox();
     const dx = Math.abs(sb.x1 - sb.x0), dy = Math.abs(sb.y1 - sb.y0);
+    if (this.view?.mode === '3d' && (dx >= 6 || dy >= 6)) return;
     if (dx < 6 && dy < 6) {
       const ent = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: false, threshold: 30 });
       if (ent) this.selectEntity(ent, ev.shiftKey);
@@ -338,7 +345,11 @@ export class App {
       return;
     }
     if (k === 'b') { this.toggleViewMode(); return; }
-    if (k === 'v') { this.enterDirectControl(); return; }
+    if (k === 'v') {
+      if (this.view?.mode === 'direct') this.exitDirectControl();
+      else this.enterDirectControl();
+      return;
+    }
     if (k === 'f') { this.focusSelected(); return; }
     if (k === 'm') { this.armCommand('move'); return; }
     if (k === 'z') { this.armCommand('attackMove'); return; }
@@ -497,7 +508,7 @@ export class App {
     const e = units[0];
     const med = e.get('medical');
     if (!med) { this.ui.toast('机械单位无法使用医疗物品', 'warn'); return; }
-    const part = med.wounds[0]?.part || null;
+    const part = med.wounds.find(w => !w.bandaged)?.part || null;
     const r = startTreatment(this.world, e, item, part);
     this.ui.toast(r.ok ? `使用 ${item}` : (r.reason || '无法使用'), r.ok ? 'good' : 'warn');
   }
@@ -578,6 +589,7 @@ export class App {
     if (this.directUnit) {
       const ai = this.directUnit.get('ai');
       if (ai) { ai.directControl = false; ai.input = { x: 0, z: 0, sprint: false }; ai.forceFire = false; ai.trigger = false; }
+      this.directFiring = false;
       this.directUnit = null;
     }
     if (this.view && this.view.mode === 'direct') this.view.setDirectUnit(null);
@@ -590,23 +602,18 @@ export class App {
 
   updateDirectControl(dt) {
     if (!this.directUnit || !this.view) return;
-    if (!this.directUnit.alive) { this.exitDirectControl(); return; }
+    if (!this.directUnit.alive || this.directUnit.get('health')?.downed) { this.exitDirectControl(); return; }
     const ai = this.directUnit.get('ai');
     const fwd = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
     const strafe = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
-    const yaw = this.directUnit.get('transform').yaw;
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    let x = fx * fwd + rx * strafe;
-    let z = fz * fwd + rz * strafe;
-    const len = Math.hypot(x, z);
-    if (len > 0.001) { x /= len; z /= len; }
-    ai.input = { x, z, sprint: !!this.keys.shift };
+    ai.input = { x: strafe, z: fwd, sprint: !!this.keys.shift };
     const canvas = document.getElementById('game-canvas');
     const rect = canvas.getBoundingClientRect();
-    const tgt = this.view.pickEntity(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
+    const picked = this.view.pickEntity(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
+    const tgt = picked && picked.get('health') && picked.get('team')?.faction !== this.directUnit.get('team').faction ? picked : null;
     if (tgt) { ai.targetId = tgt.id; ai.targetPos = { x: tgt.get('transform').x, z: tgt.get('transform').z }; }
-    ai.trigger = !!ai.targetId;
+    else ai.targetId = null;
+    ai.trigger = !!tgt && !!this.directFiring;
   }
 
   // ------------------------------------------------------------------ misc

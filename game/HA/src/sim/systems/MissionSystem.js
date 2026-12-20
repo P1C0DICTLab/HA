@@ -164,10 +164,17 @@ function extractUnit(world, s, e) {
   const xpCfg = world.config.ai.xp;
   awardXP(world, e, xpCfg.extract);
   const hpRatio = h ? clamp(h.total / Math.max(1, h.maxTotal), 0, 1) : 1;
+  const ammo = { ...(inv?.ammo || {}) };
+  const w = e.get('weapon');
+  for (const slot of ['primary', 'sidearm']) {
+    const ws = w?.[slot];
+    if (ws && !ws.def.builtin && ws.def.ammo) ammo[ws.def.ammo] = (ammo[ws.def.ammo] || 0) + ws.mag;
+  }
   s.extracted.push({
     id: e.id, rosterId: e.get('unit')?.rosterId, name: e.get('team')?.name,
     type: e.get('unit')?.type, xp: ai?.xp || 0, rank: ai?.rank || 0, hpRatio,
-    lootMoney: inv?.lootMoney || 0, lootItems: inv?.lootItems || {}
+    lootMoney: inv?.lootMoney || 0, lootItems: inv?.lootItems || {},
+    ammo, items: { ...(inv?.items || {}) }
   });
   s.extractedIds.add(e.id);
   s.playerUnitIds.delete(e.id);
@@ -194,8 +201,11 @@ function updateWaves(world, s, dt) {
     });
     return !near;
   });
+  const pt = players[0].get('transform');
+  const fallback = s.map.enemySpots.slice().sort((a, b) =>
+    Math.hypot(b.x - pt.x, b.z - pt.z) - Math.hypot(a.x - pt.x, a.z - pt.z))[0] || { x: 0, z: 0 };
   for (let i = 0; i < count; i++) {
-    const sp = spots[(s.waveIndex * 7 + i) % Math.max(1, spots.length)] || { x: 0, z: 0 };
+    const sp = spots[(s.waveIndex * 7 + i) % Math.max(1, spots.length)] || fallback;
     const type = wave.types[(i + s.waveIndex) % wave.types.length];
     const e = spawnEnemy(world, type, sp.x + world.rng.range(-8, 8), sp.z + world.rng.range(-8, 8), 'E-WAVE-' + (s.waveIndex % 3));
     e.get('ai').home = { x: sp.x, z: sp.z };
@@ -211,7 +221,7 @@ function checkEnd(world, s) {
   const alive = world.queryTeam('player');
   const allDone = s.objectives.every(o => o.done);
   if (alive.length === 0) {
-    if (allDone && s.extracted.length > 0) finishMission(world, s, true, '任务完成，全员撤离');
+    if (allDone && s.extracted.length > 0) finishMission(world, s, true, s.extracted.length >= s.startPlayerCount ? '任务完成，全员撤离' : '任务完成，部分人员撤离');
     else finishMission(world, s, false, allDone ? '全员阵亡' : '任务未完成且全员阵亡');
     return;
   }
@@ -237,6 +247,11 @@ export function finishMission(world, s, success, reason) {
   const base = success ? (s.mission.reward?.money || 0) : 0;
   const extractionBonus = (econ.extractionBonus || 0) * s.extracted.length;
   const money = base + extractionBonus + lootMoney + lootValue;
+  // 未撤离的单位在任务结束时视为失踪/损失
+  for (const e of world.queryTeam('player')) {
+    const rid = e.get('unit')?.rosterId;
+    if (rid && !s.deadRosterIds.includes(rid)) s.deadRosterIds.push(rid);
+  }
   const result = {
     success, reason,
     missionId: s.mission.id, missionName: s.mission.name,

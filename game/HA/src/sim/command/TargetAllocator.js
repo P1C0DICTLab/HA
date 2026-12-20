@@ -25,12 +25,15 @@ export function allocateSquadTargets(world, squadId, threats, opts = {}) {
   }
   const assignments = new Map();
   const focus = opts.focusTargetId ? list.find(t => t.target === opts.focusTargetId) : null;
+  const cmdSkill = commander?.get('unit')?.def?.commandSkill || 0;
 
   for (const m of members) {
     const ai = m.get('ai');
     const tr = m.get('transform');
     if (!tr) continue;
     if (ai.directControl) continue;
+    // IRI-7 独行射手不参与统一目标分配，自行寻找火力点
+    if (m.get('unit')?.def?.role === 'marksman') continue;
     if (focus) { ai.targetId = focus.target; ai.targetPos = { x: focus.position.x, z: focus.position.z }; continue; }
     let best = null, bestScore = -Infinity;
     for (const t of list) {
@@ -40,7 +43,7 @@ export function allocateSquadTargets(world, squadId, threats, opts = {}) {
       const w = activeWeapon(m);
       if (w && d > w.def.range * 1.15) continue;
       const assigned = assignments.get(t.target) || 0;
-      const maxAssign = list.length >= members.length ? 1 : 2;
+      const maxAssign = list.length >= members.length ? 1 : 2 + Math.round(cmdSkill);
       if (assigned >= maxAssign) continue;
       let score = t.score - d * 0.02 - assigned * 30;
       // 自己看得见的目标优先

@@ -62,6 +62,15 @@ export class Campaign {
       if (!raw) return null;
       const s = JSON.parse(raw);
       if (!s || s.version !== 1) return null;
+      s.settings = s.settings || { showVision: false, showBarks: true, difficulty: 1 };
+      s.armory = s.armory || { ammo: {}, items: {} };
+      s.contracts = s.contracts || [];
+      s.unlocked = s.unlocked || ['tutorial'];
+      s.completed = s.completed || [];
+      s.upgrades = s.upgrades || {};
+      s.roster = s.roster || [];
+      s.nextCloneId = s.nextCloneId || (s.roster.length + 1);
+      s.nextContractId = s.nextContractId || 1;
       return s;
     } catch { return null; }
   }
@@ -106,14 +115,18 @@ export class Campaign {
     return { ok: true, level: lv + 1 };
   }
 
-  buyWeapon(name, cloneId = null) {
+  buyWeapon(name, cloneId = null, slot = 'primary') {
     const price = this.data.economy.weaponPrices[name];
     if (price === undefined) return { ok: false, reason: '不可购买' };
+    const clone = cloneId ? this.getClone(cloneId) : null;
+    if (clone && this.data.units[clone.type]?.canUseGuns === false) return { ok: false, reason: '该型号无法使用常规枪械' };
     if (this.state.money < price) return { ok: false, reason: '资金不足' };
     this.state.money -= price;
-    const clone = cloneId ? this.getClone(cloneId) : null;
-    if (clone) clone.equipment.primary = name;
-    else {
+    if (clone) {
+      clone.equipment[slot] = name;
+      const ammo = this.data.weapons[name]?.ammo;
+      if (ammo && !(clone.equipment.ammo[ammo] > 0)) clone.equipment.ammo[ammo] = (this.data.weapons[name].mag || 10) * (slot === 'primary' ? 3 : 2);
+    } else if (slot === 'primary') {
       if (!this.state.armory.weapons) this.state.armory.weapons = {};
       this.state.armory.weapons[name] = (this.state.armory.weapons[name] || 0) + 1;
     }
@@ -250,11 +263,18 @@ export class Campaign {
     this.state.totalKills += result.kills || 0;
     this.state.totalExtracted += (result.extracted?.length || 0);
     this.state.missionsDone += result.success ? 1 : 0;
+    // 先结算上一批伤员的休整任务数，再标记本次撤离的伤员
+    for (const c of this.state.roster) {
+      if (c.status === 'recovering') {
+        c.recoveryMissions = Math.max(0, c.recoveryMissions - (result.success ? 1 : 0));
+        if (c.recoveryMissions <= 0) c.status = 'ready';
+      }
+    }
     for (const u of result.extracted || []) {
       const c = this.getClone(u.rosterId);
       if (!c) continue;
-      c.xp += u.xp || 0;
-      c.rank = u.rank ?? c.rank;
+      c.xp = Math.max(c.xp || 0, u.xp || 0);
+      c.rank = Math.max(c.rank || 0, u.rank || 0);
       const hpRatio = u.hpRatio ?? 1;
       if (hpRatio < 0.75) {
         c.status = 'recovering';
@@ -263,18 +283,17 @@ export class Campaign {
         c.status = 'ready';
         c.recoveryMissions = 0;
       }
+      if (u.ammo) c.equipment.ammo = { ...u.ammo };
+      if (u.items) c.equipment.items = { ...u.items };
       // 带回的装备保持不变
     }
+    result.deadNames = (result.deadRosterIds || []).map(id => this.getClone(id)?.name || id);
     for (const id of result.deadRosterIds || []) {
       const idx = this.state.roster.findIndex(c => c.id === id);
       if (idx >= 0) this.state.roster.splice(idx, 1);
     }
-    // 伤员恢复
-    for (const c of this.state.roster) {
-      if (c.status === 'recovering') {
-        c.recoveryMissions = Math.max(0, c.recoveryMissions - (result.success ? 1 : 0));
-        if (c.recoveryMissions <= 0) c.status = 'ready';
-      }
+    if (result.success && result.missionId?.startsWith('proc-') && !this.state.completed.includes(result.missionId)) {
+      this.state.completed.push(result.missionId);
     }
     for (const id of result.unlock || []) {
       if (!this.state.unlocked.includes(id)) this.state.unlocked.push(id);

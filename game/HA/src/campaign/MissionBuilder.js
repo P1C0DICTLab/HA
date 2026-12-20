@@ -16,6 +16,18 @@ export function buildMission(data, mission, deployment, campaign) {
   let extraction = map.extractionZones[deployment?.extractionIndex || 0] || map.extractionZones[0];
   if (map.isBlocked(insertion.x, insertion.z) || map.isWater(insertion.x, insertion.z)) insertion = map.pathService.findNearbyOpen(insertion.x, insertion.z, 30);
   if (map.isBlocked(extraction.x, extraction.z) || map.isWater(extraction.x, extraction.z)) extraction = map.pathService.findNearbyOpen(extraction.x, extraction.z, 30);
+  const reachable = (p, maxDist = 12) => {
+    const path = map.pathService.findPath(insertion, p, { maxNodes: 5000 });
+    if (!path || !path.length) return false;
+    const last = path[path.length - 1];
+    return Math.hypot(last.x - p.x, last.z - p.z) <= maxDist;
+  };
+  if (!reachable(extraction, 10)) {
+    for (let i = 0; i < 10; i++) {
+      const p = map.findOpenPoint(world.rng, 55);
+      if (reachable(p, 10)) { extraction = p; break; }
+    }
+  }
   const biomeDef = data.mapgen.biomes[mission.map.biome] || data.mapgen.biomes.temperate;
   const env = {
     oxygen: mission.environment?.oxygen ?? biomeDef.oxygen ?? 1.0,
@@ -82,11 +94,12 @@ export function buildMission(data, mission, deployment, campaign) {
         loadout,
         upgrades,
         xp: clone.xp,
+        rank: clone.rank || 0,
         yaw: Math.atan2(-x, -z)
       });
       e.get('ai').holdPos = { x, z };
       e.get('ai').home = { x, z };
-      e.get('ai').skill = 0.45 + Math.min(0.45, clone.xp / 3000) + (upgrades.marksmanship || 0) * 0.04;
+      e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04 + (upgrades.marksmanship || 0) * 0.04);
       session.playerUnitIds.add(e.id);
       allUnits.push(e);
       spawnIndex++;
@@ -185,6 +198,12 @@ export function buildMission(data, mission, deployment, campaign) {
     const sp = lootSpots[i];
     let p = map.pathService.findNearbyOpen(sp.x, sp.z, 24);
     if (map.isBlocked(p.x, p.z) || map.isWater(p.x, p.z)) p = map.findOpenPoint(world.rng, 50);
+    if (!reachable(p, 10)) {
+      for (let k = 0; k < 8; k++) {
+        const q = map.findOpenPoint(world.rng, 55);
+        if (reachable(q, 10)) { p = q; break; }
+      }
+    }
     const money = world.rng.int(30, 95);
     const items = rollLootItems(world, data);
     const crate = spawnCrate(world, p.x, p.z, { money, items, kind: 'supply', value: money + itemsValue(data, items) });

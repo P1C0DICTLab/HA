@@ -65,7 +65,10 @@ export function movementUpdate(world, dt) {
     let sprint = false;
 
     if (ai.directControl && ai.input) {
-      dirX = ai.input.x; dirZ = ai.input.z;
+      // 输入为本地坐标：x=右移，z=前进；按单位朝向转换到世界坐标
+      const ix = ai.input.x, iz = ai.input.z;
+      dirX = Math.cos(tr.yaw) * ix + Math.sin(tr.yaw) * iz;
+      dirZ = -Math.sin(tr.yaw) * ix + Math.cos(tr.yaw) * iz;
       wantsMove = Math.hypot(dirX, dirZ) > 0.01;
       sprint = !!ai.input.sprint;
     } else {
@@ -105,7 +108,7 @@ export function movementUpdate(world, dt) {
       tr.vx *= 0.6; tr.vz *= 0.6;
       tr.vx = Math.abs(tr.vx) < 0.02 ? 0 : tr.vx;
       tr.vz = Math.abs(tr.vz) < 0.02 ? 0 : tr.vz;
-      if (ai.targetId) {
+      if (!ai.directControl && ai.targetId) {
         const t = world.get(ai.targetId);
         const tt = t?.get('transform');
         if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 4);
@@ -141,6 +144,7 @@ export function movementUpdate(world, dt) {
     speed *= 1 - Math.min(sim.encumbrancePenalty, Math.max(0, enc - 0.7) * 0.8);
     if (ai.stance === 'crouch') speed *= 0.62;
     if (ai.legDisabled) speed *= 0.45;
+    if (ai.wingDisabled) speed *= 0.55;
     if (med?.canFight === false) speed *= 0.55;
     if (med) {
       const staminaRatio = med.stamina / 100;
@@ -188,13 +192,15 @@ export function movementUpdate(world, dt) {
     tr.vx = (tr.x - nx) / Math.max(0.001, dt) * 0 + dirX * speed;
     tr.vz = dirZ * speed;
 
-    if (ai.targetId) {
-      const t = world.get(ai.targetId);
-      const tt = t?.get('transform');
-      if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 5);
-      else tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 5);
-    } else {
-      tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 6);
+    if (!ai.directControl) {
+      if (ai.targetId) {
+        const t = world.get(ai.targetId);
+        const tt = t?.get('transform');
+        if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 5);
+        else tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 5);
+      } else {
+        tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 6);
+      }
     }
   }
 }
