@@ -106,3 +106,14 @@
 #debug-panel { position: fixed; top: 10px; right: 10px; z-index: 130; width: 380px; max-height: 90vh; overflow-y: auto; background: rgba(0,0,0,.86); border: 1px solid #3a4a54; padding: 8px 10px; font-size: 10px; line-height: 1.5; color: #8f8; pointer-events: none; }
 #debug-panel b { color: #ff8; }
 #debug-panel hr { border: none; border-top: 1px solid #3a4a54; margin: 4px 0; }
+
+/* observation-only 3D mode */
+#hud.view-3d .command-bar,
+#hud.view-3d .unit-panel,
+#hud.view-3d .hud-loot { display: none !important; }
+#hud.view-3d .squad-panel { opacity: .78; }
+#hud.view-3d .hud-hint::after { content: " · 3D 观察模式"; color: var(--amber); }
+
+/* direct-control stance / first-person aiming */
+#crosshair.aiming { transform: scale(.72); opacity: .95; }
+#hud .direct-hint { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-size: 10px; color: var(--amber); background: rgba(8,14,20,.72); padding: 4px 12px; white-space: nowrap; }

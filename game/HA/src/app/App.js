@@ -11,10 +11,12 @@ import {
 import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
 import { startTreatment } from '../sim/systems/MedicalSystem.js';
 import { throwExplosive } from '../sim/systems/ProjectileSystem.js';
-import { spawnClone } from '../sim/EntityFactory.js';
+import { spawnClone, spawnEnemy } from '../sim/EntityFactory.js';
 import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
+import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp } from '../core/math.js';
+import { keybindsFor } from './Keybinds.js';
 
 const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'about'];
 
@@ -37,6 +39,8 @@ export class App {
     this.hovered = null;
     this.directUnit = null;
     this.directFiring = false;
+    this.directAiming = false;
+    this.directStance = 'stand';
     this.directPitch = 0.14;
     this.ending = false;
     this.debug = false;
@@ -53,6 +57,7 @@ export class App {
       return;
     }
     this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null);
+    this.keybinds = keybindsFor(this.campaign.state.settings);
     this.ui = new UI(this);
     this.ui.showMainMenu();
     this.bindGlobal();
@@ -174,6 +179,10 @@ export class App {
     finishMission(this.world, this.session.session, false, '主动放弃任务');
   }
 
+  refreshKeybinds() {
+    this.keybinds = keybindsFor(this.campaign.state.settings);
+  }
+
   // ------------------------------------------------------------------ input
   bindGlobal() {
     if (this._handlersBound) return;
@@ -183,16 +192,24 @@ export class App {
     canvas.addEventListener('mousemove', (ev) => this.onMouseMove(ev));
     canvas.addEventListener('mouseup', (ev) => this.onMouseUp(ev));
     canvas.addEventListener('mouseleave', () => { this._panStart = null; });
+    window.addEventListener('mouseup', () => { this._panStart = null; });
     canvas.addEventListener('contextmenu', (ev) => this.onContextMenu(ev));
     canvas.addEventListener('wheel', (ev) => this.onWheel(ev), { passive: false });
     window.addEventListener('keydown', (ev) => this.onKeyDown(ev));
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === '`' || ev.key === '~') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.toggleDevConsole();
+      }
+    }, true);
     window.addEventListener('keyup', (ev) => { this.keys[ev.key.toLowerCase()] = false; });
+    window.addEventListener('blur', () => { this.keys = {}; this._panStart = null; });
     window.addEventListener('resize', () => {
       if (this.view) this.view.resize(canvas.clientWidth, canvas.clientHeight);
     });
-    document.addEventListener('pointerlockchange', () => {
-      if (this.view?.mode === 'direct' && document.pointerLockElement !== canvas) this.exitDirectControl();
-    });
+    // 指针锁可能被浏览器策略或用户切换窗口释放；直接控制不应因此突然退出。
+
   }
 
   selectedUnits() {
@@ -202,7 +219,25 @@ export class App {
   onMouseDown(ev) {
     if (!this.session) return;
     if (this.view?.mode === 'direct') {
-      if (ev.button === 0 && this.directUnit) { this.directFiring = true; this.directUnit.get('ai').forceFire = true; }
+      const canvasEl = document.getElementById('game-canvas');
+      if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
+      if (ev.button === 0 && this.directUnit) {
+        const ai = this.directUnit.get('ai');
+        const canvas = document.getElementById('game-canvas');
+        const picked = this.view.pickEntity(canvas.clientWidth / 2, canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
+        const valid = picked && picked.get('health')
+          && picked.get('team')?.faction !== this.directUnit.get('team').faction
+          && canSeeEntity(this.world, this.directUnit, picked);
+        ai.targetId = valid ? picked.id : null;
+        ai.targetPos = valid ? { x: picked.get('transform').x, z: picked.get('transform').z } : null;
+        this.directFiring = true;
+        ai.forceFire = true;
+      }
+      if (ev.button === 2) { ev.preventDefault(); this.directAiming = true; if (this.view) this.view.directAiming = true; document.getElementById('crosshair')?.classList.add('aiming'); }
+      return;
+    }
+    if (this.view?.mode === '3d') {
+      if (ev.button === 1) { ev.preventDefault(); this._panStart = { x: ev.clientX, y: ev.clientY }; }
       return;
     }
     if (ev.button === 1) {
@@ -219,8 +254,9 @@ export class App {
   onMouseMove(ev) {
     if (!this.session || !this.view) return;
     if (this.view.mode === 'direct') {
-      if (document.pointerLockElement && this.directUnit) {
-        this.directUnit.get('transform').yaw += ev.movementX * 0.0023;
+      // 指针锁不可用时，按住右键也能瞄准。
+      if (this.directUnit && (document.pointerLockElement || this.directAiming)) {
+        this.directUnit.get('transform').yaw -= ev.movementX * 0.0023;
         this.directPitch = clamp(this.directPitch - ev.movementY * 0.0016, -0.35, 0.65);
         this.view.directPitch = this.directPitch;
       }
@@ -244,7 +280,10 @@ export class App {
   onMouseUp(ev) {
     if (!this.session) return;
     if (this.view?.mode === 'direct') {
+      const canvasEl = document.getElementById('game-canvas');
+      if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
       if (ev.button === 0 && this.directUnit) { this.directFiring = false; this.directUnit.get('ai').forceFire = false; }
+      if (ev.button === 2) { this.directAiming = false; if (this.view) this.view.directAiming = false; document.getElementById('crosshair')?.classList.remove('aiming'); }
       return;
     }
     if (ev.button === 1) { this._panStart = null; return; }
@@ -253,7 +292,7 @@ export class App {
 
   onContextMenu(ev) {
     ev.preventDefault();
-    if (!this.session || this.view?.mode === 'direct') return;
+    if (!this.session || this.view?.mode === 'direct' || this.view?.mode === '3d') return;
     if (this.armedCommand) { this.armedCommand = null; this.updateHint(); return; }
     const units = this.selectedUnits();
     if (!units.length) return;
@@ -348,36 +387,60 @@ export class App {
     const tag = ev.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const k = ev.key.toLowerCase();
+    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
     if (['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
-    if (k === ' ') { ev.preventDefault(); this.togglePause(); return; }
+    if (this.view?.mode === 'direct' && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      ev.preventDefault();
+      this.keys[k] = true;
+      return;
+    }
+    if (k === 'shift' && this.view?.mode === 'direct' && !ev.repeat) {
+      ev.preventDefault();
+      this.cycleDirectStance();
+      return;
+    }
+    if (k === binds.pause) { ev.preventDefault(); this.togglePause(); return; }
     if (ev.key === 'Escape') {
       ev.preventDefault();
       if (this.view?.mode === 'direct') this.exitDirectControl();
       else this.togglePause();
       return;
     }
-    if (k === 'b') { this.toggleViewMode(); return; }
-    if (k === 'v') {
+    if (k === binds.view) { this.toggleViewMode(); return; }
+    if (this.view?.mode === '3d') {
+      if (ev.key !== 'F3' && !['tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(k)) {
+        if (!this._3dHintAt || performance.now() - this._3dHintAt > 1600) {
+          this._3dHintAt = performance.now();
+          this.ui.toast('3D 观察模式：只能观察，按 B 返回战术视角', 'warn');
+        }
+        return;
+      }
+    }
+    if (k === binds.direct) {
       if (this.view?.mode === 'direct') this.exitDirectControl();
       else this.enterDirectControl();
       return;
     }
-    if (k === 'f') { this.focusSelected(); return; }
-    if (k === 'm') { this.armCommand('move'); return; }
-    if (k === 'z') { this.armCommand('attackMove'); return; }
-    if (k === 'delete' || k === 'backspace') { ev.preventDefault(); this.stopSelected(); return; }
-    if (k === 'h') { this.holdSelected(); return; }
-    if (k === 'c') { this.coverSelected(); return; }
-    if (k === 'x') { this.armCommand('suppress'); return; }
-    if (k === 'y') { this.retreatSelected(); return; }
-    if (k === 'e') { this.extractSelected(); return; }
-    if (k === 'r') { this.reloadSelected(); return; }
-    if (k === 't') { this.armCommand('artillery'); return; }
-    if (k === 'g') { this.armCommand('grenade'); return; }
-    if (k === 'n') { this.reinforce(); return; }
-    if (k === ',') { this.splitSquad(); return; }
-    if (k === '.') { this.mergeSquads(); return; }
-    if (k === 'tab') { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
+    if (k === binds.focus) { this.focusSelected(); return; }
+    if (k === binds.move) { this.armCommand('move'); return; }
+    if (k === binds.attackMove) { this.armCommand('attackMove'); return; }
+    if (k === binds.stop || k === 'backspace') { ev.preventDefault(); this.stopSelected(); return; }
+    if (k === binds.hold) { this.holdSelected(); return; }
+    if (k === binds.cover) { this.coverSelected(); return; }
+    if (k === binds.suppress) { this.armCommand('suppress'); return; }
+    if (k === binds.retreat) { this.retreatSelected(); return; }
+    if (k === binds.extract) { this.extractSelected(); return; }
+    if (k === binds.reload) { this.reloadSelected(); return; }
+    if (k === binds.artillery) { this.armCommand('artillery'); return; }
+    if (k === binds.grenade) {
+      if (this.view?.mode === 'direct' && this.directUnit) this.directGrenade();
+      else this.ui.toast('投掷由 AI 自动决策；接管单位后可手动投掷', 'warn');
+      return;
+    }
+    if (k === binds.reinforce) { this.reinforce(); return; }
+    if (k === binds.split) { this.splitSquad(); return; }
+    if (k === binds.merge) { this.mergeSquads(); return; }
+    if (k === binds.cycle) { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
     if (ev.ctrlKey && k === 'a') { ev.preventDefault(); this.selectAll(); return; }
     if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
     if (k === '0') { this.selectAll(); return; }
@@ -416,29 +479,30 @@ export class App {
       const cam = this.view.rts;
       const wpp = (2 * cam.zoom) / document.getElementById('game-canvas').clientHeight;
       const f = cam.forward(), r = cam.right();
-      cam.pan((-r.x * dx + f.x * -dy) * wpp * 1.4, (-r.z * dx + f.z * -dy) * wpp * 1.4);
+      cam.pan((-r.x * dx + f.x * dy) * wpp * 1.4, (-r.z * dx + f.z * dy) * wpp * 1.4);
     } else if (this.view.mode === '3d') {
       const c = this.view.orbit;
       const f = c.getForward(), r = c.getRight();
       const factor = c.radius * 0.0022;
-      c.pan(-r.x * dx * factor + f.x * dy * factor, -r.z * dx * factor + f.z * dy * factor);
+      c.pan(-r.x * dx * factor - f.x * dy * factor, -r.z * dx * factor - f.z * dy * factor);
     }
   }
 
   // ---------------------------------------------------------------- commands
   armCommand(cmd) {
+    if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能下达指挥', 'warn'); return; }
     if (!this.selectedUnits().length) { this.ui.toast('先选择单位', 'warn'); return; }
     this.armedCommand = cmd;
     this.updateHint();
     this.ui.toast({
       move: '选择地面位置移动', attackMove: '选择地面位置攻击移动',
       attack: '选择敌方单位攻击', focus: '选择敌方单位集火',
-      suppress: '选择敌方单位压制', artillery: '选择炮击坐标',
-      grenade: '选择投掷坐标'
+      suppress: '选择敌方单位压制', artillery: '选择炮击坐标'
     }[cmd] || '选择目标', 'info');
   }
 
   executeArmed(ev) {
+    if (this.view?.mode === '3d') { this.armedCommand = null; this.updateHint(); return; }
     const cmd = this.armedCommand;
     this.armedCommand = null;
     this.updateHint();
@@ -462,8 +526,6 @@ export class App {
       if (!issueMove(this.world, units, ground.x, ground.z, 'attackMove')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
     } else if (cmd === 'artillery') {
       requestArtillery(this.world, ground.x, ground.z);
-    } else if (cmd === 'grenade') {
-      this.throwGrenadeAt(ground.x, ground.z);
     }
   }
 
@@ -506,10 +568,12 @@ export class App {
   }
 
   reloadSelected() {
-    const units = this.selectedUnits();
-    let any = false;
-    for (const e of units) if (startReload(this.world, e)) any = true;
-    this.ui.toast(any ? '装填中' : '无需装填或没有备弹', any ? 'info' : 'warn');
+    if (this.view?.mode !== 'direct' || !this.directUnit) {
+      this.ui.toast('装填由 AI 自动处理；接管单位后可手动装填', 'warn');
+      return;
+    }
+    const ok = startReload(this.world, this.directUnit);
+    this.ui.toast(ok ? '装填中' : '无需装填或没有备弹', ok ? 'info' : 'warn');
   }
 
   splitSquad() {
@@ -652,20 +716,33 @@ export class App {
   }
 
   throwGrenadeAt(x, z) {
-    for (const e of this.selectedUnits()) {
-      const inv = e.get('inventory');
-      if (!inv) continue;
-      if (!this.world.squadHasLink(e.get('team')?.squadId)) { this.ui.toast('该小队已失联，无法投掷', 'bad'); return; }
-      const item = ['进攻手榴弹', '防御手榴弹', '燃烧瓶', 'FCG-emp', '炸药块'].find(k => (inv.items[k] || 0) > 0);
-      if (!item) continue;
-      const r = throwExplosive(this.world, e, item, x, z);
-      this.ui.toast(r.ok ? `投掷 ${item}` : (r.reason || '投掷失败'), r.ok ? 'info' : 'warn');
-      return;
+    if (this.view?.mode !== 'direct' || !this.directUnit) {
+      this.ui.toast('投掷由 AI 自动决策；接管单位后可手动投掷', 'warn');
+      return false;
     }
-    this.ui.toast('没有可投掷的爆炸物', 'warn');
+    const e = this.directUnit;
+    const inv = e.get('inventory');
+    if (!inv) return false;
+    const item = ['进攻手榴弹', '防御手榴弹', '燃烧瓶', 'FCG-emp', '炸药块'].find(k => (inv.items[k] || 0) > 0);
+    if (!item) { this.ui.toast('没有可投掷的爆炸物', 'warn'); return false; }
+    const r = throwExplosive(this.world, e, item, x, z);
+    this.ui.toast(r.ok ? `投掷 ${item}` : (r.reason || '投掷失败'), r.ok ? 'info' : 'warn');
+    return r.ok;
+  }
+
+  directGrenade() {
+    if (!this.directUnit || !this.view) return;
+    const canvas = document.getElementById('game-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const ground = this.view.screenToGround(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2);
+    if (ground) this.throwGrenadeAt(ground.x, ground.z);
   }
 
   useMedical(item) {
+    if (this.view?.mode !== 'direct' || !this.directUnit) {
+      this.ui.toast('医疗由 AI 自动决策；接管单位后可手动处理', 'warn');
+      return;
+    }
     const units = this.selectedUnits();
     if (units.length !== 1) { this.ui.toast('请选择单个单位', 'warn'); return; }
     const e = units[0];
@@ -678,6 +755,10 @@ export class App {
   }
 
   switchWeapon(slot) {
+    if (this.view?.mode !== 'direct' || !this.directUnit) {
+      this.ui.toast('换武器由 AI 自动决策；接管单位后可手动切换', 'warn');
+      return;
+    }
     const units = this.selectedUnits();
     if (units.length !== 1) return;
     if (switchWeapon(this.world, units[0], slot)) { this.ui.toast('切换武器', 'info'); this.hud?.refreshUnitPanel(); }
@@ -686,6 +767,7 @@ export class App {
 
   // --------------------------------------------------------------- selection
   selectEntity(e, additive = false) {
+    if (this.view?.mode === 'direct' && e !== this.directUnit) this.exitDirectControl(true);
     if (additive) {
       if (this.selected.has(e)) this.selected.delete(e); else this.selected.add(e);
     } else {
@@ -696,11 +778,13 @@ export class App {
   }
 
   selectAll() {
+    if (this.view?.mode === 'direct') this.exitDirectControl(true);
     this.selected = new Set(this.world.queryTeam('player'));
     this.view?.setSelection(this.selected);
   }
 
   selectSquadIndex(n) {
+    if (this.view?.mode === 'direct') this.exitDirectControl(true);
     const ids = [...new Set(this.world.queryTeam('player').map(e => e.get('team').squadId))].sort();
     const id = ids[n - 1];
     if (!id) return;
@@ -738,6 +822,7 @@ export class App {
 
   // ----------------------------------------------------------- direct control
   enterDirectControl() {
+    if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能接管单位', 'warn'); return; }
     const units = this.selectedUnits();
     if (!units.length) { this.ui.toast('先选择要接管的单位', 'warn'); return; }
     const e = units[0];
@@ -747,8 +832,16 @@ export class App {
       return;
     }
     this.directUnit = e;
+    // 接管时只保留该单位，右侧面板才能显示医疗/武器等直接操作。
+    this.selected.clear();
+    this.selected.add(e);
+    if (this.view) this.view.setSelection(this.selected);
     this.directPending = null;
     this.directDesiredSig = '';
+    this.directStance = e.get('ai').stance || 'stand';
+    this.directAiming = false;
+    this.directPitch = 0.16;
+    if (this.view) this.view.directPitch = 0.16;
     e.get('ai').directControl = true;
     e.get('ai').input = { x: 0, z: 0, sprint: false };
     this.view.setDirectUnit(e);
@@ -757,8 +850,7 @@ export class App {
     const c = document.getElementById('crosshair');
     if (c) c.classList.remove('hidden');
     try { document.getElementById('game-canvas').requestPointerLock(); } catch {}
-    const delay = this.world.squadLinkDelay(sid);
-    this.ui.toast(`已接管 ${e.get('team').name} · 链路延迟 ${delay.toFixed(1)}s · WASD 移动 · 左键射击 · V/Esc 退出`, 'good');
+    this.ui.toast(`已接管 ${e.get('team').name} · 直接链路就绪 · WASD/方向键移动 · 左键射击 · 右键瞄准 · Shift 姿态 · G 投掷 · V/Esc 退出`, 'good');
   }
 
   exitDirectControl(silent = false) {
@@ -766,13 +858,14 @@ export class App {
       const ai = this.directUnit.get('ai');
       if (ai) { ai.directControl = false; ai.input = { x: 0, z: 0, sprint: false }; ai.forceFire = false; ai.trigger = false; }
       this.directFiring = false;
+      this.directAiming = false;
       this.directPending = null;
       this.directDesiredSig = '';
       this.directUnit = null;
     }
     if (this.view && this.view.mode === 'direct') this.view.setDirectUnit(null);
     const c = document.getElementById('crosshair');
-    if (c) c.classList.add('hidden');
+    if (c) { c.classList.add('hidden'); c.classList.remove('aiming'); }
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch {} }
     if (!silent) this.ui.toast('已退出直接控制', 'info');
     this.updateHint();
@@ -787,21 +880,25 @@ export class App {
       return;
     }
     const ai = this.directUnit.get('ai');
-    const fwd = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
-    const strafe = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
+    const fwd = ((this.keys.w || this.keys.arrowup) ? 1 : 0) - ((this.keys.s || this.keys.arrowdown) ? 1 : 0);
+    // 第一人称相机朝 +Z 时，屏幕右侧是世界 -X；因此本地横移取反。
+    const strafe = ((this.keys.a || this.keys.arrowleft) ? 1 : 0) - ((this.keys.d || this.keys.arrowright) ? 1 : 0);
     const canvas = document.getElementById('game-canvas');
     const rect = canvas.getBoundingClientRect();
     const picked = this.view.pickEntity(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
-    const tgt = picked && picked.get('health') && picked.get('team')?.faction !== this.directUnit.get('team').faction ? picked : null;
+    const tgt = picked && picked.get('health')
+      && picked.get('team')?.faction !== this.directUnit.get('team').faction
+      && canSeeEntity(this.world, this.directUnit, picked) ? picked : null;
     const desired = {
-      x: strafe, z: fwd, sprint: !!this.keys.shift,
+      x: strafe, z: fwd, sprint: this.directStance === 'run',
+      stance: this.directStance,
       targetId: tgt?.id || null,
       targetPos: tgt ? { x: tgt.get('transform').x, z: tgt.get('transform').z } : null,
       fire: !!tgt && !!this.directFiring
     };
-    const sig = `${desired.x},${desired.z},${desired.sprint},${desired.targetId},${desired.fire}`;
-    const delay = this.world.squadLinkDelay(this.directUnit.get('team')?.squadId);
-    if (!Number.isFinite(delay)) { this.exitDirectControl(true); return; }
+    const sig = `${desired.x},${desired.z},${desired.stance},${desired.targetId},${desired.fire}`;
+    // 接管是近实时直连，不套用班组命令的 5–10s 延迟，否则瞄准和射击无法操作。
+    const delay = 0.12;
     if (sig !== this.directDesiredSig) {
       this.directDesiredSig = sig;
       this.directPending = { ...desired, at: this.world.time + delay };
@@ -809,11 +906,206 @@ export class App {
     if (this.directPending && this.world.time >= this.directPending.at) {
       const d = this.directPending;
       ai.input = { x: d.x, z: d.z, sprint: d.sprint };
+      ai.stance = d.stance;
       ai.targetId = d.targetId;
       ai.targetPos = d.targetPos;
       ai.trigger = d.fire;
       ai.forceFire = d.fire;
       this.directPending = null;
+    }
+  }
+
+  cycleDirectStance() {
+    if (!this.directUnit) return;
+    const order = ['crouch', 'stand', 'run'];
+    const idx = order.indexOf(this.directStance);
+    this.directStance = order[(idx + 1) % order.length];
+    this.directUnit.get('ai').stance = this.directStance;
+    const label = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance];
+    this.updateHint();
+    this.ui.toast(`姿态：${label}`, 'info');
+  }
+
+  // ------------------------------------------------------------- dev console
+  toggleDevConsole(force = null) {
+    const el = document.getElementById('dev-console');
+    const input = document.getElementById('dev-input');
+    if (!el) return;
+    const show = force === null ? el.classList.contains('hidden') : force;
+    el.classList.toggle('hidden', !show);
+    if (show) {
+      if (!this._devBound) {
+        this._devBound = true;
+        input.addEventListener('keydown', (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') {
+            const cmd = input.value;
+            input.value = '';
+            this.devCommand(cmd);
+          }
+        });
+      }
+      setTimeout(() => input.focus(), 0);
+    } else {
+      input.blur();
+    }
+  }
+
+  devLog(text, kind = '') {
+    const log = document.getElementById('dev-log');
+    if (!log) return;
+    const line = document.createElement('div');
+    line.className = kind;
+    line.textContent = text;
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  devCommand(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return;
+    this.devLog(`> ${text}`, 'cmd');
+    const [cmd, ...args] = text.split(/\s+/);
+    const w = this.world;
+    const s = this.session?.session;
+    try {
+      switch (cmd.toLowerCase()) {
+        case 'help':
+          this.devLog('命令：money <n> · spawn <type> [n] · killall · win · lose · objective · end · tp <x> <z> · give <item> [n] · ammo <name> [n] · heal · god · time <s> · pause · stance <crouch|stand|run> · clear');
+          this.devLog('单位类型：' + Object.keys(this.data.units).filter(k => this.data.units[k]?.kind).join(', '));
+          break;
+        case 'money':
+          this.campaign.state.money = Math.max(0, Number(args[0] || 0));
+          this.campaign.save();
+          this.devLog(`资金 = ₡${this.campaign.state.money}`, 'ok');
+          break;
+        case 'spawn': {
+          if (!w || !s) { this.devLog('当前不在任务中', 'err'); break; }
+          const type = args[0];
+          if (!this.data.units[type]) { this.devLog(`未知单位：${type}`, 'err'); break; }
+          const n = Math.max(1, Math.min(20, Number(args[1] || 1)));
+          const base = this.directUnit?.get('transform') || s.insertionPoint;
+          for (let i = 0; i < n; i++) {
+            const x = base.x + (Math.random() - 0.5) * 12;
+            const z = base.z + (Math.random() - 0.5) * 12;
+            const def = this.data.units[type];
+            if (def.kind === 'clone' && def.cost) {
+              spawnClone(w, { type, x, z, squadId: 'DEV', name: `调试-${type}` });
+            } else {
+              spawnEnemy(w, type, x, z, 'DEV');
+            }
+          }
+          this.devLog(`生成 ${type} ×${n}`, 'ok');
+          break;
+        }
+        case 'killall':
+          if (!w) break;
+          for (const e of w.aliveEnemies()) e.alive = false, w.remove(e.id);
+          this.devLog('已清除所有敌军', 'ok');
+          break;
+        case 'objective':
+          if (!s) break;
+          for (const o of s.objectives) o.done = true;
+          s.extractionUnlocked = true;
+          this.devLog('所有目标已标记完成，撤离已激活', 'ok');
+          break;
+        case 'win':
+          if (!s) break;
+          for (const o of s.objectives) o.done = true;
+          s.extractionUnlocked = true;
+          this.devLog('目标完成；前往撤离点即可结算', 'ok');
+          break;
+        case 'lose':
+          if (!s) break;
+          finishMission(w, s, false, '开发者指令：任务失败');
+          this.devLog('任务已判定失败', 'ok');
+          break;
+        case 'end':
+          if (!s) break;
+          for (const o of s.objectives) o.done = true;
+          finishMission(w, s, true, '开发者指令：任务完成');
+          this.devLog('任务已结算', 'ok');
+          break;
+        case 'tp': {
+          if (!w) break;
+          const x = Number(args[0]), z = Number(args[1]);
+          if (!Number.isFinite(x) || !Number.isFinite(z)) { this.devLog('用法：tp <x> <z>', 'err'); break; }
+          const units = this.selectedUnits().length ? this.selectedUnits() : (this.directUnit ? [this.directUnit] : []);
+          for (const e of units) {
+            const tr = e.get('transform');
+            if (tr) { tr.x = x; tr.z = z; tr.y = w.mapService.getHeightAt(x, z); }
+          }
+          this.devLog(`传送 ${units.length} 个单位到 (${x}, ${z})`, 'ok');
+          break;
+        }
+        case 'give': {
+          if (!w) break;
+          const item = args[0], n = Math.max(1, Number(args[1] || 1));
+          const units = this.selectedUnits().length ? this.selectedUnits() : (this.directUnit ? [this.directUnit] : []);
+          for (const e of units) {
+            const inv = e.get('inventory');
+            if (inv) inv.items[item] = (inv.items[item] || 0) + n;
+          }
+          this.devLog(`给予 ${item} ×${n}`, 'ok');
+          break;
+        }
+        case 'ammo': {
+          if (!w) break;
+          const name = args[0], n = Math.max(1, Number(args[1] || 30));
+          const units = this.selectedUnits().length ? this.selectedUnits() : (this.directUnit ? [this.directUnit] : []);
+          for (const e of units) {
+            const inv = e.get('inventory');
+            if (inv) inv.ammo[name] = (inv.ammo[name] || 0) + n;
+          }
+          this.devLog(`给予弹药 ${name} ×${n}`, 'ok');
+          break;
+        }
+        case 'heal': {
+          if (!w) break;
+          const units = this.selectedUnits().length ? this.selectedUnits() : (this.directUnit ? [this.directUnit] : []);
+          for (const e of units) {
+            const h = e.get('health'), med = e.get('medical');
+            if (h) { for (const p of Object.values(h.parts)) { p.hp = p.max; p.disabled = false; } h.total = h.maxTotal; h.downed = false; }
+            if (med) { med.BL = med.B; med.PBC = 1; med.PO = med.B; med.pain = 0; med.wounds = []; med.canFight = true; med.downed = false; }
+          }
+          this.devLog('已治疗选中单位', 'ok');
+          break;
+        }
+        case 'god':
+          if (!w) break;
+          w.god = !w.god;
+          this.devLog(`无敌模式：${w.god ? '开' : '关'}`, 'ok');
+          break;
+        case 'time':
+          if (!s) break;
+          s.elapsed = Math.max(0, Number(args[0] || 0));
+          if (w) w.time = s.elapsed;
+          this.devLog(`任务时间 = ${s.elapsed}s`, 'ok');
+          break;
+        case 'pause':
+          this.togglePause();
+          this.devLog('切换暂停', 'ok');
+          break;
+        case 'stance': {
+          const stance = args[0];
+          if (this.directUnit && ['crouch', 'stand', 'run'].includes(stance)) {
+            this.directStance = stance;
+            this.directUnit.get('ai').stance = stance;
+            this.devLog(`姿态 = ${stance}`, 'ok');
+          } else this.devLog('需要接管单位，且姿态为 crouch/stand/run', 'err');
+          break;
+        }
+        case 'clear':
+          document.getElementById('dev-log').innerHTML = '';
+          break;
+        case 'close':
+          this.toggleDevConsole(false);
+          break;
+        default:
+          this.devLog(`未知命令：${cmd}（输入 help）`, 'err');
+      }
+    } catch (e) {
+      this.devLog(`执行失败：${e.message}`, 'err');
     }
   }
 
@@ -823,8 +1115,9 @@ export class App {
     if (this.view.mode === 'direct') { this.exitDirectControl(); return; }
     const next = this.view.mode === 'rts' ? '3d' : 'rts';
     this.view.setMode(next);
-    if (next === '3d') this.view.orbit.setTarget(this.view.rts.target.x, this.view.rts.target.z);
-    this.ui.toast(next === '3d' ? '3D 视角' : '2.5D 战术视角', 'info');
+    if (next === '3d') this.view.orbit.setTarget(this.view.rts.target.x, this.view.rts.target.z, this.view.map.getHeightAt(this.view.rts.target.x, this.view.rts.target.z) + 2);
+    document.getElementById('hud')?.classList.toggle('view-3d', next === '3d');
+    this.ui.toast(next === '3d' ? '3D 观察视角（仅观察）' : '2.5D 战术视角', 'info');
     this.updateHint();
   }
 
@@ -848,7 +1141,7 @@ export class App {
         <div class="sep"></div>
         <div class="tiny muted" style="line-height:1.7">
           左键框选 · 右键移动/攻击 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>
-          B 切换视角 · V 接管单位 · 空格暂停 · F3 调试
+          B 切换视角 · V 接管单位 · P 暂停 · F3 调试
         </div>
       </div>`, (root) => {
       root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
@@ -859,10 +1152,10 @@ export class App {
             左键拖拽框选，点击选择单个单位；Shift 追加选择。<br>
             右键地面：移动；右键敌人：攻击；Ctrl+右键：攻击移动。<br>
             中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角。<br>
-            B 切换 2.5D/3D；V 接管单个单位（WASD 移动，鼠标瞄准，左键射击）。<br>
-            R 装填 · C 找掩体 · X 压制 · H 坚守 · Y 撤退 · E 前往撤离点 · T 炮击 · G 投掷。<br>
-            医疗物品在右侧单位面板中点击使用；IRI-2 会自动救治伤员。<br>
-            失去通讯接收者的小队无法接受玩家指令；失去精英后不再自动分配目标。
+            B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位（WASD 移动，鼠标瞄准，左键射击，右键瞄准，Shift 切换姿态）。<br>
+            C 找掩体 · X 压制 · H 坚守 · Y 撤退 · E 前往撤离点 · T 炮击。<br>
+            装填、医疗、换武器、投掷由 AI 自动决策；接管时可在右侧面板或按 R/G 手动操作。<br>
+            没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒。
           </div>
           <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-p="resume">继续</button></div>`;
         root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
@@ -882,7 +1175,8 @@ export class App {
     const el = document.getElementById('hud-hint');
     if (!el) return;
     if (this.view?.mode === 'direct') {
-      el.textContent = '直接控制：WASD 移动 · 鼠标瞄准 · 左键射击 · R 装填 · V/Esc 退出';
+      const stance = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance] || '正常';
+      el.textContent = `第一人称接管 · ${stance} · WASD 移动 · 右键瞄准 · 左键射击 · Shift 姿态 · R 装填 · G 投掷 · V/Esc 退出`;
       el.style.color = '';
       return;
     }
@@ -890,9 +1184,13 @@ export class App {
       el.textContent = {
         move: '移动：点击地面', attackMove: '攻击移动：点击地面',
         attack: '攻击：点击敌人', focus: '集火：点击敌人',
-        suppress: '压制：点击敌人', artillery: '炮击：点击坐标（8 秒后弹着）',
-        grenade: '投掷：点击坐标'
+        suppress: '压制：点击敌人', artillery: '炮击：点击坐标（8 秒后弹着）'
       }[this.armedCommand] || '选择目标';
+      el.style.color = 'var(--amber)';
+      return;
+    }
+    if (this.view?.mode === '3d') {
+      el.textContent = '3D 观察模式：左键拖动旋转 · 滚轮缩放 · 中键平移 · B 返回战术视角';
       el.style.color = 'var(--amber)';
       return;
     }
@@ -913,6 +1211,16 @@ export class App {
     lines.push(`<b>dataLine</b> ${this.world.dataLine.length} · rays ${this.world.activeRays.length} · fx ${this.world.effects.length} · proj ${this.world.projectiles.length}`);
     lines.push(`<b>selected</b> ${sel.length} · <b>mode</b> ${this.view?.mode} · <b>paused</b> ${this.paused}`);
     if (this.session) lines.push(`<b>status</b> ${this.session.status} · threat ${this.session.threat.toFixed(2)} · extraction ${this.session.extractionUnlocked}`);
+    const perf = [...(this.world.perfStats?.values?.() || [])]
+      .map(r => ({ ...r, avg: r.samples.length ? r.samples.reduce((a, b) => a + b, 0) / r.samples.length : 0 }))
+      .sort((a, b) => b.avg - a.avg)
+      .slice(0, 10);
+    lines.push('<hr><b>世界循环 Top 10（ms）</b>');
+    if (perf.length) {
+      for (const r of perf) lines.push(`${r.name} · 平均 ${r.avg.toFixed(3)} · 最小 ${r.min.toFixed(3)} · 最大 ${r.max.toFixed(3)} · 上次 ${r.last.toFixed(3)} · n=${r.count}`);
+    } else {
+      lines.push('尚无采样');
+    }
     lines.push('<hr>');
     for (const e of players) {
       const t = e.get('transform'), h = e.get('health'), ai = e.get('ai');

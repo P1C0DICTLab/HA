@@ -15,6 +15,7 @@ const WOUND_FOR_TYPE = {
   emp: ['burn']
 };
 
+/** 防护值是受伤系数：0.9 表示承受 90% 伤害，0.4 表示承受 40% 伤害。 */
 export function protectionFor(def, type) {
   const idx = DAMAGE_TYPES.indexOf(type);
   return def?.protection?.[idx] ?? 0.9;
@@ -86,6 +87,7 @@ export function applySuppression(world, target, amount) {
 }
 
 export function applyDamage(world, target, amount, type = 'physical', source = null, opts = {}) {
+  if (world.god && target?.isPlayer?.()) return { killed: false, damage: 0 };
   if (!target || !target.alive || !Number.isFinite(amount) || amount <= 0) return { killed: false, damage: 0 };
   const health = target.get('health');
   const unit = target.get('unit');

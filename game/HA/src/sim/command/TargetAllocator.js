@@ -1,5 +1,5 @@
 import { dist2 } from '../../core/math.js';
-import { activeWeapon } from '../components/index.js';
+import { activeWeapon, bodyProfile } from '../components/index.js';
 
 /**
  * IRI-3 目标分配：避免火力浪费，优先未分配/可见/高威胁目标。
@@ -47,7 +47,7 @@ export function allocateSquadTargets(world, squadId, threats, opts = {}) {
       if (assigned >= maxAssign) continue;
       let score = t.score - d * 0.02 - assigned * 30;
       // 自己看得见的目标优先
-      const los = world.mapService.losCached(tr.x, tr.y + 1.5, tr.z, tt.x, tt.y + 1.35, tt.z);
+      const los = world.mapService.losCached(tr.x, tr.y + bodyProfile(m).eye, tr.z, tt.x, tt.y + bodyProfile(t.entity).eye, tt.z);
       if (los) score += 45;
       // 目标在优势射程内
       if (w && d >= w.def.preferredRange * 0.35 && d <= w.def.preferredRange * 2.2) score += 18;

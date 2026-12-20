@@ -30,7 +30,7 @@ export class Campaign {
       totalKills: 0,
       totalExtracted: 0,
       armory: { ammo: {}, items: {} },
-      settings: { showVision: false, showBarks: true, difficulty: 1 },
+      settings: { showVision: false, showBarks: true, difficulty: 1, keybinds: {} },
       nextCloneId: id,
       nextContractId: 1
     };
@@ -65,6 +65,7 @@ export class Campaign {
       const s = JSON.parse(raw);
       if (!s || s.version !== 1) return null;
       s.settings = s.settings || { showVision: false, showBarks: true, difficulty: 1 };
+      s.settings.keybinds = s.settings.keybinds || {};
       s.armory = s.armory || { ammo: {}, items: {} };
       s.contracts = s.contracts || [];
       s.unlocked = s.unlocked || ['tutorial'];

@@ -1,5 +1,5 @@
 import { Minimap } from './Minimap.js';
-import { activeWeapon } from '../sim/components/index.js';
+import { activeWeapon, bodyProfile } from '../sim/components/index.js';
 import { ammoState } from '../sim/ai/MemberAI.js';
 import { weaponAmmoSummary } from '../sim/systems/CombatSystem.js';
 
@@ -68,17 +68,15 @@ export class Hud {
           <button data-cmd="retreat">撤退 <b>Y</b></button>
           <button data-cmd="extract">前往撤离点 <b>E</b></button>
           <button data-cmd="artillery">炮击 <b>T</b></button>
-          <button data-cmd="grenade">投掷 <b>G</b></button>
           <button data-cmd="reinforce">增援 <b>N</b></button>
           <button data-cmd="split">拆分 <b>,</b></button>
           <button data-cmd="merge">合并 <b>.</b></button>
         </div>
         <div class="group">
-          <button data-cmd="reload">装填 <b>R</b></button>
           <button data-cmd="direct">接管单位 <b>V</b></button>
           <button data-cmd="selectall">全选 <b>Ctrl+A</b></button>
           <button data-cmd="view">视角 <b>B</b></button>
-          <button data-cmd="pause">暂停 <b>Space</b></button>
+          <button data-cmd="pause">暂停 <b>P</b></button>
         </div>
       </div>
       <div class="minimap-wrap">
@@ -134,7 +132,6 @@ export class Hud {
       case 'focus': app.armCommand('focus'); break;
       case 'suppress': app.armCommand('suppress'); break;
       case 'artillery': app.armCommand('artillery'); break;
-      case 'grenade': app.armCommand('grenade'); break;
       case 'reinforce': app.reinforce(); break;
       case 'split': app.splitSquad(); break;
       case 'merge': app.mergeSquads(); break;
@@ -143,7 +140,6 @@ export class Hud {
       case 'cover': app.coverSelected(); break;
       case 'retreat': app.retreatSelected(); break;
       case 'extract': app.extractSelected(); break;
-      case 'reload': app.reloadSelected(); break;
       case 'direct': app.enterDirectControl(); break;
       case 'selectall': app.selectAll(); break;
       case 'pause': app.togglePause(); break;
@@ -311,11 +307,14 @@ export class Hud {
       const r = p.hp / p.max;
       return `<div class="part ${p.disabled ? 'disabled' : ''}"><span style="width:26px">${this.partName(k)}</span><div class="pbar"><i style="width:${r * 100}%;background:${r > .5 ? '#7dffb0' : r > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div><span>${Math.ceil(p.hp)}</span></div>`;
     }).join('');
-    const medButtons = Object.entries(this.app.data.medical.treatments).filter(([k]) => !k.startsWith('_')).map(([k, t]) => {
-      const n = inv?.items[k] || 0;
-      const cd = med?.cooldowns[k] || 0;
-      return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
-    }).join('');
+    const direct = this.app.directUnit === e;
+    const medButtons = direct
+      ? Object.entries(this.app.data.medical.treatments).filter(([k]) => !k.startsWith('_')).map(([k, t]) => {
+        const n = inv?.items[k] || 0;
+        const cd = med?.cooldowns[k] || 0;
+        return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
+      }).join('')
+      : '<div class="tiny muted">非接管状态：医疗由 AI 自动决策</div>';
     const wounds = med?.wounds?.length ? med.wounds.map(w => `<span class="w">${this.partName(w.part)} ${WOUND_TEXT[w.kind] || w.kind}${w.large ? '（大创口）' : ''}${w.treated ? '·已处理' : ''}</span>`).join('<br>') : '<span class="muted">无创口</span>';
     const ammoList = Object.entries(inv?.ammo || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
     const itemList = Object.entries(inv?.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
@@ -344,12 +343,13 @@ export class Hud {
       <div class="stat-line"><span>副武器</span><b>${w?.sidearm ? w.sidearm.def.name : '无'}</b></div>
       ${aw ? `<div class="stat-line"><span>当前 / 弹药</span><b>${aw.def.name} ${aw.def.builtin ? '∞' : aw.mag + '/' + (inv?.ammo[aw.def.ammo] || 0)}</b></div>
       <div class="stat-line"><span>耐久</span><b>${Math.max(0, Math.round(aw.durability))} / ${aw.maxDurability}</b></div>` : ''}
-      <div class="row" style="margin:6px 0">
+      ${direct ? `<div class="row" style="margin:6px 0">
         <button class="small-btn" data-switch="primary" ${!w?.primary ? 'disabled' : ''}>主武器</button>
         <button class="small-btn" data-switch="sidearm" ${!w?.sidearm ? 'disabled' : ''}>副武器</button>
-      </div>
+      </div>` : '<div class="tiny muted">非接管状态：武器切换/装填由 AI 自动处理</div>'}
       <div class="stat-line"><span>士气 / 压制</span><b>${Math.round(ai?.morale || 0)} / ${Math.round(ai?.suppression || 0)}</b></div>
-      <div class="stat-line"><span>姿态 / 掩体</span><b>${ai?.stance === 'crouch' ? '低姿' : '站立'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
+      <div class="stat-line"><span>姿态 / 掩体</span><b>${{ crouch: '下蹲', stand: '正常', run: '奔跑' }[ai?.stance] || '正常'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
+      <div class="stat-line"><span>碰撞体</span><b>直径 ${bodyProfile(e).diameter.toFixed(1)}m · 高 ${bodyProfile(e).height.toFixed(1)}m</b></div>
       <div class="stat-line"><span>目标</span><b>${target ? target.get('team').name : '无'}</b></div>
       <div class="stat-line"><span>负重</span><b>${(inv?.mass || 0).toFixed(1)} / ${(inv?.capacity || 0).toFixed(1)} kg</b></div>
       <div class="tiny muted" style="line-height:1.6;margin-top:4px">弹药：${ammoList}<br>物品：${itemList}<br>战利品：${lootItems}${inv?.lootMoney ? ' · ₡' + inv.lootMoney : ''}</div>

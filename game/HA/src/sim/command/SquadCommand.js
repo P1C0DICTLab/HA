@@ -86,7 +86,7 @@ export function issueMove(world, entities, x, z, type = 'move') {
         ai.autonomous = false;
         ai.targetId = type === 'attackMove' ? ai.targetId : null;
         ai.targetVisible = false;
-        ai.stance = 'stand';
+        ai.stance = type === 'retreat' ? 'run' : 'stand';
         ai.sprint = type === 'retreat';
         if (setMoveTarget(world, p.unit, p.x, p.z)) moving++;
         if (type === 'retreat') ai.trigger = false;
@@ -213,7 +213,7 @@ export function issueRetreat(world, entities, x = null, z = null) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = 'retreat'; ai.lastOrderAt = world.time;
-        ai.sprint = true; ai.stance = 'stand'; ai.trigger = false;
+        ai.sprint = true; ai.stance = 'run'; ai.trigger = false;
         ai.autonomous = false;
         setMoveTarget(world, u, ex, ez);
       }
