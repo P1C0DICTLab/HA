@@ -1,0 +1,413 @@
+import { Minimap } from './Minimap.js';
+import { activeWeapon } from '../sim/components/index.js';
+import { ammoState } from '../sim/ai/MemberAI.js';
+
+const PART_ORDER = ['head', 'chest', 'abdomen', 'handL', 'handR', 'legL', 'legR', 'wingL', 'wingR'];
+const BP_TEXT = {
+  normal: '正常', hypotensionMild: '轻度低血压', hypotension: '低血压',
+  hypertensionMild: '轻度高血压', hypertension: '高血压'
+};
+const ROLE_TEXT = {
+  line: '线列', medic: '医疗', commander: '指挥', radio: '无线电',
+  scout: '侦察', heavy: '重装', marksman: '射手', laser: '溶解'
+};
+
+export class Hud {
+  constructor(app) {
+    this.app = app;
+    this.session = app.session;
+    this.world = app.world;
+    this.root = document.getElementById('hud');
+    this.root.classList.remove('hidden');
+    this.root.innerHTML = this.template();
+    this.minimap = new Minimap(this.root.querySelector('#minimap'), this.world, app.view);
+    this.barks = [];
+    this._lastPanel = 0;
+    this._lastBark = 0;
+    this._toastHandler = (e) => {
+      if (this.app.campaign.state.settings?.showBarks === false) return;
+      this.app.ui.toast(e.text, e.kind || 'info');
+    };
+    this.world.eventBus.on('notify', this._toastHandler);
+    this.world.eventBus.on('bark', (b) => this.addBark(b));
+    this.bind();
+    this.update(true);
+  }
+
+  template() {
+    const s = this.session;
+    return `
+      <div class="hud-top">
+        <div>
+          <div class="mission-name">${s.mission.name}</div>
+          <div class="mission-sub">${s.mission.id.toUpperCase()} · ${s.environment.biome}</div>
+        </div>
+        <div class="hud-obj" id="hud-objs"></div>
+        <div class="hud-clock"><span id="hud-time">0:00</span><small id="hud-threat">威胁 1.0</small></div>
+      </div>
+      <div class="squad-panel" id="squad-panel"></div>
+      <div class="unit-panel" id="unit-panel"></div>
+      <div class="hud-loot" id="hud-loot"></div>
+      <div class="command-bar">
+        <div class="group">
+          <button data-cmd="move">移动 <b>M</b></button>
+          <button data-cmd="attackMove">攻击移动 <b>Z</b></button>
+          <button data-cmd="attack">攻击 <b>RMB</b></button>
+          <button data-cmd="focus">集火 <b>F</b></button>
+        </div>
+        <div class="group">
+          <button data-cmd="stop">停止 <b>Del</b></button>
+          <button data-cmd="hold">坚守 <b>H</b></button>
+          <button data-cmd="cover">找掩体 <b>C</b></button>
+          <button data-cmd="suppress">压制 <b>X</b></button>
+        </div>
+        <div class="group">
+          <button data-cmd="retreat">撤退 <b>Y</b></button>
+          <button data-cmd="extract">前往撤离点 <b>E</b></button>
+          <button data-cmd="artillery">炮击 <b>T</b></button>
+          <button data-cmd="grenade">投掷 <b>G</b></button>
+        </div>
+        <div class="group">
+          <button data-cmd="reload">装填 <b>R</b></button>
+          <button data-cmd="direct">接管单位 <b>V</b></button>
+          <button data-cmd="selectall">全选 <b>Ctrl+A</b></button>
+          <button data-cmd="view">视角 <b>B</b></button>
+          <button data-cmd="pause">暂停 <b>Space</b></button>
+        </div>
+      </div>
+      <div class="minimap-wrap">
+        <canvas id="minimap"></canvas>
+        <div class="mm-label"><span>战术地图</span><span id="mm-count"></span></div>
+      </div>
+      <div class="hud-hint" id="hud-hint">左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · B 切换视角 · V 接管</div>
+    `;
+  }
+
+  bind() {
+    this.root.querySelectorAll('[data-cmd]').forEach(b => {
+      b.onclick = () => this.command(b.dataset.cmd);
+    });
+    this.root.querySelector('#squad-panel').addEventListener('click', (ev) => {
+      const card = ev.target.closest('[data-unit]');
+      if (!card) return;
+      const e = this.world.get(card.dataset.unit);
+      if (e) this.app.selectEntity(e, ev.shiftKey);
+    });
+    this.root.querySelector('#squad-panel').addEventListener('dblclick', (ev) => {
+      const card = ev.target.closest('[data-unit]');
+      if (!card) return;
+      const e = this.world.get(card.dataset.unit);
+      if (e) this.app.focusEntity(e);
+    });
+    this.root.querySelector('#unit-panel').addEventListener('click', (ev) => {
+      const med = ev.target.closest('[data-med]');
+      if (med) { this.app.useMedical(med.dataset.med); return; }
+      const sw = ev.target.closest('[data-switch]');
+      if (sw) { this.app.switchWeapon(sw.dataset.switch); return; }
+      const focus = ev.target.closest('[data-focus]');
+      if (focus) { const e = this.world.get(focus.dataset.focus); if (e) this.app.focusEntity(e); return; }
+    });
+    this.root.querySelector('#minimap').addEventListener('click', (ev) => {
+      const rect = ev.target.getBoundingClientRect();
+      const p = this.minimap.worldFromPx((ev.clientX - rect.left) / rect.width * this.minimap.size, (ev.clientY - rect.top) / rect.height * this.minimap.size);
+      this.app.focusWorld(p.x, p.z);
+    });
+  }
+
+  command(cmd) {
+    const app = this.app;
+    switch (cmd) {
+      case 'move': app.armCommand('move'); break;
+      case 'attackMove': app.armCommand('attackMove'); break;
+      case 'attack': app.armCommand('attack'); break;
+      case 'focus': app.armCommand('focus'); break;
+      case 'suppress': app.armCommand('suppress'); break;
+      case 'artillery': app.armCommand('artillery'); break;
+      case 'grenade': app.armCommand('grenade'); break;
+      case 'stop': app.stopSelected(); break;
+      case 'hold': app.holdSelected(); break;
+      case 'cover': app.coverSelected(); break;
+      case 'retreat': app.retreatSelected(); break;
+      case 'extract': app.extractSelected(); break;
+      case 'reload': app.reloadSelected(); break;
+      case 'direct': app.enterDirectControl(); break;
+      case 'selectall': app.selectAll(); break;
+      case 'pause': app.togglePause(); break;
+      case 'view': app.toggleViewMode(); break;
+    }
+  }
+
+  addBark(b) {
+    if (this.app.campaign.state.settings?.showBarks === false) return;
+    const entity = b.entity;
+    if (!entity || !entity.alive) return;
+    if (this.barks.length > 12) {
+      const old = this.barks.shift();
+      if (old?.el) old.el.remove();
+    }
+    const el = document.createElement('div');
+    el.className = 'bark';
+    el.style.borderColor = b.color || '#7fe3ff';
+    el.style.color = b.color || '#d7e6ee';
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = entity.get('team')?.name || '';
+    const txt = document.createElement('span');
+    txt.textContent = b.text || '';
+    el.appendChild(who); el.appendChild(txt);
+    document.getElementById('barks').appendChild(el);
+    this.barks.push({ entity, el, text: b.text, until: b.until, color: b.color });
+  }
+
+  update(force = false) {
+    const now = performance.now();
+    this.updateTop();
+    this.updateBarks();
+    if (force || now - this._lastPanel > 180) {
+      this._lastPanel = now;
+      this.updateSquadPanel();
+      this.updateUnitPanel();
+      this.updateLoot();
+      this.minimap.render(true);
+    } else {
+      this.minimap.render();
+    }
+  }
+
+  updateTop() {
+    const s = this.session;
+    const timeEl = this.root.querySelector('#hud-time');
+    if (timeEl) timeEl.textContent = `${Math.floor(s.elapsed / 60)}:${String(Math.floor(s.elapsed % 60)).padStart(2, '0')}`;
+    const th = this.root.querySelector('#hud-threat');
+    if (th) {
+      const enemies = this.world.aliveEnemies().length;
+      th.textContent = `威胁 ${s.threat.toFixed(1)} · 敌 ${enemies} · ${s.extractionUnlocked ? '撤离已激活' : '撤离未激活'}`;
+    }
+    const objs = this.root.querySelector('#hud-objs');
+    if (objs) {
+      objs.innerHTML = s.objectives.map(o => {
+        let meta = '';
+        if (o.type === 'loot') meta = ` ${o.progress}/${o.count}`;
+        else if (o.type === 'eliminate') meta = ` ${o.progress}/${o.count}`;
+        else if (o.type === 'control') meta = ` ${Math.floor(o.progress)}/${o.seconds}s`;
+        else if (o.type === 'survive') meta = ` ${Math.floor(o.progress)}/${o.seconds}s`;
+        return `<span class="o ${o.done ? 'done' : 'active'}">${o.label}${meta}</span>`;
+      }).join('');
+    }
+  }
+
+  updateSquadPanel() {
+    const panel = this.root.querySelector('#squad-panel');
+    if (!panel) return;
+    const playerUnits = this.world.queryTeam('player');
+    const squads = this.session.deployment?.squads?.map(s => s.id) || ['A'];
+    const ids = [...new Set([...squads, ...playerUnits.map(e => e.get('team').squadId)])];
+    let html = '';
+    for (const sid of ids) {
+      const members = playerUnits.filter(e => e.get('team').squadId === sid);
+      const radio = members.some(e => e.get('unit').def.radio && !e.get('health').downed);
+      const cmd = members.some(e => e.get('unit').def.role === 'commander' && !e.get('health').downed);
+      html += `<div class="squad-head ${radio ? '' : 'lost'}"><span>小队 ${sid}</span><span>${radio ? '链路正常' : '链路中断'}${cmd ? '' : ' · 无指挥'}</span></div>`;
+      if (!members.length) {
+        html += `<div class="tiny muted" style="padding:2px 4px 6px">全灭 / 已撤离</div>`;
+        continue;
+      }
+      for (const e of members) {
+        const h = e.get('health');
+        const med = e.get('medical');
+        const ai = e.get('ai');
+        const def = e.get('unit').def;
+        const hp = h ? Math.max(0, h.total / Math.max(1, h.maxTotal)) : 0;
+        const blood = med ? Math.max(0, med.BL / med.B) : -1;
+        const ammo = ammoState(e);
+        const aw = activeWeapon(e);
+        const status = this.unitStatus(e);
+        html += `<div class="unit-card ${this.app.selected.has(e) ? 'selected' : ''} ${h?.downed ? 'downed' : ''}" data-unit="${e.id}">
+          <div class="uc-top"><span>${e.get('team').name}</span><span class="uc-type">${ROLE_TEXT[def.role] || def.label}</span></div>
+          <div class="bar"><i style="width:${hp * 100}%;background:${hp > .5 ? '#7dffb0' : hp > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div>
+          ${blood >= 0 ? `<div class="bar blood"><i style="width:${Math.min(100, blood * 100)}%"></i></div>` : ''}
+          <div class="uc-bottom"><span>${aw ? `${aw.def.name} ${aw.def.builtin ? '∞' : aw.mag + (e.get('inventory').ammo[aw.def.ammo] || 0)}` : '无武器'}</span><span class="status ${status.cls}">${status.text}</span></div>
+        </div>`;
+      }
+    }
+    panel.innerHTML = html;
+    const count = this.root.querySelector('#mm-count');
+    if (count) count.textContent = `${playerUnits.length} 人 · ${this.world.aliveEnemies().length} 敌`;
+  }
+
+  unitStatus(e) {
+    const h = e.get('health');
+    const med = e.get('medical');
+    const ai = e.get('ai');
+    const ammo = ammoState(e);
+    if (h?.downed) return { text: '倒地', cls: 'bad' };
+    if (h?.empStun > 0) return { text: 'EMP', cls: 'bad' };
+    if (!ammo.any) return { text: '无弹药', cls: 'bad' };
+    if (ai?.treating) return { text: '治疗中', cls: 'good' };
+    if (ai?.suppression > 60) return { text: '被压制', cls: 'bad' };
+    if (activeWeapon(e)?.state === 'reloading') return { text: '装填', cls: '' };
+    if (med?.bpState !== 'normal') return { text: BP_TEXT[med.bpState] || '异常', cls: 'bad' };
+    if (ai?.morale < 25) return { text: '士气低', cls: 'bad' };
+    if (ai?.coverQuality > 0.35) return { text: '掩体', cls: 'good' };
+    if (ai?.targetId) return { text: '交战', cls: '' };
+    return { text: '待命', cls: '' };
+  }
+
+  updateUnitPanel() {
+    const panel = this.root.querySelector('#unit-panel');
+    if (!panel) return;
+    const sel = [...this.app.selected].filter(e => e.alive);
+    if (!sel.length) { panel.innerHTML = this.overviewHtml(); return; }
+    if (sel.length > 1) {
+      panel.innerHTML = `<h3>已选择 ${sel.length} 个单位</h3><div class="sub">多选状态</div>
+        <div class="sep"></div>
+        <div class="stack">${sel.map(e => {
+          const h = e.get('health');
+          const hp = h ? h.total / Math.max(1, h.maxTotal) : 0;
+          const st = this.unitStatus(e);
+          return `<div class="row between small"><span>${e.get('team').name} <span class="muted">${ROLE_TEXT[e.get('unit').def.role] || ''}</span></span><span class="${st.cls}">${st.text} ${(hp * 100).toFixed(0)}%</span></div>`;
+        }).join('')}</div>
+        <div class="sep"></div>
+        <div class="tiny muted">右键移动/攻击 · 命令栏下达战术指令</div>`;
+      return;
+    }
+    const e = sel[0];
+    const def = e.get('unit').def;
+    const h = e.get('health');
+    const med = e.get('medical');
+    const ai = e.get('ai');
+    const inv = e.get('inventory');
+    const w = e.get('weapon');
+    const aw = activeWeapon(e);
+    const hp = h ? h.total / Math.max(1, h.maxTotal) : 0;
+    const status = this.unitStatus(e);
+    const parts = PART_ORDER.filter(k => h?.parts[k] && h.parts[k].max > 0).map(k => {
+      const p = h.parts[k];
+      const r = p.hp / p.max;
+      return `<div class="part ${p.disabled ? 'disabled' : ''}"><span style="width:26px">${this.partName(k)}</span><div class="pbar"><i style="width:${r * 100}%;background:${r > .5 ? '#7dffb0' : r > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div><span>${Math.ceil(p.hp)}</span></div>`;
+    }).join('');
+    const medButtons = Object.entries(this.app.data.medical.treatments).map(([k, t]) => {
+      const n = inv?.items[k] || 0;
+      const cd = med?.cooldowns[k] || 0;
+      return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
+    }).join('');
+    const wounds = med?.wounds?.length ? med.wounds.map(w => `<span class="w">${this.partName(w.part)} ${w.kind}${w.large ? '（大创口）' : ''}${w.treated ? '·已处理' : ''}</span>`).join('<br>') : '<span class="muted">无创口</span>';
+    const ammoList = Object.entries(inv?.ammo || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
+    const itemList = Object.entries(inv?.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
+    const lootItems = Object.entries(inv?.lootItems || {}).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
+    const target = ai?.targetId ? this.world.get(ai.targetId) : null;
+    panel.innerHTML = `
+      <h3>${e.get('team').name}</h3>
+      <div class="sub">${def.name} · ${ROLE_TEXT[def.role] || def.label} · Lv.${ai?.rank || 0} · ${ai?.xp || 0} XP</div>
+      <div class="row between small"><span>生命 ${Math.ceil(h?.total || 0)} / ${Math.ceil(h?.maxTotal || 0)}</span><span class="${status.cls}">${status.text}</span></div>
+      <div class="stat-bar"><i style="width:${hp * 100}%;background:${hp > .5 ? '#7dffb0' : hp > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div>
+      <div class="parts-grid">${parts}</div>
+      <div class="sep"></div>
+      ${med ? `
+        <div class="stat-line"><span>血容 BL</span><b>${med.BL.toFixed(2)} / ${med.B.toFixed(2)} L</b></div>
+        <div class="stat-bar"><i style="width:${Math.min(100, med.BL / med.B * 100)}%;background:#4aa0e0"></i></div>
+        <div class="stat-line"><span>血细胞 PBC / 血氧 PO</span><b>${med.PBC.toFixed(2)} / ${med.PO.toFixed(2)}</b></div>
+        <div class="stat-line"><span>失血 / 止血</span><b class="red">${med.lossB.toFixed(3)}</b> / <b class="green">${med.stopB.toFixed(3)}</b> L/s</div>
+        <div class="stat-line"><span>血压</span><b>${BP_TEXT[med.bpState] || med.bpState}</b></div>
+        <div class="stat-line"><span>疼痛 / AP 因子</span><b>${Math.round(med.pain)} / ${Math.round(med.AP)}</b></div>
+        <div class="stat-line"><span>体能</span><b>${Math.round(med.stamina)}</b></div>
+        <div class="wounds">${wounds}</div>
+        <div class="med-grid">${medButtons}</div>
+      ` : '<div class="small muted">机械单位：无血液/医疗系统</div>'}
+      <div class="sep"></div>
+      <div class="stat-line"><span>主武器</span><b>${w?.primary ? w.primary.def.name : '无'}</b></div>
+      <div class="stat-line"><span>副武器</span><b>${w?.sidearm ? w.sidearm.def.name : '无'}</b></div>
+      ${aw ? `<div class="stat-line"><span>当前 / 弹药</span><b>${aw.def.name} ${aw.def.builtin ? '∞' : aw.mag + '/' + (inv?.ammo[aw.def.ammo] || 0)}</b></div>
+      <div class="stat-line"><span>耐久</span><b>${Math.max(0, Math.round(aw.durability))} / ${aw.maxDurability}</b></div>` : ''}
+      <div class="row" style="margin:6px 0">
+        <button class="small-btn" data-switch="primary" ${!w?.primary ? 'disabled' : ''}>主武器</button>
+        <button class="small-btn" data-switch="sidearm" ${!w?.sidearm ? 'disabled' : ''}>副武器</button>
+      </div>
+      <div class="stat-line"><span>士气 / 压制</span><b>${Math.round(ai?.morale || 0)} / ${Math.round(ai?.suppression || 0)}</b></div>
+      <div class="stat-line"><span>姿态 / 掩体</span><b>${ai?.stance === 'crouch' ? '低姿' : '站立'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
+      <div class="stat-line"><span>目标</span><b>${target ? target.get('team').name : '无'}</b></div>
+      <div class="stat-line"><span>负重</span><b>${(inv?.mass || 0).toFixed(1)} / ${(inv?.capacity || 0).toFixed(1)} kg</b></div>
+      <div class="tiny muted" style="line-height:1.6;margin-top:4px">弹药：${ammoList}<br>物品：${itemList}<br>战利品：${lootItems}${inv?.lootMoney ? ' · ₡' + inv.lootMoney : ''}</div>
+      <div class="row" style="margin-top:8px"><button class="small-btn" data-focus="${e.id}">镜头跟随</button></div>
+    `;
+  }
+
+  overviewHtml() {
+    const s = this.session;
+    const env = s.environment;
+    const sel = this.world.queryTeam('player');
+    return `<h3>任务概览</h3><div class="sub">${s.mission.name}</div>
+      <div class="sep"></div>
+      <div class="panel-title">目标</div>
+      <div class="objective-list">${s.objectives.map(o => {
+        const meta = o.type === 'loot' ? `${o.progress}/${o.count}` : o.type === 'eliminate' ? `${o.progress}/${o.count}` : o.type === 'control' || o.type === 'survive' ? `${Math.floor(o.progress)}/${o.seconds}s` : '';
+        return `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${o.label}</div><div class="meta">${o.type} ${meta}</div></div>`;
+      }).join('')}</div>
+      <div class="sep"></div>
+      <div class="stat-line"><span>撤离</span><b class="${s.extractionUnlocked ? 'green' : 'amber'}">${s.extractionUnlocked ? '已激活' : '完成目标后激活'}</b></div>
+      <div class="stat-line"><span>存活单位</span><b>${sel.length}</b></div>
+      <div class="stat-line"><span>环境</span><b>氧 ${Math.round(env.oxygen * 100)}% · 沙暴 ${Math.round((env.sandstorm || 0) * 100)}%</b></div>
+      <div class="sep"></div>
+      <div class="tiny muted" style="line-height:1.8">
+        左键框选单位，右键移动或攻击。<br>
+        选择单位后可查看部位损伤与医疗物品。<br>
+        任务目标完成后，把单位移动到撤离点并停留数秒。
+      </div>`;
+  }
+
+  partName(k) {
+    return { head: '头', chest: '躯干', abdomen: '腹', handL: '左臂', handR: '右臂', legL: '左腿', legR: '右腿', wingL: '左翅', wingR: '右翅' }[k] || k;
+  }
+
+  updateLoot() {
+    const el = this.root.querySelector('#hud-loot');
+    if (!el) return;
+    let money = 0;
+    const items = {};
+    for (const e of this.world.queryTeam('player')) {
+      const inv = e.get('inventory');
+      if (!inv) continue;
+      money += inv.lootMoney || 0;
+      for (const [k, n] of Object.entries(inv.lootItems || {})) items[k] = (items[k] || 0) + n;
+    }
+    const itemText = Object.entries(items).map(([k, n]) => `${k}×${n}`).join(' · ') || '—';
+    el.innerHTML = `携带战利品<br><b>₡ ${money}</b><br><span class="tiny">${itemText}</span><br><span class="tiny muted">撤离后结算</span>`;
+  }
+
+  updateBarks() {
+    const now = this.world.time;
+    for (let i = this.barks.length - 1; i >= 0; i--) {
+      const b = this.barks[i];
+      const e = b.entity;
+      if (!e || !e.alive || now > b.until) {
+        b.el.style.opacity = '0';
+        const el = b.el;
+        setTimeout(() => el.remove(), 220);
+        this.barks.splice(i, 1);
+        continue;
+      }
+      const t = e.get('transform');
+      if (!t) continue;
+      const p = this.app.view.worldToScreen(t.x, t.y + 2.7, t.z);
+      if (!p.visible || p.x < -50 || p.y < -50 || p.x > window.innerWidth + 50 || p.y > window.innerHeight + 50) {
+        b.el.style.display = 'none';
+      } else {
+        b.el.style.display = 'block';
+        b.el.style.left = p.x + 'px';
+        b.el.style.top = p.y + 'px';
+      }
+    }
+  }
+
+  destroy() {
+    this.world.eventBus.off('notify', this._toastHandler);
+    this.root.classList.add('hidden');
+    this.root.innerHTML = '';
+    document.getElementById('barks').innerHTML = '';
+    this.barks = [];
+  }
+}
+
+function escAttr(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}

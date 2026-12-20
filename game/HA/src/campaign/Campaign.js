@@ -1,0 +1,301 @@
+import { Rng } from '../core/Rng.js';
+
+const KEY = 'ha_campaign_v1';
+const NAMES = ['灰隼', '紫噪', '铁屑', '灰烬', '白绷带', '夯土', '冷光', '锈钉', '夜莺', '铅雨', '碎镜', '长风', '盐霜', '黑潮', '赤砂', '静默', '窄门', '残响'];
+
+export class Campaign {
+  constructor(data, storage = null) {
+    this.data = data;
+    this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    this.state = this.load() || this.newGame();
+  }
+
+  newGame() {
+    const roster = [];
+    let id = 1;
+    for (const s of this.data.economy.startingRoster) {
+      roster.push(this.makeClone(s.type, s.name, 'C' + (id++)));
+    }
+    return {
+      version: 1,
+      money: this.data.economy.startingMoney,
+      roster,
+      upgrades: { marksmanship: 0, plating: 0, medical: 0, radio: 0, artillery: 0, carry: 0, squad: 0 },
+      completed: [],
+      unlocked: ['tutorial'],
+      contracts: [],
+      missionsDone: 0,
+      totalKills: 0,
+      totalExtracted: 0,
+      armory: { ammo: {}, items: {} },
+      settings: { showVision: false, showBarks: true, difficulty: 1 },
+      nextCloneId: id,
+      nextContractId: 1
+    };
+  }
+
+  makeClone(type, name, id) {
+    const def = this.data.units[type];
+    const loadout = JSON.parse(JSON.stringify(def.defaultLoadout || {}));
+    return {
+      id, name: name || this.randomName(), type, xp: 0, rank: 0,
+      status: 'ready', recoveryMissions: 0,
+      equipment: {
+        primary: loadout.primary || null,
+        sidearm: loadout.sidearm || null,
+        armor: loadout.armor || '标准护甲',
+        ammo: loadout.ammo || {},
+        items: loadout.items || {}
+      },
+      wounds: {}
+    };
+  }
+
+  randomName() {
+    return NAMES[Math.floor(Math.random() * NAMES.length)] + '-' + Math.floor(Math.random() * 90 + 10);
+  }
+
+  load() {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || s.version !== 1) return null;
+      return s;
+    } catch { return null; }
+  }
+
+  save() {
+    if (!this.storage) return;
+    try { this.storage.setItem(KEY, JSON.stringify(this.state)); } catch {}
+  }
+
+  reset() { this.state = this.newGame(); this.save(); }
+
+  get money() { return this.state.money; }
+  get roster() { return this.state.roster; }
+  get upgrades() { return this.state.upgrades; }
+  get completed() { return this.state.completed; }
+
+  readyRoster() { return this.state.roster.filter(c => c.status === 'ready'); }
+  getClone(id) { return this.state.roster.find(c => c.id === id); }
+
+  recruit(type) {
+    const def = this.data.units[type];
+    if (!def) return { ok: false, reason: '未知单位' };
+    if (this.state.roster.length >= this.data.economy.rosterLimit) return { ok: false, reason: '兵营已满' };
+    if (this.state.money < def.cost) return { ok: false, reason: '资金不足' };
+    this.state.money -= def.cost;
+    const c = this.makeClone(type, null, 'C' + (this.state.nextCloneId++));
+    this.state.roster.push(c);
+    this.save();
+    return { ok: true, clone: c };
+  }
+
+  buyUpgrade(key) {
+    const def = this.data.economy.upgrades[key];
+    if (!def) return { ok: false, reason: '未知升级' };
+    const lv = this.state.upgrades[key] || 0;
+    if (lv >= def.max) return { ok: false, reason: '已满级' };
+    const price = def.price + lv * def.step;
+    if (this.state.money < price) return { ok: false, reason: '资金不足' };
+    this.state.money -= price;
+    this.state.upgrades[key] = lv + 1;
+    this.save();
+    return { ok: true, level: lv + 1 };
+  }
+
+  buyWeapon(name, cloneId = null) {
+    const price = this.data.economy.weaponPrices[name];
+    if (price === undefined) return { ok: false, reason: '不可购买' };
+    if (this.state.money < price) return { ok: false, reason: '资金不足' };
+    this.state.money -= price;
+    const clone = cloneId ? this.getClone(cloneId) : null;
+    if (clone) clone.equipment.primary = name;
+    else {
+      if (!this.state.armory.weapons) this.state.armory.weapons = {};
+      this.state.armory.weapons[name] = (this.state.armory.weapons[name] || 0) + 1;
+    }
+    this.save();
+    return { ok: true };
+  }
+
+  buyArmor(name, cloneId) {
+    const def = this.data.economy.armor[name];
+    if (!def) return { ok: false, reason: '不可购买' };
+    if (this.state.money < def.price) return { ok: false, reason: '资金不足' };
+    const clone = this.getClone(cloneId);
+    if (!clone) return { ok: false, reason: '没有该克隆体' };
+    this.state.money -= def.price;
+    clone.equipment.armor = name;
+    this.save();
+    return { ok: true };
+  }
+
+  buyAmmo(ammoName, count, cloneId = null) {
+    const def = this.data.ammo[ammoName];
+    if (!def) return { ok: false, reason: '未知弹药' };
+    const cost = Math.ceil(def.price * count);
+    if (this.state.money < cost) return { ok: false, reason: '资金不足' };
+    const clone = cloneId ? this.getClone(cloneId) : null;
+    if (clone) {
+      clone.equipment.ammo[ammoName] = (clone.equipment.ammo[ammoName] || 0) + count;
+    } else {
+      this.state.armory.ammo[ammoName] = (this.state.armory.ammo[ammoName] || 0) + count;
+    }
+    this.state.money -= cost;
+    this.save();
+    return { ok: true };
+  }
+
+  buyItem(itemName, count, cloneId = null) {
+    const def = this.data.medical.treatments[itemName] || this.data.explosives[itemName] || this.data.economy.lootItems[itemName];
+    if (!def || !def.price) return { ok: false, reason: '不可购买' };
+    const cost = Math.ceil(def.price * count);
+    if (this.state.money < cost) return { ok: false, reason: '资金不足' };
+    const clone = cloneId ? this.getClone(cloneId) : null;
+    if (clone) clone.equipment.items[itemName] = (clone.equipment.items[itemName] || 0) + count;
+    else this.state.armory.items[itemName] = (this.state.armory.items[itemName] || 0) + count;
+    this.state.money -= cost;
+    this.save();
+    return { ok: true };
+  }
+
+  loadoutMass(clone) {
+    const e = clone.equipment;
+    let m = 0;
+    if (e.primary) m += this.data.weapons[e.primary]?.mass || 0;
+    if (e.sidearm) m += this.data.weapons[e.sidearm]?.mass || 0;
+    m += this.data.economy.armor[e.armor]?.mass || 0;
+    for (const [k, n] of Object.entries(e.ammo)) m += (this.data.ammo[k]?.mass || 0.02) * n;
+    for (const [k, n] of Object.entries(e.items)) {
+      const def = this.data.medical.treatments[k] || this.data.explosives[k] || this.data.economy.lootItems[k];
+      m += (def?.mass || 0.1) * n;
+    }
+    return m;
+  }
+
+  capacity(clone) {
+    const def = this.data.units[clone.type];
+    return (def?.capacity || 40) + (this.state.upgrades.carry || 0) * 5;
+  }
+
+  missionAvailable(id, missionDefs) {
+    if (id.startsWith('proc-')) {
+      return this.state.missionsDone >= 2;
+    }
+    return this.state.unlocked.includes(id) || id === 'tutorial';
+  }
+
+  availableMissions(missionDefs) {
+    const list = [];
+    for (const [id, m] of Object.entries(missionDefs)) {
+      if (id === 'procedural' || id.startsWith('_')) continue;
+      if (this.state.unlocked.includes(id) || id === 'tutorial') list.push({ ...m, id });
+    }
+    return list;
+  }
+
+  generateContract(missionDefs) {
+    const proc = missionDefs.procedural;
+    const diff = Math.min(5, 2 + Math.floor(this.state.missionsDone / 2));
+    const rng = new Rng(Date.now() + this.state.nextContractId * 7919);
+    const biome = proc.biomes[rng.int(0, proc.biomes.length - 1)];
+    const size = proc.sizeByDifficulty[diff - 1];
+    const pool = proc.enemyPools[String(diff)] || proc.enemyPools['3'];
+    const objTypes = [];
+    const objectivePool = [...proc.objectivePool];
+    const nObj = 2 + (diff >= 4 ? 1 : 0);
+    for (let i = 0; i < nObj; i++) {
+      const idx = rng.int(0, objectivePool.length - 1);
+      objTypes.push(objectivePool.splice(idx, 1)[0]);
+    }
+    if (!objTypes.includes('loot')) objTypes.push('loot');
+    const objectives = objTypes.map((type, i) => {
+      if (type === 'recon') return { type, id: 'recon' + i, label: '侦察目标区域', radius: 40 + rng.int(0, 15), count: 1, marker: i };
+      if (type === 'control') return { type, id: 'ctrl' + i, label: `控制目标区域 ${90 + diff * 20} 秒`, radius: 42 + rng.int(0, 15), seconds: 90 + diff * 20, marker: i };
+      if (type === 'eliminate') return { type, id: 'hvt' + i, label: '消灭高价值目标', target: 'HVT', count: 1 };
+      if (type === 'survive') return { type, id: 'surv' + i, label: `坚守 ${120 + diff * 20} 秒`, seconds: 120 + diff * 20 };
+      return { type: 'loot', id: 'loot' + i, label: `回收 ${3 + diff} 个补给箱`, count: 3 + diff };
+    });
+    const mission = {
+      id: 'proc-' + (this.state.nextContractId++),
+      name: `合同 #${this.state.nextContractId - 1} · ${['灰区', '断墙', '盐风', '静默带', '深井'][rng.int(0, 4)]}`,
+      difficulty: diff,
+      procedural: true,
+      briefing: '一份新的合同。地图情报不完整，敌军构成未知。完成任务并把人和东西带回来。',
+      map: { size, biome, seed: rng.int(1, 999999), waterCoverage: biome === 'desert' ? 0.08 : 0.16, outposts: Math.max(2, Math.round(size / 500 * 1.4)), ruins: 0.6 },
+      environment: { oxygen: biome === 'vacuum' ? 0.03 : 1.0, sandstorm: biome === 'desert' ? 0.6 : 0, temperature: biome === 'vacuum' ? -60 : 20, wind: 8 },
+      support: { artillery: diff >= 3, orbital: diff >= 5 },
+      objectives,
+      extraction: { auto: true, radius: 30, hold: 5 },
+      enemies: {
+        initial: [ { type: pool[0], count: 3 + diff } ],
+        garrison: pool.map(t => ({ type: t, count: 1 + Math.floor(diff / 2) })),
+        waves: [ { time: 220, types: pool, count: 4 + diff, growth: 0.18 } ]
+      },
+      reward: { money: proc.rewardByDifficulty[diff - 1], unlock: [] },
+      limits: { squads: 2, roster: 10 + diff * 2 }
+    };
+    this.state.contracts.push(mission);
+    this.save();
+    return mission;
+  }
+
+  getContract(id) { return this.state.contracts.find(c => c.id === id); }
+
+  applyResult(result) {
+    this.state.money += result.money || 0;
+    this.state.totalKills += result.kills || 0;
+    this.state.totalExtracted += (result.extracted?.length || 0);
+    this.state.missionsDone += result.success ? 1 : 0;
+    for (const u of result.extracted || []) {
+      const c = this.getClone(u.rosterId);
+      if (!c) continue;
+      c.xp += u.xp || 0;
+      c.rank = u.rank ?? c.rank;
+      const hpRatio = u.hpRatio ?? 1;
+      if (hpRatio < 0.75) {
+        c.status = 'recovering';
+        c.recoveryMissions = hpRatio < 0.35 ? 2 : 1;
+      } else {
+        c.status = 'ready';
+        c.recoveryMissions = 0;
+      }
+      // 带回的装备保持不变
+    }
+    for (const id of result.deadRosterIds || []) {
+      const idx = this.state.roster.findIndex(c => c.id === id);
+      if (idx >= 0) this.state.roster.splice(idx, 1);
+    }
+    // 伤员恢复
+    for (const c of this.state.roster) {
+      if (c.status === 'recovering') {
+        c.recoveryMissions = Math.max(0, c.recoveryMissions - (result.success ? 1 : 0));
+        if (c.recoveryMissions <= 0) c.status = 'ready';
+      }
+    }
+    for (const id of result.unlock || []) {
+      if (!this.state.unlocked.includes(id)) this.state.unlocked.push(id);
+    }
+    if (result.success) {
+      const proc = this.data.missions.procedural;
+      if (this.state.missionsDone >= 2 && this.state.contracts.length < 6) {
+        this.generateContract(this.data.missions);
+      }
+    }
+    this.save();
+  }
+
+  sellLoot(items) {
+    let total = 0;
+    for (const [k, n] of Object.entries(items || {})) {
+      const def = this.data.economy.lootItems[k];
+      total += (def?.price || 0) * n;
+    }
+    this.state.money += total;
+    this.save();
+    return total;
+  }
+}

@@ -1,1 +1,22 @@
-{}
+{
+  "_comment": "地图按 500m 区块组织，世界块最小单位 1m×0.125m×1m；地形变化用 offset 增量储存。",
+  "blockSize": 500,
+  "verticalStep": 0.125,
+  "water": { "coverage": 0.17, "minDepth": 0.7, "riverWidth": [7, 22], "swampDepth": 0.5 },
+  "outposts": {
+    "perBlock": [0, 2], "waterDistance": 50, "retries": 16,
+    "buildings": [3, 8], "radius": [16, 42], "enemyGuard": [2, 5]
+  },
+  "roads": { "connectOutposts": true, "width": 6, "costSlope": 8, "costWater": 30, "maxLinks": 8 },
+  "fields": { "chance": 0.55, "size": [30, 70], "nearOutpost": 120 },
+  "swamp": { "nearWater": 60, "chance": 0.7 },
+  "bridges": { "maxWidth": 16, "chance": 0.5 },
+  "ruins": { "density": 0.55, "pieces": [20, 60], "radius": 180 },
+  "biomes": {
+    "temperate": { "name": "温带废墟", "grass": "#5a6f45", "dirt": "#6b5c44", "rock": "#77736b", "water": "#3a6ea5", "fog": "#a8b6c0", "sky": "#9fb4c8", "sandstorm": 0 },
+    "desert": { "name": "沙暴矿区", "grass": "#a88a5a", "dirt": "#b89a66", "rock": "#8a7350", "water": "#4a6a7a", "fog": "#c9a86a", "sky": "#c9a86a", "sandstorm": 0.55 },
+    "ruins": { "name": "废弃城区", "grass": "#5c6252", "dirt": "#5a5048", "rock": "#6e6a66", "water": "#3a5a6e", "fog": "#8c949c", "sky": "#8c949c", "sandstorm": 0 },
+    "vacuum": { "name": "真空前哨", "grass": "#3e4148", "dirt": "#464a52", "rock": "#5a5e66", "water": "#1c2a38", "fog": "#1a1f2a", "sky": "#05070c", "sandstorm": 0, "oxygen": 0.05 },
+    "night": { "name": "夜间沼泽", "grass": "#3d4a3e", "dirt": "#454238", "rock": "#50524e", "water": "#24384a", "fog": "#2c3540", "sky": "#101820", "sandstorm": 0 }
+  }
+}

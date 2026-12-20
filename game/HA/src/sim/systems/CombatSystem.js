@@ -1,128 +1,345 @@
-// CombatSystem.js — 三连点射 + 子弹飞行动画
-export function combatUpdate(world, dt) {
-  // 清理过期射线（保留 100ms 缓冲让渲染器处理）
-  const now = performance.now();
-  world.activeRays = world.activeRays.filter(
-    r => (now - r.startMs) < r.durationMs + 100
-  );
+import { clamp, dist2, yawTo } from '../../core/math.js';
+import { activeWeapon, ammoTotal } from '../components/index.js';
+import { applyDamage, applySuppression } from '../Damage.js';
+import { targetCover } from './CoverSystem.js';
+import { emitGunshot } from './PerceptionSystem.js';
+import { barkIf } from '../Bark.js';
+import { spawnProjectile } from './ProjectileSystem.js';
 
+export function combatUpdate(world, dt) {
   for (const entity of world.entities.values()) {
     if (!entity.alive) continue;
-    updateWeapon(world, entity, dt);
+    if (!entity.get('weapon') || !entity.get('ai')) continue;
+    updateCombat(world, entity, dt);
   }
 }
 
-function updateWeapon(world, entity, dt) {
-  const weapon = entity.get('weapon');
+function updateCombat(world, entity, dt) {
+  const w = activeWeapon(entity);
   const ai = entity.get('ai');
-  const transform = entity.get('transform');
-  if (!weapon || !ai || !transform) return;
+  const tr = entity.get('transform');
+  const health = entity.get('health');
+  if (!w || !ai || !tr) return;
 
-  // 装填中
-  if (weapon.state === 'reloading') {
-    weapon.reloadTimer -= dt;
-    if (weapon.reloadTimer <= 0) {
-      weapon.mag = weapon.def.mag;
-      weapon.state = 'idle';
-    }
+  w.cooldown = Math.max(0, w.cooldown - dt);
+  if (health?.downed || health?.empStun > 0 || ai.treating) {
+    ai.trigger = false;
+    w.state = 'idle';
     return;
   }
 
-  // 3 连之后停 0.5s
-  if (weapon.state === 'inter-burst') {
-    weapon.interTimer -= dt;
-    if (weapon.interTimer <= 0) weapon.state = 'idle';
+  if (w.state === 'reloading') {
+    w.reloadTimer -= dt;
+    if (w.reloadTimer <= 0) finishReload(world, entity, w);
+    return;
+  }
+  if (w.state === 'switching') {
+    w.reloadTimer -= dt;
+    if (w.reloadTimer <= 0) w.state = 'idle';
+    return;
+  }
+  if (w.state === 'inter-burst') {
+    w.interTimer -= dt;
+    if (w.interTimer <= 0) { w.state = 'idle'; w.aimTime = Math.max(w.aimTime, 0.15); }
     return;
   }
 
-  const target = ai.targetId ? world.entities.get(ai.targetId) : null;
-  const hasTarget = target && target.alive;
-  const otransform = hasTarget ? target.get('transform') : null;
-
-  // bursting：每 0.1s 一发，共 3 发
-  if (weapon.state === 'bursting') {
-    if (!hasTarget || !otransform) {
-      weapon.state = 'idle';
-      weapon.burstLeft = 0;
-      return;
-    }
-    weapon.burstTimer -= dt;
-    if (weapon.burstTimer <= 0) {
-      if (weapon.mag <= 0) {
-        weapon.state = 'reloading';
-        weapon.reloadTimer = weapon.def.reload;
-        weapon.burstLeft = 0;
-        return;
-      }
-      fireRay(world, entity, target, weapon);
-      weapon.mag--;
-      weapon.burstLeft--;
-      if (weapon.burstLeft <= 0) {
-        weapon.state = 'inter-burst';
-        weapon.interTimer = 0.5;
-      } else {
-        weapon.burstTimer = weapon.def.cooldown; // 0.1s
+  if (w.broken) {
+    if (!switchWeapon(world, entity)) { ai.noAmmo = true; ai.trigger = false; }
+    return;
+  }
+  if (w.mag <= 0) {
+    if (!startReload(world, entity)) {
+      if (!switchWeapon(world, entity)) {
+        ai.noAmmo = true;
+        ai.trigger = false;
+        barkIf(world, entity, 'noammo', 12);
       }
     }
     return;
   }
 
-  // idle：检查能否进入三连
-  if (weapon.mag <= 0) {
-    weapon.state = 'reloading';
-    weapon.reloadTimer = weapon.def.reload;
+  const target = ai.targetId ? world.get(ai.targetId) : null;
+  if (!target || !target.alive) {
+    ai.trigger = false;
+    w.aimTime = Math.max(0, w.aimTime - dt * 0.6);
     return;
   }
-  if (!hasTarget || !otransform) return;
-
-  const dx = otransform.x - transform.x;
-  const dz = otransform.z - transform.z;
-  const dist = Math.hypot(dx, dz);
-  if (dist > weapon.def.range) return;
-
-  const los = world.mapService.canConnectPoints(
-    transform.x, transform.y + 1.5, transform.z,
-    otransform.x, otransform.y + 1.5, otransform.z
-  );
-  if (!los) return;
-
-  weapon.state = 'bursting';
-  weapon.burstLeft = 3;
-  weapon.burstTimer = 0;
-}
-
-function fireRay(world, shooter, target, weapon) {
-  const st = shooter.get('transform');
   const tt = target.get('transform');
-  const team = shooter.get('team');
-  if (!st || !tt || !team) return;
+  if (!tt) { ai.trigger = false; return; }
+  const dist = dist2(tr.x, tr.z, tt.x, tt.z);
+  if (dist > w.def.range) { ai.trigger = false; w.aimTime = Math.max(0, w.aimTime - dt * 0.5); return; }
+  const los = world.mapService.losCached(tr.x, tr.y + 1.5, tr.z, tt.x, tt.y + 1.35, tt.z);
+  ai.targetVisible = los;
+  if (!los) {
+    ai.trigger = false;
+    w.aimTime = Math.max(0, w.aimTime - dt * 0.7);
+    return;
+  }
+  ai.targetSeenAt = world.time;
 
-  st.yaw = Math.atan2(tt.x - st.x, tt.z - st.z);
+  tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 6);
+  const wantFire = ai.trigger || ai.forceFire;
+  if (!wantFire) {
+    w.aimTime = Math.max(0, w.aimTime - dt * 0.4);
+    return;
+  }
 
-  // y 偏移：player 2.4，enemy 1.9 → 错开 0.5m，避免红蓝重叠
-  const yOff = team.faction === 'player' ? 2.4 : 1.9;
+  const aimNeed = aimTimeFor(w, entity, dist);
+  w.aimTime = Math.min(aimNeed + 0.5, w.aimTime + dt * (1 + (ai.skill || 0) * 0.5));
+  if (w.aimTime < aimNeed) return;
 
-  world._rayId = (world._rayId || 0) + 1;
-  world.activeRays.push({
-    id: world._rayId,
-    x1: st.x, y1: st.y + yOff, z1: st.z,
-    x2: tt.x, y2: tt.y + yOff, z2: tt.z,
-    startMs: performance.now(),
-    durationMs: 150,
-    color: team.faction === 'player' ? 0x66ccff : 0xff6666
-  });
+  if (w.cooldown > 0) return;
 
-  applyDamage(target, weapon.def.damage, world);
+  const mode = ai.fireMode || w.mode || 'burst';
+  if (mode === 'auto') {
+    fireOnce(world, entity, target, w);
+    w.cooldown = w.def.cooldown;
+  } else if (mode === 'single' || w.def.burst <= 1) {
+    fireOnce(world, entity, target, w);
+    w.cooldown = Math.max(w.def.cooldown, w.def.class === 'sniper' ? w.def.cooldown : w.def.cooldown);
+  } else {
+    // 三连/点射
+    if (w.state !== 'bursting') {
+      w.state = 'bursting';
+      w.burstLeft = Math.min(w.def.burst || 3, w.mag);
+      w.burstTimer = 0;
+    }
+    w.burstTimer -= dt;
+    if (w.burstTimer <= 0) {
+      fireOnce(world, entity, target, w);
+      w.burstLeft--;
+      if (w.burstLeft <= 0 || w.mag <= 0) {
+        w.state = 'inter-burst';
+        w.interTimer = 0.5 - Math.min(0.2, (ai.skill || 0) * 0.2);
+      } else {
+        w.burstTimer = w.def.cooldown;
+      }
+    }
+  }
 }
 
-function applyDamage(target, damage, world) {
-  const health = target.get('health');
-  const unit = target.get('unit');
-  if (!health || !unit) return;
-  const armor = unit.def.armor[0];
-  health.hp -= damage * armor;
-  if (health.hp <= 0 && target.alive) {
-    target.alive = false;
-    world.eventBus.emit('entityDied', target);
+function aimTimeFor(w, entity, dist) {
+  const ai = entity.get('ai');
+  const cls = w.def.class;
+  let base = cls === 'sniper' || cls === 'laserSniper' ? 1.1 : (cls === 'mg' ? 0.7 : 0.45);
+  base *= 1 - (ai.skill || 0) * 0.25;
+  if (dist > w.def.preferredRange * 2) base *= 1.25;
+  if (entity.get('medical')?.pain > 60) base *= 1.3;
+  return base;
+}
+
+export function hitChance(world, shooter, target, w, dist) {
+  const ai = shooter.get('ai') || {};
+  const def = shooter.get('unit')?.def || {};
+  const tdef = target.get('unit')?.def || {};
+  const acc = world.config.sim.accuracy;
+  const med = shooter.get('medical');
+  let chance = acc.base + (ai.skill || 0.5) * acc.skillWeight;
+  chance *= (w.def.stability || 1) * (def.stability || 1);
+
+  const pref = w.def.preferredRange || 100;
+  if (dist > pref) {
+    const t = clamp((dist - pref) / Math.max(1, w.def.range - pref), 0, 1);
+    chance *= 1 - t * acc.rangeFalloff;
+  } else if (dist < pref * 0.35) {
+    chance *= 0.9;
   }
+  const tr = shooter.get('transform');
+  const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
+  if (speed > 0.5) chance *= 1 - acc.movePenalty;
+  if (ai.sprint) chance *= 1 - acc.sprintPenalty;
+  if (ai.stance === 'crouch') chance *= 1 + acc.crouchBonus;
+  if (ai.handDisabled) chance *= 0.55;
+  if (ai.suppression > 0) chance *= 1 - (ai.suppression / 100) * acc.suppressionPenalty;
+  if (med) chance *= med.accuracyMul;
+  if (ai.treating) chance *= 0.3;
+  const cover = targetCover(world, target, shooter);
+  chance *= 1 - cover * acc.coverPenalty;
+  const size = tdef.size || 1;
+  chance *= 1 + (size - 1) * 0.18;
+  const ttr = target.get('transform');
+  if (ttr) {
+    const tSpeed = Math.hypot(ttr.vx || 0, ttr.vz || 0);
+    if (tSpeed > 1) chance *= 0.88;
+  }
+  const env = world.session?.environment || {};
+  if ((env.sandstorm || 0) > 0.35) chance *= 1 - acc.sandstormAccuracyPenalty * (env.sandstorm || 0);
+  const aimRatio = clamp((w.aimTime || 0) / Math.max(0.01, aimTimeFor(w, shooter, dist)), 0.3, 1.2);
+  chance *= 0.65 + 0.35 * Math.min(1, aimRatio);
+  if (w.def.pellets > 1) chance *= 0.85;
+  return clamp(chance, acc.minChance, acc.maxChance);
+}
+
+function fireOnce(world, entity, target, w) {
+  const def = w.def;
+  const tr = entity.get('transform');
+  const tt = target.get('transform');
+  const ai = entity.get('ai');
+  if (!tr || !tt) return;
+  if (w.mag <= 0) return;
+  w.mag--;
+  w.durability -= 1 + (def.class === 'mg' ? 0.5 : 0);
+  if (w.durability <= 0) {
+    w.broken = true;
+    world.eventBus.emit('notify', { text: `${entity.get('team').name} 的${def.name}损坏`, kind: 'warn' });
+  }
+  world.stats.shots++;
+  const dist = dist2(tr.x, tr.z, tt.x, tt.z);
+  const muzzle = muzzlePos(tr, def);
+  const teamColor = entity.get('team').faction === 'player' ? 0x8fd8ff : 0xff8a6a;
+
+  if (def.projectile) {
+    spawnProjectile(world, {
+      kind: def.projectile,
+      x: muzzle.x, y: muzzle.y, z: muzzle.z,
+      targetX: tt.x, targetY: tt.y + 1.0, targetZ: tt.z,
+      speed: def.projectile === 'rocket' ? 55 : 22,
+      owner: entity,
+      blast: def.blast,
+      color: teamColor
+    });
+    world.rayEffect({
+      x1: muzzle.x, y1: muzzle.y, z1: muzzle.z,
+      x2: muzzle.x + (tt.x - muzzle.x) * 0.1,
+      y2: muzzle.y + 0.2, z2: muzzle.z + (tt.z - muzzle.z) * 0.1,
+      durationMs: 90, color: 0xffd27a, kind: 'muzzle'
+    });
+    emitGunshot(world, entity, def);
+    return;
+  }
+
+  const pellets = def.pellets || 1;
+  let hits = 0;
+  const chance = hitChance(world, entity, target, w, dist);
+  for (let i = 0; i < pellets; i++) {
+    if (world.rng.next() < chance) {
+      hits++;
+      world.stats.hits++;
+      applyDamage(world, target, def.damage, def.damageType, entity, {
+        part: ai.aimPart || null,
+        armorPierce: def.penetration || 1
+      });
+      world.addEffect({ kind: 'blood', x: tt.x, y: tt.y + 1.1, z: tt.z, color: 0xaa2222, life: 0.45 });
+    } else {
+      applySuppression(world, target, world.config.ai.suppression.nearMiss);
+      const miss = missPoint(world, tt, dist);
+      world.addEffect({ kind: 'impact', x: miss.x, y: miss.y, z: miss.z, color: 0xc9b58a, life: 0.35 });
+    }
+  }
+  if (hits === 0) {
+    // 附近单位也被流弹压制
+    for (const e of world.query(q => q !== entity && q.get('team')?.faction !== entity.get('team')?.faction)) {
+      const et = e.get('transform');
+      if (et && dist2(et.x, et.z, tt.x, tt.z) < 7) applySuppression(world, e, world.config.ai.suppression.nearMiss * 0.5);
+    }
+  }
+
+  const end = hits > 0 ? { x: tt.x, y: tt.y + 1.2, z: tt.z } : missPoint(world, tt, dist);
+  const isLaser = def.beam;
+  world.rayEffect({
+    x1: muzzle.x, y1: muzzle.y, z1: muzzle.z,
+    x2: end.x, y2: end.y, z2: end.z,
+    durationMs: isLaser ? 120 : 150,
+    color: isLaser ? (entity.get('team').faction === 'player' ? 0x7dff9a : 0xff6a9a) : teamColor,
+    kind: isLaser ? 'laser' : 'bullet'
+  });
+  world.addEffect({
+    kind: 'muzzle', x: muzzle.x, y: muzzle.y, z: muzzle.z,
+    color: isLaser ? 0x7dff9a : 0xffd27a, life: 0.08
+  });
+  emitGunshot(world, entity, def);
+  if (hits > 0) barkIf(world, entity, 'engage', 18);
+  if (w.mag <= 0) {
+    if (!startReload(world, entity)) {
+      if (!switchWeapon(world, entity)) ai.noAmmo = true;
+    }
+  }
+}
+
+function missPoint(world, tt, dist) {
+  const spread = 1.5 + dist * 0.015;
+  const x = tt.x + (world.rng.next() - 0.5) * spread * 2;
+  const z = tt.z + (world.rng.next() - 0.5) * spread * 2;
+  return { x, y: world.mapService.getHeightAt(x, z) + world.rng.range(0.4, 2.0), z };
+}
+
+function muzzlePos(tr, def) {
+  const f = { x: Math.sin(tr.yaw), z: Math.cos(tr.yaw) };
+  const r = { x: Math.cos(tr.yaw), z: -Math.sin(tr.yaw) };
+  return {
+    x: tr.x + f.x * 0.8 + r.x * 0.25,
+    y: tr.y + 1.42,
+    z: tr.z + f.z * 0.8 + r.z * 0.25
+  };
+}
+
+export function startReload(world, entity) {
+  const w = activeWeapon(entity);
+  const inv = entity.get('inventory');
+  if (!w || !inv || w.def.builtin) return false;
+  if (w.state === 'reloading') return true;
+  if (w.mag >= w.def.mag) return false;
+  const reserve = inv.ammo[w.def.ammo] || 0;
+  if (reserve <= 0) return false;
+  const skill = entity.get('ai')?.skill || 0.5;
+  w.state = 'reloading';
+  w.reloadTimer = w.def.reload * (1 - skill * 0.22);
+  w.burstLeft = 0;
+  w.aimTime = 0;
+  barkIf(world, entity, 'reload', 10);
+  return true;
+}
+
+function finishReload(world, entity, w) {
+  const inv = entity.get('inventory');
+  if (!inv || w.def.builtin) { w.state = 'idle'; return; }
+  const reserve = inv.ammo[w.def.ammo] || 0;
+  const take = Math.min(w.def.mag - w.mag, reserve);
+  w.mag += take;
+  inv.ammo[w.def.ammo] = Math.max(0, reserve - take);
+  w.state = 'idle';
+  w.aimTime = Math.max(w.aimTime, 0.2);
+}
+
+export function switchWeapon(world, entity, slot = null) {
+  const w = entity.get('weapon');
+  const inv = entity.get('inventory');
+  if (!w || !inv) return false;
+  const order = slot ? [slot, slot === 'primary' ? 'sidearm' : 'primary'] : ['sidearm', 'primary'];
+  for (const s of order) {
+    const ws = w[s];
+    if (!ws || ws.broken) continue;
+    const has = ws.def.builtin || ws.mag > 0 || (inv.ammo[ws.def.ammo] || 0) > 0;
+    if (!has) continue;
+    if (w.active === s) return true;
+    w.active = s;
+    ws.state = 'switching';
+    ws.reloadTimer = 0.45;
+    ws.aimTime = 0;
+    barkIf(world, entity, 'reload', 8);
+    return true;
+  }
+  return false;
+}
+
+export function reloadOrSwitch(world, entity) {
+  if (!startReload(world, entity)) switchWeapon(world, entity);
+}
+
+function turnToward(cur, target, maxDelta) {
+  let d = target - cur;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return cur + clamp(d, -maxDelta, maxDelta);
+}
+
+export function weaponAmmoSummary(entity) {
+  const w = entity.get('weapon');
+  const inv = entity.get('inventory');
+  if (!w) return '';
+  const aw = activeWeapon(entity);
+  if (!aw) return '无武器';
+  const reserve = aw.def.builtin ? '∞' : (inv?.ammo?.[aw.def.ammo] || 0);
+  return `${aw.def.name} ${aw.mag}/${reserve}`;
 }

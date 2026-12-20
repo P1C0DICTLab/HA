@@ -1,1 +1,11 @@
-{}
+{
+  "player": {
+    "name": "伊利卡拉", "color": "#7fd4ff", "relation": { "enemy": "hostile" },
+    "description": "机械帝国培育的克隆体部队。以可替换的个体完成高风险任务。"
+  },
+  "scrap": { "name": "废铁群", "color": "#b08a5a", "relation": { "player": "hostile" } },
+  "rogue": { "name": "失控集群", "color": "#c46a3a", "relation": { "player": "hostile" } },
+  "splinter": { "name": "分裂者", "color": "#9a5ad0", "relation": { "player": "hostile" } },
+  "mercenary": { "name": "雇佣兵", "color": "#e8c44a", "relation": { "player": "hostile" } },
+  "rebel": { "name": "叛军", "color": "#c9a06a", "relation": { "player": "hostile" } }
+}

@@ -1,0 +1,831 @@
+import { MapGenerator } from '../map/MapGenerator.js';
+import { clamp } from '../core/math.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = (s) => {
+  const m = Math.floor(s / 60), ss = Math.floor(s % 60);
+  return `${m}:${String(ss).padStart(2, '0')}`;
+};
+
+export class UI {
+  constructor(app) {
+    this.app = app;
+    this.data = app.data;
+    this.campaign = app.campaign;
+    this.root = document.getElementById('screen-root');
+    this.modalRoot = document.getElementById('modal-root');
+    this.previewMap = null;
+    this.previewMissionId = null;
+    this.deployment = null;
+    this.shopTab = 'weapons';
+    this.shopCloneId = null;
+    this.current = null;
+  }
+
+  clear() {
+    this.root.innerHTML = '';
+    this.current = null;
+    this.closeModal();
+  }
+
+  show(html, mount) {
+    this.clear();
+    this.root.innerHTML = html;
+    this.current = mount || null;
+    if (mount) mount(this.root);
+  }
+
+  backButton() {
+    return `<button data-back="1">← 返回</button>`;
+  }
+
+  bindBack(fn) {
+    const b = this.root.querySelector('[data-back]');
+    if (b) b.onclick = fn;
+  }
+
+  money() {
+    return `<span class="amber">₡ ${this.campaign.money}</span>`;
+  }
+
+  // ---------------------------------------------------------------- main menu
+  showMainMenu() {
+    const c = this.campaign;
+    const html = `
+      <div class="screen">
+        <div class="menu-wrap">
+          <div class="menu-title">伊利卡拉</div>
+          <div class="menu-sub">IRLIKURIA · HA</div>
+          <div class="menu-line"></div>
+          <div class="menu-buttons">
+            <button data-a="continue">继续战役</button>
+            <button data-a="new">新战役</button>
+            <button data-a="roster">兵营</button>
+            <button data-a="shop">装备商店</button>
+            <button data-a="settings">设置</button>
+            <button data-a="about">关于</button>
+          </div>
+          <div class="menu-stats">
+            <span>资金 <b class="amber">₡ ${c.money}</b></span>
+            <span>克隆体 <b>${c.roster.length}</b></span>
+            <span>完成任务 <b>${c.state.missionsDone}</b></span>
+            <span>累计击杀 <b>${c.state.totalKills}</b></span>
+          </div>
+          <div class="menu-line"></div>
+          <div class="tiny muted">RTS × 搜打撤 · 2.5D / 3D · 本地存档</div>
+        </div>
+      </div>`;
+    this.show(html, (root) => {
+      root.querySelector('[data-a="continue"]').onclick = () => this.showMissionSelect();
+      root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
+      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      root.querySelector('[data-a="settings"]').onclick = () => this.showSettings();
+      root.querySelector('[data-a="about"]').onclick = () => this.showAbout();
+    });
+  }
+
+  confirmNewCampaign() {
+    this.modal(`
+      <div class="modal panel">
+        <h2>新战役</h2>
+        <p class="muted">当前资金、兵营与任务进度将被清除。确定重新开始？</p>
+        <div class="row" style="justify-content:flex-end;margin-top:18px">
+          <button data-x="cancel">取消</button>
+          <button class="danger" data-x="ok">清除并开始</button>
+        </div>
+      </div>`, (root) => {
+      root.querySelector('[data-x="cancel"]').onclick = () => this.closeModal();
+      root.querySelector('[data-x="ok"]').onclick = () => {
+        this.campaign.reset();
+        this.closeModal();
+        this.showMainMenu();
+      };
+    });
+  }
+
+  // ------------------------------------------------------------ mission select
+  showMissionSelect() {
+    if (this.campaign.state.missionsDone >= 2) {
+      while (this.campaign.state.contracts.length < 3) this.campaign.generateContract(this.data.missions);
+    }
+    const missions = this.campaign.availableMissions(this.data.missions);
+    const contracts = this.campaign.state.contracts.filter(c => !this.campaign.state.completed?.includes(c.id));
+    const card = (m) => {
+      const biome = this.data.mapgen.biomes[m.map.biome] || this.data.mapgen.biomes.temperate;
+      const diff = m.difficulty || 1;
+      const stars = Array.from({ length: 5 }, (_, i) => `<span class="${i < diff ? '' : 'off'}">★</span>`).join('');
+      const objs = (m.objectives || []).map(o => `<div>${esc(o.label)}</div>`).join('');
+      const enemyCount = (m.enemies?.initial || []).reduce((s, g) => s + g.count, 0) + (m.enemies?.garrison || []).reduce((s, g) => s + g.count, 0);
+      return `<div class="panel mission-card">
+        <div class="row between"><span class="kicker">${m.procedural ? '合同' : '行动'}</span><span class="tag">${esc(biome.name)}</span></div>
+        <h3>${esc(m.name)}</h3>
+        <div class="row between small"><span class="diff">${stars}</span><span class="muted">${m.map.size}m · 敌军约 ${enemyCount}</span></div>
+        <div class="brief">${esc(m.briefing || '')}</div>
+        <div class="obj-list">${objs}</div>
+        <div class="card-foot">
+          <span class="small amber">₡ ${m.reward?.money || 0} + 战利品</span>
+          <button class="primary" data-mission="${esc(m.id)}">部署 →</button>
+        </div>
+      </div>`;
+    };
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>行动选择<small>CAMPAIGN / CONTRACTS</small></h1>
+          <div class="head-actions">
+            ${this.money()}
+            <button data-a="roster">兵营</button>
+            <button data-a="shop">装备商店</button>
+            ${this.backButton()}
+          </div>
+        </div>
+        <div class="grid cols-3">${missions.map(card).join('')}</div>
+        ${contracts.length ? `<div class="panel-title" style="margin:26px 0 12px">可接合同</div><div class="grid cols-3">${contracts.map(card).join('')}</div>` : ''}
+        <div class="panel-title" style="margin:26px 0 12px">行动记录</div>
+        <div class="panel small muted" style="line-height:1.9">
+          已完成行动 ${this.campaign.state.missionsDone} 次 · 累计击杀 ${this.campaign.state.totalKills} · 累计撤离 ${this.campaign.state.totalExtracted} 人次<br>
+          提示：失去 IRI-4 的小队将无法接受玩家指令；失去 IRI-3 后小队不再进行目标分配。任务完成后前往撤离点带走战利品。
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      root.querySelectorAll('[data-mission]').forEach(b => {
+        b.onclick = () => {
+          const id = b.dataset.mission;
+          const mission = this.data.missions[id] || this.campaign.getContract(id);
+          if (mission) this.showDeployment(mission);
+        };
+      });
+      this.bindBack(() => this.showMainMenu());
+      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+    });
+  }
+
+  // --------------------------------------------------------------- deployment
+  showDeployment(mission) {
+    const limits = mission.limits || {};
+    const maxSquads = Math.min(this.data.economy.maxSquads, limits.squads || 2);
+    if (!this.deployment || this.deployment.missionId !== mission.id) {
+      this.deployment = {
+        missionId: mission.id,
+        insertionIndex: 0,
+        extractionIndex: 0,
+        selectedSquad: 'A',
+        selectedCloneId: null,
+        squads: Array.from({ length: maxSquads }, (_, i) => ({ id: String.fromCharCode(65 + i), units: [] }))
+      };
+    }
+    this.deployment.mission = mission;
+    this.deployment.maxSquads = maxSquads;
+    this.ensurePreview(mission);
+    this.renderDeployment();
+  }
+
+  ensurePreview(mission) {
+    if (this.previewMissionId === mission.id && this.previewMap) return;
+    try {
+      this.previewMap = new MapGenerator(this.data).generate(mission);
+      this.previewMissionId = mission.id;
+    } catch (e) {
+      console.error(e);
+      this.previewMap = null;
+    }
+  }
+
+  deployMission() {
+    return this.deployment?.mission;
+  }
+
+  allDeployedIds() {
+    return new Set(this.deployment.squads.flatMap(s => s.units.map(u => u.rosterId)));
+  }
+
+  renderDeployment() {
+    const mission = this.deployMission();
+    const dep = this.deployment;
+    const squadSize = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const deployed = this.allDeployedIds();
+    const roster = this.campaign.readyRoster();
+    const selectedClone = dep.selectedCloneId ? this.campaign.getClone(dep.selectedCloneId) : null;
+    const selectedSquad = dep.squads.find(s => s.id === dep.selectedSquad) || dep.squads[0];
+    const selectedSquadFull = selectedSquad && selectedSquad.units.length >= squadSize;
+    const totalSelected = dep.squads.reduce((s, q) => s + q.units.length, 0);
+    const maxRoster = mission.limits?.roster || 20;
+
+    const rosterRows = roster.map(c => {
+      const def = this.data.units[c.type];
+      const inSquad = dep.squads.find(s => s.units.some(u => u.rosterId === c.id));
+      const disabled = !inSquad && (selectedSquadFull || totalSelected >= maxRoster);
+      return `<div class="clone-row ${dep.selectedCloneId === c.id ? 'selected' : ''} ${disabled ? 'disabled' : ''}" data-clone="${c.id}">
+        <input type="checkbox" ${inSquad ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+        <div class="clone-name"><b>${esc(c.name)}</b><small>${esc(def.label)} · ${c.xp} XP · ${inSquad ? '小队 ' + inSquad.id : '待命'}</small></div>
+        <span class="tiny muted">${c.status === 'recovering' ? '恢复中' : ''}</span>
+      </div>`;
+    }).join('') || '<div class="empty-note">没有可部署的克隆体。去兵营招募。</div>';
+
+    const squadHtml = dep.squads.map(sq => {
+      const hasRadio = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.radio);
+      const hasCmd = sq.units.some(u => this.data.units[this.campaign.getClone(u.rosterId)?.type]?.role === 'commander');
+      const units = sq.units.map(u => {
+        const c = this.campaign.getClone(u.rosterId);
+        if (!c) return '';
+        return `<div class="row between small" style="padding:2px 0"><span>${esc(c.name)} <span class="muted">${esc(this.data.units[c.type].label)}</span></span><button class="small-btn ghost" data-remove="${c.id}">×</button></div>`;
+      }).join('') || '<div class="tiny muted">空</div>';
+      return `<div class="squad-box">
+        <h4>小队 ${sq.id} · ${sq.units.length}/${squadSize}</h4>
+        ${units}
+        ${sq.units.length && !hasRadio ? '<div class="warn">缺少 IRI-4：该小队无法接受指令</div>' : ''}
+        ${sq.units.length && !hasCmd ? '<div class="warn">缺少 IRI-3：无目标分配</div>' : ''}
+      </div>`;
+    }).join('');
+
+    let loadoutHtml = '<div class="empty-note">从左侧选择一名克隆体来编辑装备。</div>';
+    if (selectedClone) loadoutHtml = this.loadoutEditor(selectedClone);
+
+    const ins = this.previewMap?.insertionZones || [];
+    const ext = this.previewMap?.extractionZones || [];
+    const zoneOptions = (list, kind) => list.map((z, i) => `
+      <div class="zone-option ${dep[kind + 'Index'] === i ? 'active' : ''}" data-${kind}="${i}">
+        <span>${esc(z.label || ('点位 ' + (i + 1)))}</span><small>${Math.round(z.x)}, ${Math.round(z.z)}</small>
+      </div>`).join('') || '<div class="tiny muted">地图生成中…</div>';
+
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>部署<small>${esc(mission.name)}</small></h1>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button><button data-a="shop">商店</button>${this.backButton()}</div>
+        </div>
+        <div class="deploy-layout">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-title">任务简报</div>
+              <div class="small muted" style="line-height:1.7">${esc(mission.briefing)}</div>
+              <div class="sep"></div>
+              <div class="objective-list">${(mission.objectives || []).map(o => `<div class="obj"><div class="label">${esc(o.label)}</div></div>`).join('')}</div>
+              <div class="sep"></div>
+              <div class="env-grid">
+                <span>生态 <b>${esc(this.data.mapgen.biomes[mission.map.biome]?.name || mission.map.biome)}</b></span>
+                <span>地图 <b>${mission.map.size}m</b></span>
+                <span>氧气 <b>${Math.round((mission.environment?.oxygen ?? 1) * 100)}%</b></span>
+                <span>沙暴 <b>${Math.round((mission.environment?.sandstorm || 0) * 100)}%</b></span>
+                <span>火力支援 <b>${mission.support?.artillery ? '可用' : '不可用'}</b></span>
+                <span>轨道支援 <b>${mission.support?.orbital ? '可用' : '不可用'}</b></span>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">插入点</div>
+              ${zoneOptions(ins, 'insertion')}
+              <div class="panel-title" style="margin-top:14px">撤离点</div>
+              ${zoneOptions(ext, 'extraction')}
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-title">兵员编组</div>
+              <div class="row between small" style="margin-bottom:6px">
+                <span>已选 ${totalSelected}/${maxRoster}</span>
+                <span class="muted">每队上限 ${squadSize}</span>
+              </div>
+              <div class="row" style="margin-bottom:8px">
+                <span class="tiny muted">分配到</span>
+                <select id="squad-pick">${dep.squads.map(s => `<option value="${s.id}" ${s.id === dep.selectedSquad ? 'selected' : ''}>小队 ${s.id}</option>`).join('')}</select>
+                <button class="small-btn" id="auto-fill">自动编组</button>
+              </div>
+              <div style="max-height:300px;overflow:auto">${rosterRows}</div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">小队状态</div>
+              <div class="grid cols-2">${squadHtml}</div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">插入区域预览</div>
+              <canvas class="preview-canvas" id="deploy-preview"></canvas>
+              <div class="tiny muted" style="margin-top:6px">青色=插入点 · 绿色=撤离点 · 橙色=据点</div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-title">装备与负重</div>
+              ${loadoutHtml}
+            </div>
+            <div class="panel">
+              <div class="row between">
+                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : ''}</span>
+                <button class="primary" id="start-mission" ${totalSelected === 0 ? 'disabled' : ''}>开始任务 →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      this.bindBack(() => this.showMissionSelect());
+      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      const pick = root.querySelector('#squad-pick');
+      pick.onchange = () => { dep.selectedSquad = pick.value; this.renderDeployment(); };
+      root.querySelector('#auto-fill').onclick = () => this.autoFill();
+      root.querySelectorAll('[data-clone]').forEach(row => {
+        const id = row.dataset.clone;
+        const cb = row.querySelector('input');
+        row.onclick = (ev) => {
+          if (ev.target === cb) return;
+          dep.selectedCloneId = id;
+          this.renderDeployment();
+        };
+        cb.onchange = () => {
+          if (cb.checked) this.addToSquad(id);
+          else this.removeFromSquad(id);
+          dep.selectedCloneId = id;
+          this.renderDeployment();
+        };
+      });
+      root.querySelectorAll('[data-remove]').forEach(b => {
+        b.onclick = (ev) => { ev.stopPropagation(); this.removeFromSquad(b.dataset.remove); this.renderDeployment(); };
+      });
+      root.querySelectorAll('[data-insertion]').forEach(el => {
+        el.onclick = () => { dep.insertionIndex = parseInt(el.dataset.insertion, 10); this.renderDeployment(); };
+      });
+      root.querySelectorAll('[data-extraction]').forEach(el => {
+        el.onclick = () => { dep.extractionIndex = parseInt(el.dataset.extraction, 10); this.renderDeployment(); };
+      });
+      root.querySelector('#start-mission').onclick = () => this.startFromDeployment();
+      this.drawPreview(root.querySelector('#deploy-preview'));
+      this.bindLoadout(root);
+    });
+  }
+
+  autoFill() {
+    const dep = this.deployment;
+    const mission = dep.mission;
+    const max = mission.limits?.roster || 20;
+    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const ready = this.campaign.readyRoster();
+    for (const sq of dep.squads) sq.units = [];
+    let i = 0;
+    for (const c of ready) {
+      if (i >= max) break;
+      const sq = dep.squads[Math.min(dep.squads.length - 1, Math.floor(i / size))];
+      if (sq.units.length >= size) { i++; continue; }
+      sq.units.push({ rosterId: c.id, loadout: c.equipment });
+      i++;
+    }
+    dep.selectedCloneId = ready[0]?.id || null;
+    this.renderDeployment();
+  }
+
+  addToSquad(cloneId) {
+    const dep = this.deployment;
+    if (this.allDeployedIds().has(cloneId)) return;
+    const sq = dep.squads.find(s => s.id === dep.selectedSquad) || dep.squads[0];
+    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const max = dep.mission.limits?.roster || 20;
+    if (sq.units.length >= size) return;
+    if (this.allDeployedIds().size >= max) return;
+    sq.units.push({ rosterId: cloneId, loadout: this.campaign.getClone(cloneId).equipment });
+  }
+
+  removeFromSquad(cloneId) {
+    for (const sq of this.deployment.squads) {
+      sq.units = sq.units.filter(u => u.rosterId !== cloneId);
+    }
+  }
+
+  loadoutEditor(clone) {
+    const def = this.data.units[clone.type];
+    const e = clone.equipment;
+    const weapons = Object.keys(this.data.economy.weaponPrices);
+    const canGuns = def.canUseGuns !== false;
+    const primaryOptions = canGuns ? weapons : [def.builtinWeapon || '溶解射线'];
+    const sidearmOptions = canGuns ? ['', ...weapons.filter(w => this.data.weapons[w]?.class === 'pistol')] : [''];
+    const armorOptions = Object.keys(this.data.economy.armor);
+    const ammoTypes = new Set();
+    if (e.primary && this.data.weapons[e.primary]?.ammo) ammoTypes.add(this.data.weapons[e.primary].ammo);
+    if (e.sidearm && this.data.weapons[e.sidearm]?.ammo) ammoTypes.add(this.data.weapons[e.sidearm].ammo);
+    for (const k of Object.keys(e.ammo)) ammoTypes.add(k);
+    const treatmentKeys = Object.keys(this.data.medical.treatments);
+    const explosiveKeys = Object.keys(this.data.explosives);
+    const itemKeys = [...treatmentKeys, ...explosiveKeys];
+    const mass = this.campaign.loadoutMass(clone);
+    const cap = this.campaign.capacity(clone);
+    const over = mass > cap;
+    const pdef = e.primary ? this.data.weapons[e.primary] : null;
+
+    return `
+      <div class="row between"><div><div style="font-size:16px">${esc(clone.name)}</div><div class="tiny muted">${esc(def.label)} · ${clone.xp} XP · 等级 ${clone.rank}</div></div><span class="tag">${esc(def.role)}</span></div>
+      <div class="sep"></div>
+      <div class="loadout-row"><label>主武器</label><select data-eq="primary">${primaryOptions.map(w => `<option value="${esc(w)}" ${e.primary === w ? 'selected' : ''}>${esc(w)}${this.data.economy.weaponPrices[w] ? ' · ₡' + this.data.economy.weaponPrices[w] : ''}</option>`).join('')}</select></div>
+      <div class="loadout-row"><label>副武器</label><select data-eq="sidearm">${sidearmOptions.map(w => `<option value="${esc(w)}" ${e.sidearm === w ? 'selected' : ''}>${w ? esc(w) : '无'}</option>`).join('')}</select></div>
+      <div class="loadout-row"><label>护甲</label><select data-eq="armor">${armorOptions.map(a => `<option value="${esc(a)}" ${e.armor === a ? 'selected' : ''}>${esc(a)} · ₡${this.data.economy.armor[a].price}</option>`).join('')}</select></div>
+      ${pdef ? `<div class="tiny muted" style="line-height:1.6">${esc(pdef.name)} · 伤害 ${pdef.damage}${pdef.pellets > 1 ? '×' + pdef.pellets : ''} · 弹匣 ${pdef.mag} · 射程 ${pdef.range}m（优势 ${pdef.preferredRange}m） · 冷却 ${pdef.cooldown}s</div>` : ''}
+      <div class="sep"></div>
+      <div class="tiny muted" style="margin-bottom:4px">弹药（发）</div>
+      ${[...ammoTypes].map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.ammo[k] || 0}" data-ammo="${esc(k)}"><span class="tiny muted">× ${this.data.ammo[k]?.mass || 0.02}kg</span></div></div>`).join('') || '<div class="tiny muted">无</div>'}
+      <div class="tiny muted" style="margin:8px 0 4px">物品（件）</div>
+      ${itemKeys.map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.items[k] || 0}" data-item="${esc(k)}"><span class="tiny muted">× ${(this.data.medical.treatments[k] || this.data.explosives[k])?.mass || 0.1}kg</span></div></div>`).join('')}
+      <div class="sep"></div>
+      <div class="row between tiny"><span>负重</span><span class="${over ? 'red' : 'muted'}">${mass.toFixed(1)} / ${cap.toFixed(1)} kg</span></div>
+      <div class="mass-bar ${over ? 'over' : ''}"><i style="width:${Math.min(100, mass / Math.max(1, cap) * 100)}%"></i></div>
+      ${over ? '<div class="danger-box">超重：移动速度与命中率下降。</div>' : ''}
+      <div class="row" style="margin-top:8px"><button class="small-btn" data-autoammo="1">补满弹药</button><button class="small-btn" data-clear="1">清空</button></div>`;
+  }
+
+  bindLoadout(root) {
+    const clone = this.deployment.selectedCloneId ? this.campaign.getClone(this.deployment.selectedCloneId) : null;
+    if (!clone) return;
+    const e = clone.equipment;
+    root.querySelectorAll('[data-eq]').forEach(sel => {
+      sel.onchange = () => {
+        const key = sel.dataset.eq;
+        if (key === 'primary') {
+          e.primary = sel.value || null;
+          const ammo = this.data.weapons[e.primary]?.ammo;
+          if (ammo && !e.ammo[ammo]) e.ammo[ammo] = (this.data.weapons[e.primary].mag || 10) * 6;
+        } else if (key === 'sidearm') {
+          e.sidearm = sel.value || null;
+          const ammo = this.data.weapons[e.sidearm]?.ammo;
+          if (ammo && !e.ammo[ammo]) e.ammo[ammo] = (this.data.weapons[e.sidearm].mag || 10) * 3;
+        } else {
+          e.armor = sel.value;
+        }
+        this.campaign.save();
+        this.renderDeployment();
+      };
+    });
+    root.querySelectorAll('[data-ammo]').forEach(inp => {
+      inp.onchange = () => {
+        const n = Math.max(0, Math.floor(Number(inp.value) || 0));
+        if (n > 0) e.ammo[inp.dataset.ammo] = n; else delete e.ammo[inp.dataset.ammo];
+        this.campaign.save();
+        this.renderDeployment();
+      };
+    });
+    root.querySelectorAll('[data-item]').forEach(inp => {
+      inp.onchange = () => {
+        const n = Math.max(0, Math.floor(Number(inp.value) || 0));
+        if (n > 0) e.items[inp.dataset.item] = n; else delete e.items[inp.dataset.item];
+        this.campaign.save();
+        this.renderDeployment();
+      };
+    });
+    const auto = root.querySelector('[data-autoammo]');
+    if (auto) auto.onclick = () => {
+      for (const slot of ['primary', 'sidearm']) {
+        const name = e[slot];
+        const def = name ? this.data.weapons[name] : null;
+        if (def?.ammo) e.ammo[def.ammo] = Math.max(e.ammo[def.ammo] || 0, def.mag * (slot === 'primary' ? 6 : 3));
+      }
+      if (!e.items['绷带']) e.items['绷带'] = 2;
+      this.campaign.save();
+      this.renderDeployment();
+    };
+    const clear = root.querySelector('[data-clear]');
+    if (clear) clear.onclick = () => {
+      e.ammo = {};
+      e.items = {};
+      this.campaign.save();
+      this.renderDeployment();
+    };
+  }
+
+  drawPreview(canvas) {
+    if (!canvas || !this.previewMap) return;
+    const map = this.previewMap;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width = 360, H = canvas.height = 360;
+    const n = 120;
+    const off = document.createElement('canvas');
+    off.width = n; off.height = n;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(n, n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const wx = -map.half + (x + 0.5) / n * map.size;
+      const wz = -map.half + (y + 0.5) / n * map.size;
+      const c = map.colorAt(wx, wz);
+      const rgb = parseInt(c.slice(1), 16);
+      const i = (y * n + x) * 4;
+      img.data[i] = (rgb >> 16) & 255;
+      img.data[i + 1] = (rgb >> 8) & 255;
+      img.data[i + 2] = rgb & 255;
+      img.data[i + 3] = 255;
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(off, 0, 0, W, H);
+    const toPx = (p) => ({ x: (p.x + map.half) / map.size * W, y: (p.z + map.half) / map.size * H });
+    ctx.strokeStyle = 'rgba(0,0,0,.4)';
+    ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+    for (const op of map.outposts) {
+      const p = toPx(op);
+      ctx.fillStyle = '#ffc46a';
+      ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+    }
+    map.insertionZones.forEach((z, i) => {
+      const p = toPx(z);
+      ctx.strokeStyle = i === this.deployment.insertionIndex ? '#7fe3ff' : 'rgba(127,227,255,.35)';
+      ctx.lineWidth = i === this.deployment.insertionIndex ? 2 : 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.stroke();
+    });
+    map.extractionZones.forEach((z, i) => {
+      const p = toPx(z);
+      ctx.strokeStyle = i === this.deployment.extractionIndex ? '#7dffb0' : 'rgba(125,255,176,.35)';
+      ctx.lineWidth = i === this.deployment.extractionIndex ? 2 : 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.stroke();
+    });
+  }
+
+  startFromDeployment() {
+    const dep = this.deployment;
+    const total = dep.squads.reduce((s, q) => s + q.units.length, 0);
+    if (!total) return;
+    const mission = dep.mission;
+    const payload = {
+      insertionIndex: dep.insertionIndex,
+      extractionIndex: dep.extractionIndex,
+      squads: dep.squads.filter(s => s.units.length).map(s => ({
+        id: s.id,
+        units: s.units.map(u => ({ rosterId: u.rosterId, loadout: this.campaign.getClone(u.rosterId)?.equipment }))
+      }))
+    };
+    this.clear();
+    this.app.startMission(mission, payload);
+  }
+
+  // -------------------------------------------------------------------- shop
+  showShop(tab = this.shopTab) {
+    this.shopTab = tab;
+    const tabs = [
+      ['weapons', '武器'], ['ammo', '弹药'], ['armor', '护甲'], ['medical', '医疗'],
+      ['explosives', '爆炸物'], ['clones', '克隆体'], ['upgrades', '升级']
+    ];
+    const ready = this.campaign.readyRoster();
+    if (!this.shopCloneId || !this.campaign.getClone(this.shopCloneId)) this.shopCloneId = ready[0]?.id || null;
+    const targetOptions = `<option value="">军械库（不指定克隆体）</option>` +
+      this.campaign.roster.map(c => `<option value="${c.id}" ${this.shopCloneId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(this.data.units[c.type].label)}</option>`).join('');
+    let body = '';
+    const card = (title, stats, price, action, disabled = false) => `
+      <div class="panel shop-card">
+        <h4>${esc(title)}</h4>
+        <div class="stats">${stats}</div>
+        <div class="row between"><span class="price">₡ ${price}</span><button class="buy small-btn ${disabled ? '' : 'primary'}" ${disabled ? 'disabled' : ''} data-buy="${esc(action)}">购买</button></div>
+      </div>`;
+
+    if (tab === 'weapons') {
+      body = Object.entries(this.data.economy.weaponPrices).map(([name, price]) => {
+        const w = this.data.weapons[name];
+        return card(name, `伤害 ${w.damage}${w.pellets > 1 ? '×' + w.pellets : ''} · ${w.damageType}<br>弹匣 ${w.mag} · 冷却 ${w.cooldown}s · 换弹 ${w.reload}s<br>射程 ${w.range}m · 优势 ${w.preferredRange}m · 质量 ${w.mass}kg`, price, 'weapon:' + name, this.campaign.money < price);
+      }).join('');
+    } else if (tab === 'ammo') {
+      body = Object.entries(this.data.ammo).map(([name, a]) => card(name, `质量 ${a.mass}kg/发 · 价格 ₡${a.price}/发`, `30 发 · ₡${Math.ceil(a.price * 30)}`, 'ammo:' + name, this.campaign.money < a.price * 30)).join('');
+    } else if (tab === 'armor') {
+      body = Object.entries(this.data.economy.armor).map(([name, a]) => card(name, `${esc(a.desc)}<br>减伤 ${(a.reduction * 100).toFixed(0)}% · 质量 ${a.mass}kg · 速度 ×${a.speedMul}${a.sealed ? ' · 密封' : ''}`, a.price, 'armor:' + name, this.campaign.money < a.price)).join('');
+    } else if (tab === 'medical') {
+      body = Object.entries(this.data.medical.treatments).map(([name, t]) => card(name, `${esc(t.desc)}<br>质量 ${t.mass}kg · 使用 ${t.useTime}s${t.cooldown ? ' · 冷却 ' + t.cooldown + 's' : ''}`, `${t.price} / 件`, 'item:' + name, this.campaign.money < t.price)).join('');
+    } else if (tab === 'explosives') {
+      body = Object.entries(this.data.explosives).filter(([, e]) => e.price > 0).map(([name, e]) => card(name, `伤害 ${e.damage} ${e.damageType} · R ${e.R}<br>半径 ${e.radius}m · 延迟 ${e.delay}s · 质量 ${e.mass}kg`, `${e.price} / 件`, 'item:' + name, this.campaign.money < e.price)).join('');
+    } else if (tab === 'clones') {
+      body = Object.entries(this.data.units).filter(([, u]) => u.kind === 'clone' && u.cost).map(([type, u]) => card(`${u.name} · ${u.label}`, `${esc(u.description)}<br>部位倍率 ×${u.multiplier} · 射击稳定 ${(u.stability * 100).toFixed(0)}%<br>负重 ${u.mass}/${u.capacity}kg · 防护 ${u.protection.join('/')}`, u.cost, 'clone:' + type, this.campaign.money < u.cost)).join('');
+    } else if (tab === 'upgrades') {
+      body = Object.entries(this.data.economy.upgrades).map(([key, u]) => {
+        const lv = this.campaign.upgrades[key] || 0;
+        const price = u.price + lv * u.step;
+        return card(`${u.name} · Lv.${lv}/${u.max}`, `${esc(u.desc)}`, lv >= u.max ? '已满级' : price, 'upgrade:' + key, lv >= u.max || this.campaign.money < price);
+      }).join('');
+    }
+
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>装备商店<small>ARMORY / RECRUITMENT</small></h1>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button>${this.backButton()}</div>
+        </div>
+        <div class="panel" style="margin-bottom:14px">
+          <div class="row wrap">
+            <span class="tiny muted">购买后装备到</span>
+            <select id="shop-target" style="max-width:360px">${targetOptions}</select>
+            <span class="tiny muted">武器/弹药/物品会直接加入目标克隆体；护甲必须指定克隆体。</span>
+          </div>
+        </div>
+        <div class="tabs">${tabs.map(([k, v]) => `<button class="${this.shopTab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
+        <div class="grid cols-4">${body}</div>
+      </div></div>`;
+    this.show(html, (root) => {
+      this.bindBack(() => this.showMainMenu());
+      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      const target = root.querySelector('#shop-target');
+      target.onchange = () => { this.shopCloneId = target.value || null; };
+      root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => this.showShop(b.dataset.tab));
+      root.querySelectorAll('[data-buy]').forEach(b => {
+        b.onclick = () => {
+          const [kind, name] = b.dataset.buy.split(':');
+          const cloneId = this.shopCloneId;
+          let r;
+          if (kind === 'weapon') r = this.campaign.buyWeapon(name, cloneId);
+          else if (kind === 'ammo') r = this.campaign.buyAmmo(name, 30, cloneId);
+          else if (kind === 'armor') r = this.campaign.buyArmor(name, cloneId);
+          else if (kind === 'item') r = this.campaign.buyItem(name, kind === 'item' ? 1 : 1, cloneId);
+          else if (kind === 'clone') r = this.campaign.recruit(name);
+          else if (kind === 'upgrade') r = this.campaign.buyUpgrade(name);
+          if (r && !r.ok) this.toast(r.reason || '购买失败', 'bad');
+          else this.toast('已购买', 'good');
+          this.showShop(this.shopTab);
+        };
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------- roster
+  showRoster() {
+    const rows = this.campaign.roster.map(c => {
+      const def = this.data.units[c.type];
+      const e = c.equipment;
+      const mass = this.campaign.loadoutMass(c);
+      const cap = this.campaign.capacity(c);
+      const status = c.status === 'recovering' ? `<span class="amber">恢复中 (${c.recoveryMissions})</span>` : '<span class="green">就绪</span>';
+      return `<div class="roster-row">
+        <span><b>${esc(c.name)}</b><br><span class="tiny muted">${c.id}</span></span>
+        <span>${esc(def.label)}</span>
+        <span>Lv.${c.rank} · ${c.xp}XP</span>
+        <span class="tiny muted">${esc(e.primary || '无主武器')} / ${esc(e.sidearm || '无副武器')} / ${esc(e.armor)}<br>负重 ${mass.toFixed(1)}/${cap.toFixed(1)}kg</span>
+        <span class="row">${status}<button class="small-btn" data-equip="${c.id}">装备</button></span>
+      </div>`;
+    }).join('') || '<div class="empty-note">兵营为空。</div>';
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>兵营<small>CLONE ROSTER</small></h1>
+          <div class="head-actions">${this.money()}<button data-a="shop">装备商店</button><button data-a="recruit">招募</button>${this.backButton()}</div>
+        </div>
+        <div class="panel">
+          <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
+          ${rows}
+        </div>
+        <div class="panel" style="margin-top:14px">
+          <div class="panel-title">编制说明</div>
+          <div class="small muted" style="line-height:1.8">
+            每支小队建议包含 1 名 IRI-4（无线电）与 1 名 IRI-3（指挥官）。IRI-4 阵亡后该小队无法接受玩家指令；IRI-3 阵亡后不再进行目标分配。<br>
+            克隆体阵亡后永久损失；撤离时生命值低于 75% 的克隆体需要休整 1–2 次任务。
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      this.bindBack(() => this.showMainMenu());
+      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      root.querySelector('[data-a="recruit"]').onclick = () => this.showShop('clones');
+      root.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
+        this.shopCloneId = b.dataset.equip;
+        this.showShop('weapons');
+      });
+    });
+  }
+
+  // ----------------------------------------------------------------- settings
+  showSettings() {
+    const s = this.campaign.state.settings || {};
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head"><h1>设置<small>SETTINGS</small></h1><div class="head-actions">${this.backButton()}</div></div>
+        <div class="grid cols-2">
+          <div class="panel">
+            <div class="panel-title">显示</div>
+            <label class="row between" style="padding:8px 0"><span>显示语音气泡</span><input type="checkbox" id="set-barks" ${s.showBarks !== false ? 'checked' : ''}></label>
+            <label class="row between" style="padding:8px 0"><span>显示视野锥（调试）</span><input type="checkbox" id="set-vision" ${s.showVision ? 'checked' : ''}></label>
+            <div class="sep"></div>
+            <div class="small muted" style="line-height:1.8">视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（需远程武器）<br>沙暴会降低能见度与命中率。</div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">操作</div>
+            <div class="small muted" style="line-height:1.9">
+              左键框选 / 点击单位 · 右键移动或攻击<br>
+              中键拖拽 / WASD 平移 · 滚轮缩放 · Q/E 旋转<br>
+              H 切换 2.5D / 3D · V 接管单个单位<br>
+              空格 暂停 · Esc 菜单 · F3 调试<br>
+              R 装填 · C 找掩体 · X 压制 · G 投掷物 · T 炮击<br>
+              1–9 选择小队 · Tab 循环单位 · E 前往撤离点
+            </div>
+            <div class="sep"></div>
+            <button class="danger" id="reset-campaign">清除战役存档</button>
+          </div>
+        </div>
+        <div class="screen-footer"><button class="primary" data-back="1">保存并返回</button></div>
+      </div></div>`;
+    this.show(html, (root) => {
+      const save = () => {
+        s.showBarks = root.querySelector('#set-barks').checked;
+        s.showVision = root.querySelector('#set-vision').checked;
+        this.campaign.state.settings = s;
+        this.campaign.save();
+        if (this.app.view) this.app.view.showVision = s.showVision;
+      };
+      root.querySelector('#set-barks').onchange = save;
+      root.querySelector('#set-vision').onchange = save;
+      root.querySelector('#reset-campaign').onclick = () => this.confirmNewCampaign();
+      this.bindBack(() => this.showMainMenu());
+    });
+  }
+
+  // -------------------------------------------------------------------- about
+  showAbout() {
+    const a = this.data.about || {};
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head"><h1>关于<small>ABOUT</small></h1><div class="head-actions">${this.backButton()}</div></div>
+        <div class="grid cols-2">
+          <div class="panel">
+            <h2 style="font-family:var(--sans);font-weight:200;letter-spacing:8px;color:var(--cyan);font-size:40px">${esc(a.title || '伊利卡拉')}</h2>
+            <div class="kicker" style="margin:8px 0 18px">${esc(a.subtitle || '')}</div>
+            <div class="small muted" style="line-height:1.9">${esc(a.description || '')}</div>
+            <div class="sep"></div>
+            <div class="small">版本 <span class="cyan">${esc(a.version || '')}</span></div>
+            <div class="small muted">${esc(a.credits || '')}</div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">世界观摘要</div>
+            <div class="small muted" style="line-height:1.9">
+              伊利卡拉克隆人由机械帝国培育，用于替代昂贵而脆弱的机器人执行高风险回收与清剿任务。你们被空投到被战争破坏的星球表面，侦察、清除、控制，然后把能带走的东西带回撤离点。<br><br>
+              敌人包括失控的废铁机器人、帝国分裂者、半生物机兵、雇佣兵与叛军。机器人可以被 EMP 有效瘫痪；有机单位会因伤亡与压制而溃退。
+            </div>
+            <div class="sep"></div>
+            <div class="panel-title">技术</div>
+            <div class="small muted">原生 ES Modules + three.js r160 · 40Hz 固定步长仿真 · 程序化地图 · 本地 localStorage 存档</div>
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, () => this.bindBack(() => this.showMainMenu()));
+  }
+
+  // ------------------------------------------------------------- after action
+  showAfterAction(result) {
+    const ok = result.success;
+    const extracted = result.extracted || [];
+    const objectives = result.objectives || [];
+    const loot = Object.entries(result.lootItems || {}).map(([k, n]) => `<span class="loot">${esc(k)} ×${n}</span>`).join(' · ') || '无';
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>行动报告<small>AFTER ACTION REPORT</small></h1>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button></div>
+        </div>
+        <div class="aa-grid">
+          <div class="panel">
+            <div class="aa-big ${ok ? 'green' : 'red'}">${ok ? '任务成功' : '任务失败'}</div>
+            <div class="muted" style="margin:6px 0 18px">${esc(result.reason || '')}</div>
+            <div class="grid cols-3" style="margin-bottom:16px">
+              <div><div class="tiny muted">用时</div><div class="cyan">${fmtTime(result.time || 0)}</div></div>
+              <div><div class="tiny muted">击杀</div><div class="cyan">${result.kills || 0}</div></div>
+              <div><div class="tiny muted">撤离</div><div class="cyan">${extracted.length} 人</div></div>
+            </div>
+            <div class="panel-title">目标</div>
+            <div class="objective-list">${objectives.map(o => `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${esc(o.label)}</div><div class="meta">${o.type}${o.seconds ? ' · ' + Math.min(o.seconds, Math.floor(o.progress)) + '/' + o.seconds + 's' : ''}</div></div>`).join('')}</div>
+            <div class="sep"></div>
+            <div class="panel-title">战利品</div>
+            <div class="aa-list">
+              <div>资金回收 <span class="loot">₡ ${result.lootMoney || 0}</span></div>
+              <div>物品价值 <span class="loot">₡ ${result.lootValue || 0}</span></div>
+              <div>物品 ${loot}</div>
+              <div>任务奖励 <span class="loot">₡ ${result.baseReward || 0}</span></div>
+              <div>撤离奖励 <span class="loot">₡ ${result.extractionBonus || 0}</span></div>
+              <div style="margin-top:8px;font-size:14px">合计 <span class="amber">₡ ${result.money || 0}</span></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-title">撤离人员</div>
+              <div class="aa-list">${extracted.map(u => `<div>${esc(u.name)} <span class="muted">${esc(this.data.units[u.type]?.label || u.type)}</span> · Lv.${u.rank} · ${u.xp}XP · HP ${Math.round((u.hpRatio || 1) * 100)}%</div>`).join('') || '<div class="muted">无人撤离</div>'}</div>
+              <div class="sep"></div>
+              <div class="panel-title">损失</div>
+              <div class="aa-list red">${(result.deadRosterIds || []).map(id => `<div>${esc(id)} 阵亡</div>`).join('') || '<div class="muted">无</div>'}</div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">解锁</div>
+              <div class="aa-list">${(result.unlock || []).map(u => `<div class="green">新行动：${esc(u)}</div>`).join('') || '<div class="muted">无</div>'}</div>
+              <div class="sep"></div>
+              <button class="primary" style="width:100%" id="aa-continue">返回行动选择 →</button>
+            </div>
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      root.querySelector('#aa-continue').onclick = () => this.showMissionSelect();
+      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+    });
+  }
+
+  // -------------------------------------------------------------------- modal
+  modal(html, mount) {
+    this.modalRoot.innerHTML = `<div class="modal-bg">${html}</div>`;
+    if (mount) mount(this.modalRoot);
+  }
+  closeModal() { this.modalRoot.innerHTML = ''; }
+
+  toast(text, kind = 'info') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.textContent = text;
+    const root = document.getElementById('toasts');
+    root.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3600);
+  }
+}

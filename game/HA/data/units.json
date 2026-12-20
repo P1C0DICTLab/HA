@@ -1,26 +1,140 @@
 {
+  "_comment": "部位 HP 基数来自 Human/部分兵种设计.md。protection 顺序: physical, burn, impact, emp。",
+  "partBases": {
+    "head": 60, "chest": 160, "handL": 80, "handR": 80,
+    "wingL": 60, "wingR": 60, "abdomen": 140, "legL": 100, "legR": 100
+  },
+  "partNames": {
+    "head": "头部", "chest": "躯干", "handL": "左手", "handR": "右手",
+    "wingL": "左翅", "wingR": "右翅", "abdomen": "腹部", "legL": "左腿", "legR": "右腿"
+  },
   "IRI-1": {
-    "name": "基础炮灰",
-    "hp": 160,
-    "armor": [0.9, 0.8, 0.8, 0.8],
-    "speed": 5,
-    "defaultWeapon": "制式步枪",
-    "color": "#66ccff"
+    "name": "IRI-1", "label": "基础炮灰", "kind": "clone", "role": "line",
+    "multiplier": 1.0, "stability": 0.90, "protection": [0.9, 0.8, 0.8, 0.8],
+    "mass": 65, "capacity": 40, "speed": 4.4, "color": "#7fd4ff", "barkColor": "#9fe3ff",
+    "description": "最基础的克隆体。数量优势与可接受的损失是它唯一的战术价值。",
+    "cost": 120,
+    "defaultLoadout": { "primary": "制式步枪", "sidearm": "手枪", "armor": "标准护甲",
+      "ammo": { "步枪弹": 168, "手枪弹": 45 }, "items": { "绷带": 2, "进攻手榴弹": 1 } }
+  },
+  "IRI-2": {
+    "name": "IRI-2", "label": "医疗兵", "kind": "clone", "role": "medic",
+    "multiplier": 1.25, "stability": 0.80, "protection": [0.8, 0.8, 0.8, 0.8],
+    "mass": 65, "capacity": 45, "speed": 4.2, "color": "#f2d06b", "barkColor": "#ffe58a",
+    "description": "携带完整医疗包。能在火线上把人从失血与休克里拉回来。",
+    "cost": 210, "medicSkill": 1.0,
+    "defaultLoadout": { "primary": "冲锋枪", "sidearm": "手枪", "armor": "标准护甲",
+      "ammo": { "手枪弹": 114 }, "items": { "绷带": 5, "缝合线": 2, "血浆": 2, "生理盐水": 2, "止血剂": 2, "促凝剂": 1 } }
   },
   "IRI-3": {
-    "name": "指挥官",
-    "hp": 240,
-    "armor": [0.8, 0.8, 0.8, 0.8],
-    "speed": 5,
-    "defaultWeapon": "制式步枪",
-    "color": "#33aaff"
+    "name": "IRI-3", "label": "指挥官", "kind": "clone", "role": "commander",
+    "multiplier": 1.5, "stability": 0.80, "protection": [0.8, 0.8, 0.8, 0.8],
+    "mass": 65, "capacity": 35, "speed": 4.3, "color": "#a7b6c2", "barkColor": "#c9d6e0",
+    "description": "数据链的汇聚节点。负责分配目标、协调掩体，失去它后小队将各自为战。",
+    "cost": 320, "commandSkill": 1.0,
+    "defaultLoadout": { "primary": "制式步枪", "sidearm": "手枪", "armor": "标准护甲",
+      "ammo": { "步枪弹": 126, "手枪弹": 45 }, "items": { "绷带": 2, "进攻手榴弹": 1 } }
   },
-  "Enemy-1": {
-    "name": "敌人",
-    "hp": 1000,
-    "armor": [0.9, 0.9, 0.9, 0.9],
-    "speed": 4,
-    "defaultWeapon": "莫辛纳甘",
-    "color": "#ff6666"
+  "IRI-4": {
+    "name": "IRI-4", "label": "无线电", "kind": "clone", "role": "radio",
+    "multiplier": 1.25, "stability": 0.80, "protection": [0.8, 0.9, 0.8, 1.0],
+    "mass": 65, "capacity": 35, "speed": 4.2, "color": "#7b4bb7", "barkColor": "#b98cff",
+    "description": "玩家与小队之间唯一的通讯中继。阵亡后该小队将无法接受玩家指令。",
+    "cost": 300, "radio": true,
+    "defaultLoadout": { "primary": "制式步枪", "sidearm": "手枪", "armor": "标准护甲",
+      "ammo": { "步枪弹": 126, "手枪弹": 45 }, "items": { "绷带": 2, "烟雾信号弹": 1 } }
+  },
+  "IRI-5": {
+    "name": "IRI-5", "label": "飞行侦察", "kind": "clone", "role": "scout",
+    "multiplier": 1.0, "stability": 0.90, "protection": [1.0, 1.0, 1.0, 0.8],
+    "mass": 45, "capacity": 15, "speed": 7.0, "flight": true, "color": "#7ff0e0", "barkColor": "#a8fff3",
+    "description": "轻量化飞行体。视野与速度极佳，但防护几乎为零。",
+    "cost": 190,
+    "defaultLoadout": { "primary": "冲锋枪", "sidearm": null, "armor": "轻型护甲",
+      "ammo": { "手枪弹": 114 }, "items": { "绷带": 1 } }
+  },
+  "IRI-6": {
+    "name": "IRI-6", "label": "重装兵", "kind": "clone", "role": "heavy",
+    "multiplier": 2.0, "stability": 0.95, "protection": [0.8, 0.6, 0.8, 0.8],
+    "mass": 80, "capacity": 60, "speed": 3.6, "size": 1.25, "color": "#f09a4a", "barkColor": "#ffb870",
+    "description": "能力均衡的重装单位。碰撞箱大，容易被卡在狭窄地形。",
+    "cost": 380,
+    "defaultLoadout": { "primary": "磁轨步枪", "sidearm": "手枪", "armor": "重型护甲",
+      "ammo": { "合金弹芯": 246, "手枪弹": 45 }, "items": { "绷带": 2, "进攻手榴弹": 2 } }
+  },
+  "IRI-7": {
+    "name": "IRI-7", "label": "独行射手", "kind": "clone", "role": "marksman",
+    "multiplier": 2.5, "stability": 0.95, "protection": [0.8, 0.6, 0.8, 0.8],
+    "mass": 80, "capacity": 80, "speed": 3.9, "size": 1.15, "color": "#d95f5f", "barkColor": "#ff8a8a",
+    "description": "单体能力极强，但很难与其他单位配合。适合独立火力点。",
+    "cost": 460,
+    "defaultLoadout": { "primary": "狙击步枪", "sidearm": "手枪", "armor": "重型护甲",
+      "ammo": { "狙击弹": 54, "手枪弹": 45 }, "items": { "绷带": 2, "进攻手榴弹": 1 } }
+  },
+  "IRI-8": {
+    "name": "IRI-8", "label": "溶解射手", "kind": "clone", "role": "laser",
+    "multiplier": 2.0, "stability": 0.95, "protection": [0.9, 0.4, 0.8, 1.0],
+    "mass": 70, "capacity": 50, "speed": 4.0, "color": "#6ee07a", "barkColor": "#a8ffb0",
+    "description": "无法使用常规枪械，双臂集成溶解射线。对灼烧防护极差。",
+    "cost": 430, "canUseGuns": false, "builtinWeapon": "溶解射线",
+    "defaultLoadout": { "primary": "溶解射线", "sidearm": null, "armor": "标准护甲",
+      "ammo": {}, "items": { "绷带": 2, "中型电池": 0 } }
+  },
+
+  "ScrapBot": {
+    "name": "废铁机器人", "label": "废铁机器人", "kind": "robot", "faction": "scrap",
+    "hp": 600, "protection": [0.9, 0.9, 0.9, 0.3], "mass": 90, "speed": 3.4,
+    "size": 0.9, "color": "#b08a5a", "barkColor": "#d7b17a", "weapon": "土制手枪",
+    "weaponChoices": ["土制手枪", "猎枪", "土制手铳"],
+    "description": "失去维护的旧式机器人，火力低劣但数量众多。EMP 对其有效。",
+    "xp": 25, "loot": { "money": [8, 22], "items": { "废料": [1, 2] } }
+  },
+  "RogueBot": {
+    "name": "失控机器人", "label": "失控机器人", "kind": "robot", "faction": "rogue",
+    "hp": 1200, "protection": [0.85, 0.85, 0.85, 0.35], "mass": 130, "speed": 3.8,
+    "size": 1.05, "color": "#c46a3a", "barkColor": "#ff9a5a", "weapon": "34之仇",
+    "weaponChoices": ["34之仇", "塞格尼森", "莫辛纳甘"],
+    "description": "脱离控制的战斗机器人，仍保留完整的武器系统。",
+    "xp": 60, "loot": { "money": [20, 50], "items": { "废料": [2, 4], "中型电池": [0, 1] } }
+  },
+  "SplinterBot": {
+    "name": "分裂者机兵", "label": "分裂者机兵", "kind": "robot", "faction": "splinter",
+    "hp": 1600, "protection": [0.8, 0.8, 0.8, 0.4], "mass": 150, "speed": 4.0,
+    "size": 1.15, "color": "#9a5ad0", "barkColor": "#c79aff", "weapon": "齿鬼二",
+    "weaponChoices": ["齿鬼二", "禁卫者", "M303机枪"],
+    "description": "帝国分裂势力留下的制式机兵，火力与装甲都远胜废铁。",
+    "xp": 100, "loot": { "money": [40, 90], "items": { "合金弹芯": [10, 20], "中型电池": [1, 2] } }
+  },
+  "Hybrid": {
+    "name": "半生物机兵", "label": "半生物机兵", "kind": "hybrid", "faction": "splinter",
+    "hp": 2200, "protection": [0.85, 0.7, 0.8, 0.5], "mass": 170, "speed": 4.2,
+    "size": 1.25, "color": "#d05a8a", "barkColor": "#ff9ac0", "weapon": "赤焰",
+    "weaponChoices": ["赤焰", "漠河之星", "狂暴者"],
+    "description": "生物组织与机械骨架的混合体，拥有自我修复能力。",
+    "xp": 160, "regen": 2, "loot": { "money": [70, 140], "items": { "大型电池": [0, 1], "血浆": [0, 1] } }
+  },
+  "Mercenary": {
+    "name": "雇佣兵克隆人", "label": "雇佣兵克隆人", "kind": "clone", "faction": "mercenary",
+    "hp": 900, "protection": [0.85, 0.85, 0.85, 0.9], "mass": 70, "speed": 4.4,
+    "size": 1.0, "color": "#e8c44a", "barkColor": "#ffe27a", "weapon": "34之仇",
+    "weaponChoices": ["34之仇", "狂暴者", "AAA冷知识枪械最长名称15字"],
+    "description": "被雇佣的同类。会找掩体、会压制、会撤退。",
+    "xp": 120, "loot": { "money": [50, 110], "items": { "步枪弹": [20, 40], "绷带": [0, 2] } }
+  },
+  "Rebel": {
+    "name": "叛军", "label": "叛军", "kind": "clone", "faction": "rebel",
+    "hp": 700, "protection": [0.9, 0.9, 0.8, 0.9], "mass": 68, "speed": 4.2,
+    "size": 1.0, "color": "#c9a06a", "barkColor": "#e8c9a0", "weapon": "莫辛纳甘",
+    "weaponChoices": ["莫辛纳甘", "猎枪", "土制手枪"],
+    "description": "装备简陋但熟悉地形的叛军。",
+    "xp": 70, "loot": { "money": [25, 60], "items": { "步枪弹": [10, 25], "绷带": [0, 1] } }
+  },
+  "HVT": {
+    "name": "指挥机 HVT", "label": "指挥机 HVT", "kind": "robot", "faction": "splinter",
+    "hp": 5000, "protection": [0.75, 0.7, 0.75, 0.3], "mass": 240, "speed": 3.2,
+    "size": 1.7, "color": "#ff3b5c", "barkColor": "#ff7a90", "weapon": "M303机枪",
+    "weaponChoices": ["M303机枪", "北极星"],
+    "description": "区域指挥节点。击杀它是许多任务的核心目标。",
+    "xp": 500, "loot": { "money": [300, 500], "items": { "大型电池": [2, 3], "合金弹芯": [30, 60] } }
   }
 }

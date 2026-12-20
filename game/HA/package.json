@@ -1,0 +1,11 @@
+{
+  "name": "ha-irikuria",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HA / 伊利卡拉 — RTS × 搜打撤 战术仿真",
+  "scripts": {
+    "serve": "python3 -m http.server 12000",
+    "test": "node tests/run.mjs"
+  }
+}

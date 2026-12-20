@@ -1,0 +1,284 @@
+import { World } from '../core/World.js';
+import { Rng } from '../core/Rng.js';
+import { MapGenerator } from '../map/MapGenerator.js';
+import { spawnClone, spawnEnemy, spawnCrate, spawnZone } from '../sim/EntityFactory.js';
+import { pick, weightedPick } from '../core/math.js';
+import { awardXP } from '../sim/Damage.js';
+
+export function buildMission(data, mission, deployment, campaign) {
+  const map = new MapGenerator(data).generate(mission);
+  const world = new World(data);
+  world.mapService = map;
+  world.pathService = map.pathService;
+  world.rng = new Rng((mission.map.seed || 1337) ^ 0x9e3779b9);
+  const upgrades = campaign?.upgrades || {};
+  let insertion = map.insertionZones[deployment?.insertionIndex || 0] || map.insertionZones[0];
+  let extraction = map.extractionZones[deployment?.extractionIndex || 0] || map.extractionZones[0];
+  if (map.isBlocked(insertion.x, insertion.z) || map.isWater(insertion.x, insertion.z)) insertion = map.pathService.findNearbyOpen(insertion.x, insertion.z, 30);
+  if (map.isBlocked(extraction.x, extraction.z) || map.isWater(extraction.x, extraction.z)) extraction = map.pathService.findNearbyOpen(extraction.x, extraction.z, 30);
+  const biomeDef = data.mapgen.biomes[mission.map.biome] || data.mapgen.biomes.temperate;
+  const env = {
+    oxygen: mission.environment?.oxygen ?? biomeDef.oxygen ?? 1.0,
+    sandstorm: mission.environment?.sandstorm ?? biomeDef.sandstorm ?? 0,
+    temperature: mission.environment?.temperature ?? 18,
+    wind: mission.environment?.wind ?? 3,
+    night: mission.map.biome === 'night',
+    biome: mission.map.biome
+  };
+
+  const session = {
+    mission, deployment, upgrades, environment: env, map, world,
+    insertionPoint: { x: insertion.x, z: insertion.z },
+    extractionPoint: { x: extraction.x, z: extraction.z },
+    extractionRadius: mission.extraction?.radius || 30,
+    extractionHold: mission.extraction?.hold || 5,
+    extractionUnlocked: false,
+    extractionZoneId: null,
+    extractionTimers: new Map(),
+    objectives: [],
+    crates: [],
+    playerUnitIds: new Set(),
+    extractedIds: new Set(),
+    deadRosterIds: [],
+    extracted: [],
+    killsByType: {},
+    kills: 0,
+    elapsed: 0,
+    status: 'active',
+    result: null,
+    nextWaveAt: mission.enemies?.waves?.[0]?.time || Infinity,
+    waveIndex: 0,
+    threat: 1,
+    startPlayerCount: 0,
+    upgradesUsed: upgrades,
+    stats: world.stats
+  };
+  world.session = session;
+
+  // ---- 玩家 ----
+  const squads = deployment?.squads || autoSquads(campaign, data, mission, upgrades);
+  let spawnIndex = 0;
+  const allUnits = [];
+  for (const sq of squads) {
+    for (const u of sq.units) {
+      const clone = campaign?.getClone(u.rosterId);
+      if (!clone) continue;
+      const loadout = u.loadout || clone.equipment;
+      const ang = (spawnIndex / Math.max(1, squads.reduce((s, q) => s + q.units.length, 0))) * Math.PI * 2;
+      const r = 4 + Math.sqrt(spawnIndex) * 2.2;
+      let x = insertion.x + Math.cos(ang) * r;
+      let z = insertion.z + Math.sin(ang) * r;
+      if (map.isBlocked(x, z) || map.isDeepWater(x, z)) {
+        const open = map.pathService.findNearbyOpen(x, z, 10);
+        x = open.x; z = open.z;
+      }
+      const e = spawnClone(world, {
+        id: 'P-' + clone.id,
+        rosterId: clone.id,
+        type: clone.type,
+        name: clone.name,
+        squadId: sq.id,
+        x, z,
+        loadout,
+        upgrades,
+        xp: clone.xp,
+        yaw: Math.atan2(-x, -z)
+      });
+      e.get('ai').holdPos = { x, z };
+      e.get('ai').home = { x, z };
+      e.get('ai').skill = 0.45 + Math.min(0.45, clone.xp / 3000) + (upgrades.marksmanship || 0) * 0.04;
+      session.playerUnitIds.add(e.id);
+      allUnits.push(e);
+      spawnIndex++;
+    }
+  }
+  session.startPlayerCount = allUnits.length;
+
+  // ---- 敌人 ----
+  const enemySquadIds = [];
+  const spawnEnemyAt = (type, x, z, squadId, opts = {}) => {
+    const p = map.pathService.findNearbyOpen(x, z, 8);
+    const e = spawnEnemy(world, type, p.x, p.z, squadId, null, opts);
+    e.get('ai').home = { x: p.x, z: p.z };
+    return e;
+  };
+
+  // 初始：插入点附近 120-350m
+  const spots = map.enemySpots.slice().sort((a, b) =>
+    Math.hypot(a.x - insertion.x, a.z - insertion.z) - Math.hypot(b.x - insertion.x, b.z - insertion.z));
+  const nearSpots = spots.filter(s => {
+    const d = Math.hypot(s.x - insertion.x, s.z - insertion.z);
+    return d > 110 && d < 380;
+  });
+  let initialIdx = 0;
+  for (const grp of mission.enemies?.initial || []) {
+    for (let i = 0; i < grp.count; i++) {
+      const s = nearSpots[initialIdx % Math.max(1, nearSpots.length)] || { x: insertion.x + 200, z: insertion.z };
+      initialIdx++;
+      const sq = 'E-INIT-' + (initialIdx % 3);
+      if (!enemySquadIds.includes(sq)) enemySquadIds.push(sq);
+      spawnEnemyAt(grp.type, s.x + world.rng.range(-8, 8), s.z + world.rng.range(-8, 8), sq);
+    }
+  }
+
+  // 驻军：据点
+  let garrisonIdx = 0;
+  const farOutposts = map.outposts.slice().sort((a, b) =>
+    Math.hypot(b.x - insertion.x, b.z - insertion.z) - Math.hypot(a.x - insertion.x, a.z - insertion.z));
+  for (const grp of mission.enemies?.garrison || []) {
+    for (let i = 0; i < grp.count; i++) {
+      const op = farOutposts[garrisonIdx % Math.max(1, farOutposts.length)] || { x: 0, z: 0 };
+      garrisonIdx++;
+      const a = world.rng.range(0, Math.PI * 2), d = world.rng.range(4, 26);
+      const sq = 'E-' + op.id;
+      if (!enemySquadIds.includes(sq)) enemySquadIds.push(sq);
+      spawnEnemyAt(grp.type, op.x + Math.cos(a) * d, op.z + Math.sin(a) * d, sq);
+    }
+  }
+
+  // ---- 目标 ----
+  let hvtEntity = null;
+  const eliminateObjs = (mission.objectives || []).filter(o => o.type === 'eliminate');
+  for (const obj of eliminateObjs) {
+    if (obj.target === 'HVT') {
+      const op = farOutposts[0] || { x: -map.half * 0.5, z: -map.half * 0.5 };
+      hvtEntity = spawnEnemyAt('HVT', op.x + world.rng.range(-10, 10), op.z + world.rng.range(-10, 10), 'E-HVT', { hpScale: 1 });
+      hvtEntity.get('team').name = '指挥机 HVT';
+    }
+  }
+
+  const objectives = [];
+  for (const def of mission.objectives || []) {
+    const obj = { ...def, progress: 0, done: false, zoneId: null };
+    if (def.type === 'recon' || def.type === 'control') {
+      let op = map.outposts[Math.min(def.marker || 0, map.outposts.length - 1)] || { x: 0, z: 0 };
+      if (map.outposts.length > 1 && Math.hypot(op.x - insertion.x, op.z - insertion.z) < 150) {
+        op = map.outposts.slice().sort((a, b) => Math.hypot(b.x - insertion.x, b.z - insertion.z) - Math.hypot(a.x - insertion.x, a.z - insertion.z))[0];
+      }
+      const x = op.x + world.rng.range(-14, 14);
+      const z = op.z + world.rng.range(-14, 14);
+      const zone = spawnZone(world, def.type, x, z, def.radius || 40, {
+        label: def.label, active: true, hold: def.seconds || 0, objectId: def.id
+      });
+      obj.zoneId = zone.id;
+      obj.x = x; obj.z = z; obj.radius = def.radius || 40;
+    }
+    if (def.type === 'eliminate') {
+      obj.count = def.count || 1;
+      obj.target = def.target || 'HVT';
+      if (hvtEntity && obj.target === 'HVT') obj.targetEntityId = hvtEntity.id;
+    }
+    if (def.type === 'loot') obj.count = def.count || 3;
+    if (def.type === 'survive') obj.seconds = def.seconds || 120;
+    objectives.push(obj);
+  }
+  session.objectives = objectives;
+
+  // ---- 补给箱 ----
+  const lootSpots = map.lootSpots.slice();
+  const needed = Math.max(4, (objectives.find(o => o.type === 'loot')?.count || 0) + 2);
+  while (lootSpots.length < needed) {
+    const p = map.findOpenPoint(world.rng, 60);
+    lootSpots.push({ x: p.x, z: p.z, outpostId: null });
+  }
+  for (let i = 0; i < lootSpots.length; i++) {
+    const sp = lootSpots[i];
+    let p = map.pathService.findNearbyOpen(sp.x, sp.z, 24);
+    if (map.isBlocked(p.x, p.z) || map.isWater(p.x, p.z)) p = map.findOpenPoint(world.rng, 50);
+    const money = world.rng.int(30, 95);
+    const items = rollLootItems(world, data);
+    const crate = spawnCrate(world, p.x, p.z, { money, items, kind: 'supply', value: money + itemsValue(data, items) });
+    session.crates.push(crate.id);
+  }
+
+  // ---- 撤离点 ----
+  const ez = spawnZone(world, 'extraction', extraction.x, extraction.z, session.extractionRadius, {
+    label: '撤离点', active: false, hold: session.extractionHold
+  });
+  session.extractionZoneId = ez.id;
+
+  // ---- 监听 ----
+  world.eventBus.on('entityDied', ({ entity, faction }) => {
+    if (!entity) return;
+    const unit = entity.get('unit');
+    if (!unit) return;
+    if (faction === 'player') {
+      const rid = unit.rosterId;
+      if (rid && !session.deadRosterIds.includes(rid)) session.deadRosterIds.push(rid);
+      session.playerUnitIds.delete(entity.id);
+    } else {
+      session.kills++;
+      session.killsByType[unit.type] = (session.killsByType[unit.type] || 0) + 1;
+      for (const obj of session.objectives) {
+        if (obj.type === 'eliminate' && !obj.done) {
+          if (obj.target === unit.type || (obj.targetEntityId && obj.targetEntityId === entity.id)) {
+            obj.progress++;
+            if (obj.progress >= obj.count) completeObjective(world, obj);
+          }
+        }
+      }
+    }
+  });
+
+  world.eventBus.on('lootPicked', () => {
+    for (const obj of session.objectives) {
+      if (obj.type === 'loot' && !obj.done) {
+        obj.progress++;
+        if (obj.progress >= obj.count) completeObjective(world, obj);
+      }
+    }
+  });
+
+  // 初始保持位置
+  for (const sq of squads) {
+    world.squadOrders.set(sq.id, { type: 'hold', x: insertion.x, z: insertion.z, issuedAt: 0 });
+  }
+
+  return { world, map, session, playerUnits: allUnits };
+}
+
+function autoSquads(campaign, data, mission, upgrades) {
+  if (!campaign) return [];
+  const ready = campaign.readyRoster();
+  const max = mission.limits?.roster || 8;
+  const units = ready.slice(0, max);
+  const size = Math.min(data.economy.squadSize + (upgrades.squad || 0), units.length);
+  const squads = [];
+  for (let i = 0; i < units.length; i += size) {
+    const id = String.fromCharCode(65 + squads.length);
+    squads.push({
+      id,
+      units: units.slice(i, i + size).map(c => ({ rosterId: c.id, loadout: c.equipment }))
+    });
+  }
+  return squads;
+}
+
+function rollLootItems(world, data) {
+  const cfg = data.sim.loot;
+  const entries = cfg.crateLoot.map((v, i) => ({ v, w: cfg.crateWeights[i] || 1 }));
+  const items = {};
+  const count = world.rng.int(1, 3);
+  for (let i = 0; i < count; i++) {
+    const item = weightedPick(world.rng, entries);
+    items[item] = (items[item] || 0) + world.rng.int(1, 3);
+  }
+  return items;
+}
+
+function itemsValue(data, items) {
+  let v = 0;
+  for (const [k, n] of Object.entries(items)) v += (data.economy.lootItems[k]?.price || 0) * n;
+  return v;
+}
+
+export function completeObjective(world, obj) {
+  if (obj.done) return;
+  obj.done = true;
+  world.notify(`目标完成：${obj.label}`, 'good');
+  for (const e of world.queryTeam('player')) {
+    if (e.get('ai')) e.get('ai').morale = Math.min(100, e.get('ai').morale + 8);
+    awardXP(world, e, world.config.ai.xp.objective);
+  }
+  world.eventBus.emit('objectiveDone', obj);
+}

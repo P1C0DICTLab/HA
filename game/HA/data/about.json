@@ -1,8 +1,8 @@
 {
   "title": "伊利卡拉",
-  "subtitle": "rts 战术仿真 MVP 1.0",
-  "version": "0.1.0",
-  "description": "静态网页",
-  "credits": "贡献者：伊利卡拉、Sig",
-  "extra": ""
+  "subtitle": "RTS × 搜打撤 战术仿真",
+  "version": "1.0.0",
+  "description": "指挥伊利卡拉克隆人小队，在废墟、沙暴与真空前哨中完成侦察、清除与控制任务，回收资源并从撤离点带走一切。",
+  "credits": "设定：伊利卡拉　程序：Sig / OpenHands",
+  "extra": "操作：左键框选 · 右键移动/攻击 · 中键拖拽或 WASD 平移 · 滚轮缩放 · Q/E 旋转 · H 切换 2.5D/3D · F 接管单个单位 · 空格暂停 · F3 调试"
 }

@@ -1,1 +1,83 @@
-{}
+{
+  "_comment": "实现 Human/医疗系统设计.md。B=体重*0.1 升；BL 为当前血容；PBC 为血细胞浓度；PO=BL*PBC。",
+  "constants": {
+    "bloodPerKg": 0.1,
+    "pbcGain": 0.002,
+    "pbcDecay": 0.001,
+    "baseStopB": 0.012,
+    "naturalHeal": 0.004,
+    "painDecay": 0.8,
+    "apDecay": 1.2,
+    "apCollapse": 80,
+    "apMax": 100,
+    "downedBleedOut": 60,
+    "reviveBlood": 0.55
+  },
+  "thresholds": {
+    "hypotensionSevere": 0.7,
+    "hypotensionMild": 0.9,
+    "normalHigh": 1.1,
+    "hypertensionMild": 1.3
+  },
+  "wounds": {
+    "graze":     { "bleed": 0.018, "severity": 0.12, "pain": 6,  "large": false },
+    "bullet":    { "bleed": 0.055, "severity": 0.30, "pain": 18, "large": false },
+    "bulletDeep":{ "bleed": 0.130, "severity": 0.55, "pain": 34, "large": false },
+    "shrapnel":  { "bleed": 0.090, "severity": 0.45, "pain": 30, "large": false },
+    "burn":      { "bleed": 0.030, "severity": 0.35, "pain": 40, "large": false },
+    "amputate":  { "bleed": 0.300, "severity": 0.90, "pain": 70, "large": true },
+    "blunt":     { "bleed": 0.020, "severity": 0.25, "pain": 22, "large": false }
+  },
+  "treatments": {
+    "绷带": {
+      "name": "绷带", "mass": 0.12, "useTime": 2.5, "price": 18,
+      "stopAdd": 0.16, "lossMul": 0.75, "heal": 0.10, "applies": ["small", "large"],
+      "desc": "增加止血速度并降低失血；对大创口也有效。"
+    },
+    "缝合线": {
+      "name": "缝合线", "mass": 0.06, "useTime": 4.0, "price": 32,
+      "stopAdd": 0.30, "lossMul": 0.90, "heal": 0.30, "applies": ["small"],
+      "desc": "缝合小创口，显著增加止血速度；断肢无效。"
+    },
+    "504胶": {
+      "name": "504胶", "mass": 0.10, "useTime": 3.0, "price": 26,
+      "lossFlat": 0.22, "heal": 0.12, "applies": ["small"],
+      "desc": "直接降低失血速度；断肢无效。"
+    },
+    "止血剂": {
+      "name": "止血剂", "mass": 0.08, "useTime": 1.0, "price": 45,
+      "stopMul": 2.0, "duration": 20, "cooldown": 60, "applies": ["small", "large"],
+      "desc": "短时间内使止血速度翻倍。一次一支，冷却后可再用。"
+    },
+    "促凝剂": {
+      "name": "促凝剂", "mass": 0.08, "useTime": 1.0, "price": 65,
+      "stopAdd": 0.55, "duration": 15, "cooldown": 90, "applies": ["small", "large"],
+      "desc": "大幅加快凝血。一次一支，冷却后可再用。"
+    },
+    "MaFly": {
+      "name": "MaFly", "mass": 0.05, "useTime": 1.0, "price": 80,
+      "pain": -70, "ap": 40, "cooldown": 120, "maxAp": 50,
+      "desc": "大幅镇痛，但会提高 AP 因子。AP 高时不可使用，且 AP 本身有负面效果。"
+    },
+    "生理盐水": {
+      "name": "生理盐水", "mass": 0.55, "useTime": 3.0, "price": 22,
+      "inject": 0.5, "npbc": 0.0, "desc": "补充血容，但稀释血细胞浓度。"
+    },
+    "血浆": {
+      "name": "血浆", "mass": 0.60, "useTime": 3.0, "price": 55,
+      "inject": 0.5, "npbc": 1.0, "desc": "补充血容且维持血细胞浓度。"
+    },
+    "肾上腺素": {
+      "name": "肾上腺素", "mass": 0.05, "useTime": 1.0, "price": 50,
+      "pain": -25, "ap": 22, "stamina": 1.0,
+      "desc": "短时提升体能并镇痛，同样提高 AP。"
+    }
+  },
+  "bpEffects": {
+    "normal": { "accuracy": 1.0, "morale": 0.0, "canFight": true },
+    "hypotensionMild": { "accuracy": 0.82, "morale": -0.10, "canFight": true },
+    "hypotension": { "accuracy": 0.45, "morale": -0.35, "canFight": false },
+    "hypertensionMild": { "accuracy": 0.94, "morale": -0.05, "canFight": true },
+    "hypertension": { "accuracy": 0.55, "morale": -0.25, "canFight": false }
+  }
+}

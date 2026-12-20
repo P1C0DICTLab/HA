@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HA</title>
+<title>伊利卡拉</title>
 <link rel="stylesheet" href="css/main.css">
-<link rel="stylesheet" href="css/debug.css">
-<link rel="stylesheet" href="css/menu.css">
+<link rel="stylesheet" href="css/ui.css">
+<link rel="stylesheet" href="css/hud.css">
 <script type="importmap">
 {
   "imports": {
@@ -16,35 +16,13 @@
 </script>
 </head>
 <body>
-<div id="main-menu">
-  <h1>伊利卡拉</h1>
-  <button data-action="play">进入 MVP 测试</button>
-  <button data-action="settings">设置</button>
-  <button data-action="about">关于</button>
-</div>
-<div id="settings-panel" class="modal hidden">
-  <div class="modal-content">
-    <h2>设置</h2>
-    <p>暂无可用设置</p>
-    <button class="close-btn">返回</button>
-  </div>
-</div>
-<div id="about-panel" class="modal hidden">
-  <div class="modal-content">
-    <h2 id="about-title">关于</h2>
-    <p id="about-subtitle"></p>
-    <p id="about-version"></p>
-    <p id="about-description"></p>
-    <p id="about-credits"></p>
-    <p id="about-extra"></p>
-    <button class="close-btn">返回</button>
-  </div>
-</div>
-<canvas id="game-canvas" class="hidden"></canvas>
-<div id="hud">
-  <div id="hud-top"></div>
-  <div id="hud-bottom"></div>
-</div>
+<canvas id="game-canvas"></canvas>
+<div id="screen-root"></div>
+<div id="hud" class="hidden"></div>
+<div id="barks"></div>
+<div id="crosshair" class="hidden"></div>
+<div id="toasts"></div>
+<div id="modal-root"></div>
 <div id="debug-panel" class="hidden"></div>
 <script type="module" src="src/main.js"></script>
 </body>

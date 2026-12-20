@@ -1,53 +1,211 @@
-// MovementSystem.js — 加大避让
-export function movementUpdate(world, dt) {
-  const allUnits = [];
-  for (const entity of world.entities.values()) {
-    if (!entity.alive) continue;
-    const t = entity.get('transform');
-    const u = entity.get('unit');
-    if (t && u) allUnits.push(entity);
+import { clamp, dist2, yawTo, normAngle } from '../../core/math.js';
+import { encumbrance } from '../components/index.js';
+
+export function setMoveTarget(world, entity, x, z, opts = {}) {
+  const tr = entity.get('transform');
+  const ai = entity.get('ai');
+  const def = entity.get('unit')?.def;
+  if (!tr || !ai || !def) return;
+  const map = world.mapService;
+  if (!map.inBounds(x, z)) return;
+  let goal = { x, z };
+  if (map.isBlocked(x, z) || map.isDeepWater(x, z)) {
+    goal = world.pathService.findNearbyOpen(x, z, 10);
   }
+  ai.moveTarget = { x: goal.x, z: goal.z };
+  ai.path = null;
+  ai.pathIndex = 0;
+  ai.pathGoal = { x: goal.x, z: goal.z };
+  ai.stuck = 0;
+  if (opts.direct) return;
+  // 视线可达时直接走，避免每单位每次巡逻都跑 A*
+  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z)) {
+    ai.path = [{ x: goal.x, z: goal.z }];
+    ai.pathIndex = 0;
+    return;
+  }
+  const path = world.pathService.findPath(tr, goal, {
+    flight: !!def.flight,
+    maxNodes: opts.maxNodes || 20000
+  });
+  if (path && path.length) {
+    ai.path = path;
+    ai.pathIndex = 0;
+  }
+}
 
-  for (const entity of world.entities.values()) {
-    if (!entity.alive) continue;
-    const ai = entity.get('ai');
-    const transform = entity.get('transform');
-    const unit = entity.get('unit');
-    if (!ai || !transform || !unit || !ai.moveTarget) continue;
+export function stopMovement(entity) {
+  const ai = entity.get('ai');
+  if (!ai) return;
+  ai.moveTarget = null;
+  ai.path = null;
+  ai.pathIndex = 0;
+  ai.pathGoal = null;
+}
 
-    const dx = ai.moveTarget.x - transform.x;
-    const dz = ai.moveTarget.z - transform.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 0.5) { ai.moveTarget = null; continue; }
+export function movementUpdate(world, dt) {
+  const sim = world.config.sim.movement;
+  const units = world.query(e => e.get('transform') && e.get('unit'));
+  for (const e of units) {
+    const tr = e.get('transform');
+    const ai = e.get('ai');
+    const def = e.get('unit').def;
+    const health = e.get('health');
+    const med = e.get('medical');
+    if (!tr || !def) continue;
 
-    let moveX = dx / dist;
-    let moveZ = dz / dist;
+    if (!ai || health?.downed || health?.empStun > 0 || ai.treating) {
+      tr.vx = 0; tr.vz = 0;
+      if (health?.downed) tr.y = world.mapService.getHeightAt(tr.x, tr.z);
+      continue;
+    }
 
-    let avoidX = 0, avoidZ = 0;
-    for (const other of allUnits) {
-      if (other === entity) continue;
-      const ot = other.get('transform');
-      const odx = transform.x - ot.x;
-      const odz = transform.z - ot.z;
-      const odist = Math.hypot(odx, odz);
-      if (odist < 3.5 && odist > 0.001) {
-        const push = (3.5 - odist) / 3.5;
-        avoidX += (odx / odist) * push;
-        avoidZ += (odz / odist) * push;
+    let dirX = 0, dirZ = 0;
+    let wantsMove = false;
+    let sprint = false;
+
+    if (ai.directControl && ai.input) {
+      dirX = ai.input.x; dirZ = ai.input.z;
+      wantsMove = Math.hypot(dirX, dirZ) > 0.01;
+      sprint = !!ai.input.sprint;
+    } else {
+      // 路径跟随
+      if (ai.path && ai.pathIndex < ai.path.length) {
+        let wp = ai.path[ai.pathIndex];
+        let d = dist2(tr.x, tr.z, wp.x, wp.z);
+        while (d < sim.arriveDistance && ai.pathIndex < ai.path.length - 1) {
+          ai.pathIndex++;
+          wp = ai.path[ai.pathIndex];
+          d = dist2(tr.x, tr.z, wp.x, wp.z);
+        }
+        if (ai.pathIndex >= ai.path.length - 1 && d < sim.arriveDistance) {
+          ai.path = null;
+          ai.pathIndex = 0;
+          ai.moveTarget = null;
+          ai.pathGoal = null;
+        } else {
+          dirX = (wp.x - tr.x) / Math.max(0.001, d);
+          dirZ = (wp.z - tr.z) / Math.max(0.001, d);
+          wantsMove = true;
+        }
+      } else if (ai.moveTarget) {
+        const d = dist2(tr.x, tr.z, ai.moveTarget.x, ai.moveTarget.z);
+        if (d < sim.arriveDistance) {
+          ai.moveTarget = null;
+        } else {
+          dirX = (ai.moveTarget.x - tr.x) / Math.max(0.001, d);
+          dirZ = (ai.moveTarget.z - tr.z) / Math.max(0.001, d);
+          wantsMove = true;
+        }
+      }
+      sprint = ai.sprint;
+    }
+
+    if (!wantsMove) {
+      tr.vx *= 0.6; tr.vz *= 0.6;
+      tr.vx = Math.abs(tr.vx) < 0.02 ? 0 : tr.vx;
+      tr.vz = Math.abs(tr.vz) < 0.02 ? 0 : tr.vz;
+      if (ai.targetId) {
+        const t = world.get(ai.targetId);
+        const tt = t?.get('transform');
+        if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 4);
+      }
+      tr.y = world.mapService.getHeightAt(tr.x, tr.z) + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0);
+      regenStamina(e, med, dt, sim);
+      continue;
+    }
+
+    const len = Math.hypot(dirX, dirZ);
+    if (len > 0.001) { dirX /= len; dirZ /= len; }
+
+    // 分离
+    let sepX = 0, sepZ = 0;
+    for (const o of units) {
+      if (o === e) continue;
+      const ot = o.get('transform');
+      if (!ot) continue;
+      const d = dist2(tr.x, tr.z, ot.x, ot.z);
+      if (d < sim.separation && d > 0.001) {
+        const push = (sim.separation - d) / sim.separation;
+        sepX += (tr.x - ot.x) / d * push;
+        sepZ += (tr.z - ot.z) / d * push;
+      }
+    }
+    dirX += sepX * 0.9;
+    dirZ += sepZ * 0.9;
+    const l2 = Math.hypot(dirX, dirZ);
+    if (l2 > 0.001) { dirX /= l2; dirZ /= l2; }
+
+    let speed = def.speed || 4;
+    const enc = encumbrance(e, world.config);
+    speed *= 1 - Math.min(sim.encumbrancePenalty, Math.max(0, enc - 0.7) * 0.8);
+    if (ai.stance === 'crouch') speed *= 0.62;
+    if (ai.legDisabled) speed *= 0.45;
+    if (med?.canFight === false) speed *= 0.55;
+    if (med) {
+      const staminaRatio = med.stamina / 100;
+      if (staminaRatio < 0.15) speed *= 0.62;
+    }
+    if (e.get('health').armor?.speedMul) speed *= e.get('health').armor.speedMul;
+    const depth = world.mapService.waterDepth(tr.x, tr.z);
+    if (depth > 0.15) speed *= sim.waterSpeed;
+    const slope = world.mapService.slopeAt(tr.x, tr.z);
+    speed *= 1 - Math.min(0.45, slope * sim.slopeSlow);
+    const env = world.session?.environment || {};
+    if ((env.sandstorm || 0) > 0.4) speed *= 0.88;
+    if (sprint && med && med.stamina > 5) { speed *= 1.65; med.stamina = Math.max(0, med.stamina - sim.sprintCost * dt); }
+    else regenStamina(e, med, dt, sim);
+
+    const step = speed * dt;
+    let nx = tr.x + dirX * step;
+    let nz = tr.z + dirZ * step;
+    const blocked = (x, z) => {
+      if (!world.mapService.inBounds(x, z)) return true;
+      if (def.flight) return false;
+      if (world.mapService.isDeepWater(x, z)) return true;
+      const top = world.mapService.blocks.topAt(x, z);
+      const ground = world.mapService.getHeightAt(x, z);
+      return top !== null && top > ground + 0.85;
+    };
+
+    if (blocked(nx, nz)) {
+      if (!blocked(nx, tr.z)) { nz = tr.z; }
+      else if (!blocked(tr.x, nz)) { nx = tr.x; }
+      else {
+        nx = tr.x; nz = tr.z;
+        ai.stuck += dt;
+        if (ai.stuck > 1.2) {
+          ai.stuck = 0;
+          if (ai.moveTarget) setMoveTarget(world, e, ai.moveTarget.x, ai.moveTarget.z);
+        }
       }
     }
 
-    moveX += avoidX * 2.0;
-    moveZ += avoidZ * 2.0;
-    const len = Math.hypot(moveX, moveZ);
-    if (len > 0.001) {
-      moveX /= len;
-      moveZ /= len;
-    }
+    tr.x = clamp(nx, -world.mapService.half + 1, world.mapService.half - 1);
+    tr.z = clamp(nz, -world.mapService.half + 1, world.mapService.half - 1);
+    const groundY = world.mapService.getHeightAt(tr.x, tr.z);
+    tr.y = groundY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0);
+    tr.vx = (tr.x - nx) / Math.max(0.001, dt) * 0 + dirX * speed;
+    tr.vz = dirZ * speed;
 
-    const step = Math.min(unit.def.speed * dt, dist);
-    transform.x += moveX * step;
-    transform.z += moveZ * step;
-    transform.y = world.mapService.getHeightAt(transform.x, transform.z);
+    if (ai.targetId) {
+      const t = world.get(ai.targetId);
+      const tt = t?.get('transform');
+      if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 5);
+      else tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 5);
+    } else {
+      tr.yaw = turnToward(tr.yaw, yawTo(dirX, dirZ), dt * 6);
+    }
   }
+}
+
+function regenStamina(e, med, dt, sim) {
+  if (!med) return;
+  const ratio = med.stamina / 100;
+  if (ratio < 1) med.stamina = Math.min(100, med.stamina + sim.staminaRegen * dt * (0.7 + (e.get('ai')?.stance === 'crouch' ? 0.5 : 0)));
+}
+
+function turnToward(cur, target, maxDelta) {
+  const d = normAngle(target - cur);
+  return cur + clamp(d, -maxDelta, maxDelta);
 }

@@ -1,0 +1,918 @@
+import * as THREE from 'three';
+import { RtsCamera } from './RtsCamera.js';
+import { OrbitController } from './OrbitController.js';
+import { clamp } from '../core/math.js';
+
+/**
+ * 统一世界渲染：2.5D RTS 正交视角、3D 轨道视角、单兵第三人称视角。
+ * 负责地形、建筑、单位、战争迷雾、弹道、爆炸、区域、补给箱与沙暴。
+ */
+export class WorldView {
+  constructor(canvas, world, data) {
+    this.canvas = canvas;
+    this.world = world;
+    this.data = data;
+    this.map = world.mapService;
+    this.mode = 'rts';
+    this.selection = new Set();
+    this.hovered = null;
+    this.unitViews = new Map();
+    this.ghosts = new Map();
+    this.effectViews = new Map();
+    this.rayViews = new Map();
+    this.zoneViews = new Map();
+    this.crateViews = new Map();
+    this.projectileViews = new Map();
+    this.featureViews = new Map();
+    this.featureMeshes = [];
+    this.shake = 0;
+    this.lastShake = new THREE.Vector3();
+    this.directUnit = null;
+    this.directPitch = 0.16;
+    this.time = 0;
+    this._lastFeatureSync = -1;
+
+    this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.webgl.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.webgl.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene = new THREE.Scene();
+
+    const w = canvas.clientWidth || 1200, h = canvas.clientHeight || 800;
+    this.rts = new RtsCamera(w, h);
+    this.orbitCamera = new THREE.PerspectiveCamera(55, w / h, 0.5, 4000);
+    this.directCamera = new THREE.PerspectiveCamera(72, w / h, 0.1, 3000);
+    this.orbit = new OrbitController(this.orbitCamera, canvas);
+    this.orbit.enabled = false;
+    this.orbit.radius = 180;
+    this.orbit.phi = Math.PI / 3;
+    this.orbit.setTarget(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0);
+
+    this.initLights();
+    this.buildMap();
+    this.bindEvents();
+    this.resize(w, h);
+    this.rts.setTarget(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0);
+  }
+
+  initLights() {
+    const env = this.world.session?.environment || {};
+    const dark = env.night || env.biome === 'vacuum';
+    this.hemi = new THREE.HemisphereLight(dark ? 0x334466 : 0xcfe4ff, dark ? 0x111111 : 0x4a3a22, dark ? 0.65 : 1.15);
+    this.scene.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0xffffff, dark ? 0.28 : 0.5);
+    this.scene.add(this.ambient);
+    this.sun = new THREE.DirectionalLight(dark ? 0x9ab0ff : 0xfff2d8, dark ? 0.85 : 1.4);
+    this.sun.position.set(250, 380, 140);
+    this.scene.add(this.sun);
+    this.fill = new THREE.DirectionalLight(0x8899ff, dark ? 0.2 : 0.15);
+    this.fill.position.set(-200, 120, -160);
+    this.scene.add(this.fill);
+  }
+
+  bindEvents() {
+    this.world.eventBus.on('screenShake', (e) => {
+      this.shake = Math.min(1.6, this.shake + (e.power || 0.3));
+    });
+  }
+
+  clearGroup(group) {
+    if (!group) return;
+    group.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+        else o.material.dispose();
+      }
+    });
+    this.scene.remove(group);
+  }
+
+  buildMap() {
+    for (const g of ['terrainGroup', 'featureGroup', 'unitGroup', 'effectGroup', 'markerGroup', 'zoneGroup', 'crateGroup', 'projectileGroup', 'ghostGroup']) {
+      if (this[g]) this.clearGroup(this[g]);
+    }
+    this.terrainGroup = new THREE.Group();
+    this.featureGroup = new THREE.Group();
+    this.unitGroup = new THREE.Group();
+    this.effectGroup = new THREE.Group();
+    this.markerGroup = new THREE.Group();
+    this.zoneGroup = new THREE.Group();
+    this.crateGroup = new THREE.Group();
+    this.projectileGroup = new THREE.Group();
+    this.ghostGroup = new THREE.Group();
+    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup);
+
+    this.unitViews.clear();
+    this.ghosts.clear();
+    this.effectViews.clear();
+    this.rayViews.clear();
+    this.zoneViews.clear();
+    this.crateViews.clear();
+    this.projectileViews.clear();
+    this.featureViews.clear();
+    this.featureMeshes = [];
+
+    const map = this.map;
+    const size = map.size;
+    const segs = clamp(Math.round(size / 7), 64, 220);
+    const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const y = map.getHeightAt(x, z);
+      pos.setY(i, y);
+      col.set(map.colorAt(x, z));
+      const shade = 1.12 + ((Math.sin(x * 0.13) + Math.cos(z * 0.11)) * 0.06);
+      colors[i * 3] = Math.min(1, col.r * shade);
+      colors[i * 3 + 1] = Math.min(1, col.g * shade);
+      colors[i * 3 + 2] = Math.min(1, col.b * shade);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.02 });
+    this.terrain = new THREE.Mesh(geo, mat);
+    this.terrain.receiveShadow = true;
+    this.terrainGroup.add(this.terrain);
+
+    const waterGeo = new THREE.PlaneGeometry(size, size, 1, 1);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(map.biomeDef.water), transparent: true, opacity: 0.6,
+      roughness: 0.62, metalness: 0.02, depthWrite: false
+    });
+    this.water = new THREE.Mesh(waterGeo, waterMat);
+    this.water.position.y = map.waterLevel + 0.05;
+    this.terrainGroup.add(this.water);
+
+    this.buildFeatures();
+    this.buildAtmosphere();
+
+    const b = map.biomeDef;
+    this.scene.background = new THREE.Color(b.sky);
+    this.scene.fog = new THREE.Fog(new THREE.Color(b.fog), size * 0.9, size * 2.5);
+  }
+
+  buildFeatures() {
+    const kinds = {};
+    for (const f of this.map.features) {
+      if (f.destroyed) continue;
+      if (!kinds[f.kind]) kinds[f.kind] = [];
+      kinds[f.kind].push(f);
+    }
+    for (const [kind, list] of Object.entries(kinds)) {
+      const geo = this.geometryFor(kind);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.03 });
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      list.forEach((f, i) => {
+        const color = new THREE.Color(f.color || this.defaultFeatureColor(kind));
+        mesh.setColorAt(i, color);
+        mesh.setMatrixAt(i, this.featureMatrix(f));
+        this.featureViews.set(f.id, { mesh, index: i, f, hidden: false });
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
+      this.featureMeshes.push(mesh);
+      this.featureGroup.add(mesh);
+    }
+  }
+
+  geometryFor(kind) {
+    if (kind === 'rock') return new THREE.DodecahedronGeometry(0.62, 0);
+    if (kind === 'sandbag') {
+      const g = new THREE.BoxGeometry(1, 1, 1);
+      return g;
+    }
+    return new THREE.BoxGeometry(1, 1, 1);
+  }
+
+  defaultFeatureColor(kind) {
+    const b = this.map.biomeDef;
+    switch (kind) {
+      case 'wall': return '#8c8678';
+      case 'tower': return '#77716a';
+      case 'container': return '#5b6470';
+      case 'sandbag': return '#8d7d5c';
+      case 'rubble': return '#6b665e';
+      case 'rock': return b.rock;
+      case 'bridge': return '#8a8377';
+      default: return b.rock;
+    }
+  }
+
+  featureMatrix(f) {
+    const ground = f.kind === 'bridge' ? (f.deck || this.map.waterLevel + 0.75) : this.map.getHeightAt(f.x, f.z);
+    const y = f.kind === 'bridge' ? ground - f.h / 2 : ground + f.h / 2;
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, f.rot || 0, 0));
+    const s = new THREE.Vector3(f.w, f.h, f.d);
+    const p = new THREE.Vector3(f.x, y, f.z);
+    return new THREE.Matrix4().compose(p, q, s);
+  }
+
+  buildAtmosphere() {
+    const env = this.world.session?.environment || {};
+    const storm = env.sandstorm || 0;
+    if (storm > 0.05) {
+      const n = 2200;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = (Math.random() - 0.5) * this.map.size;
+        arr[i * 3 + 1] = Math.random() * 55 + 2;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * this.map.size;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const m = new THREE.PointsMaterial({ color: 0xd9b06a, size: 0.65, transparent: true, opacity: 0.55, depthWrite: false });
+      this.sand = new THREE.Points(g, m);
+      this.terrainGroup.add(this.sand);
+    }
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.orbit.enabled = mode === '3d';
+    if (mode === '3d') {
+      this.orbit.setTarget(this.rts.target.x, this.rts.target.z);
+    }
+    if (mode === 'rts' && this.directUnit) this.directUnit = null;
+  }
+
+  setDirectUnit(entity) {
+    this.directUnit = entity;
+    this.mode = entity ? 'direct' : 'rts';
+    this.orbit.enabled = false;
+  }
+
+  setSelection(set) {
+    this.selection = set;
+  }
+
+  resize(w, h) {
+    this.webgl.setSize(w, h, false);
+    this.rts.resize(w, h);
+    this.orbitCamera.aspect = w / h;
+    this.orbitCamera.updateProjectionMatrix();
+    this.directCamera.aspect = w / h;
+    this.directCamera.updateProjectionMatrix();
+  }
+
+  getCamera() {
+    if (this.mode === 'direct') return this.directCamera;
+    if (this.mode === '3d') return this.orbitCamera;
+    return this.rts.camera;
+  }
+
+  updateDirectCamera(dt) {
+    if (!this.directUnit || !this.directUnit.alive) { this.directUnit = null; this.mode = 'rts'; return; }
+    const t = this.directUnit.get('transform');
+    if (!t) return;
+    const dist = 5.5, height = 2.5;
+    const fx = Math.sin(t.yaw), fz = Math.cos(t.yaw);
+    this.directCamera.position.set(t.x - fx * dist, t.y + height, t.z - fz * dist);
+    const lookY = t.y + 1.3 + Math.sin(this.directPitch) * 8;
+    this.directCamera.lookAt(t.x + fx * 8, lookY, t.z + fz * 8);
+  }
+
+  render(dt = 1 / 60) {
+    this.time += dt;
+    this.syncFeatures();
+    this.syncUnits();
+    this.syncZones();
+    this.syncCrates();
+    this.syncEffects();
+    this.syncRays();
+    this.syncProjectiles();
+    this.syncAtmosphere(dt);
+    if (this.mode === 'direct') this.updateDirectCamera(dt);
+    this.applyShake();
+    this.webgl.render(this.scene, this.getCamera());
+  }
+
+  applyShake() {
+    const cam = this.getCamera();
+    cam.position.sub(this.lastShake);
+    if (this.shake > 0.01) {
+      const p = this.shake * 0.8;
+      this.lastShake.set((Math.random() - 0.5) * p, (Math.random() - 0.5) * p, (Math.random() - 0.5) * p);
+      cam.position.add(this.lastShake);
+      this.shake = Math.max(0, this.shake - 0.06);
+    } else {
+      this.lastShake.set(0, 0, 0);
+    }
+  }
+
+  syncAtmosphere(dt) {
+    if (!this.sand) return;
+    const pos = this.sand.geometry.attributes.position;
+    const wind = this.world.session?.environment?.wind || 8;
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i) + wind * dt * 1.6;
+      let z = pos.getZ(i) + wind * dt * 0.4;
+      const half = this.map.size / 2;
+      if (x > half) x -= this.map.size;
+      if (z > half) z -= this.map.size;
+      pos.setX(i, x); pos.setZ(i, z);
+    }
+    pos.needsUpdate = true;
+  }
+
+  syncFeatures() {
+    if (this.time - this._lastFeatureSync < 0.4) return;
+    this._lastFeatureSync = this.time;
+    for (const [id, v] of this.featureViews) {
+      const f = v.f;
+      if (f.destroyed && !v.hidden) {
+        const m = this.featureMatrix(f);
+        m.scale(new THREE.Vector3(0.001, 0.001, 0.001));
+        v.mesh.setMatrixAt(v.index, m);
+        v.mesh.instanceMatrix.needsUpdate = true;
+        v.hidden = true;
+      }
+    }
+  }
+
+  createUnitView(e) {
+    const def = e.get('unit').def;
+    const team = e.get('team');
+    const size = def.size || 1;
+    const isPlayer = team.faction === 'player';
+    const color = new THREE.Color(def.color || (isPlayer ? '#7fd4ff' : '#d06a5a'));
+    const group = new THREE.Group();
+    const model = new THREE.Group();
+    group.add(model);
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.25 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.55), roughness: 0.7, metalness: 0.35 });
+    const headMat = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.22), roughness: 0.5, metalness: 0.2 });
+
+    let body;
+    if (def.kind === 'robot') {
+      body = new THREE.Mesh(new THREE.BoxGeometry(0.72 * size, 1.0 * size, 0.58 * size), bodyMat);
+    } else {
+      body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34 * size, 0.78 * size, 4, 10), bodyMat);
+    }
+    body.position.y = 1.0 * size;
+    model.add(body);
+
+    const head = new THREE.Mesh(
+      def.kind === 'robot' ? new THREE.BoxGeometry(0.4 * size, 0.32 * size, 0.4 * size) : new THREE.SphereGeometry(0.25 * size, 12, 9),
+      headMat
+    );
+    head.position.y = 1.66 * size;
+    model.add(head);
+
+    const visorColor = isPlayer ? 0x8ff4ff : 0xff6a5a;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34 * size, 0.07 * size, 0.05 * size), new THREE.MeshBasicMaterial({ color: visorColor }));
+    visor.position.set(0, 1.66 * size, 0.23 * size);
+    model.add(visor);
+
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16 * size, 0.72 * size, 0.18 * size), darkMat);
+    const legR = legL.clone();
+    legL.position.set(-0.17 * size, 0.4 * size, 0);
+    legR.position.set(0.17 * size, 0.4 * size, 0);
+    model.add(legL, legR);
+
+    const armMat = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.8), roughness: 0.65, metalness: 0.25 });
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.13 * size, 0.5 * size, 0.13 * size), armMat);
+    const armR = armL.clone();
+    armL.position.set(-0.43 * size, 1.02 * size, 0.05);
+    armR.position.set(0.43 * size, 1.02 * size, 0.05);
+    model.add(armL, armR);
+
+    const weapon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1 * size, 0.1 * size, 0.8 * size),
+      new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.6 })
+    );
+    weapon.position.set(0.32 * size, 1.08 * size, 0.34 * size);
+    model.add(weapon);
+
+    if (def.flight) {
+      const wingMat = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.35), roughness: 0.5, transparent: true, opacity: 0.85 });
+      const wingL = new THREE.Mesh(new THREE.BoxGeometry(1.1 * size, 0.05, 0.34 * size), wingMat);
+      const wingR = wingL.clone();
+      wingL.position.set(-0.75 * size, 1.25 * size, -0.1);
+      wingR.position.set(0.75 * size, 1.25 * size, -0.1);
+      wingL.rotation.z = 0.2; wingR.rotation.z = -0.2;
+      model.add(wingL, wingR);
+    }
+    if (def.role === 'radio') {
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3 * size, 0.55 * size, 0.2 * size), new THREE.MeshStandardMaterial({ color: 0x6b3fa0, roughness: 0.5 }));
+      pack.position.set(0, 1.18 * size, -0.38 * size);
+      model.add(pack);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8 * size, 5), new THREE.MeshBasicMaterial({ color: 0xb98cff }));
+      antenna.position.set(0.12 * size, 1.8 * size, -0.4 * size);
+      model.add(antenna);
+    }
+    if (def.role === 'laser') {
+      armR.material = new THREE.MeshStandardMaterial({ color: 0x3dff7a, emissive: 0x1a7a3a, emissiveIntensity: 0.8, roughness: 0.3 });
+    }
+
+    const selGeo = new THREE.RingGeometry(0.95 * size, 1.12 * size, 28);
+    selGeo.rotateX(-Math.PI / 2);
+    const selMat = new THREE.MeshBasicMaterial({ color: isPlayer ? 0x7dffb0 : 0xff6a6a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(selGeo, selMat);
+    ring.position.y = 0.06;
+    ring.visible = false;
+    group.add(ring);
+
+    const hoverGeo = new THREE.RingGeometry(1.18 * size, 1.28 * size, 28);
+    hoverGeo.rotateX(-Math.PI / 2);
+    const hover = new THREE.Mesh(hoverGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+    hover.position.y = 0.05;
+    hover.visible = false;
+    group.add(hover);
+
+    const bar = this.createHealthBar();
+    bar.position.y = 2.45 * size;
+    group.add(bar);
+
+    let squadMarker = null;
+    if (isPlayer) {
+      squadMarker = this.createTextSprite(team.squadId, team.faction === 'player' ? '#9fe3ff' : '#ffb0a0', 0.55);
+      squadMarker.position.set(-0.7, 2.45 * size, 0);
+      group.add(squadMarker);
+    }
+
+    group.userData = { entity: e, model, body, head, legL, legR, armL, armR, weapon, ring, hover, bar, squadMarker, baseY: 0, downed: false, size, isPlayer };
+    return group;
+  }
+
+  createHealthBar() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96; canvas.height = 20;
+    const ctx = canvas.getContext('2d');
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.1, 0.44, 1);
+    sprite.userData = { canvas, ctx, tex, lastHp: -1, lastBlood: -1, lastDown: false };
+    return sprite;
+  }
+
+  createTextSprite(text, color = '#ffffff', scale = 0.6) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    ctx.font = 'bold 22px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.fillText(text, 32, 17);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+    const s = new THREE.Sprite(mat);
+    s.scale.set(scale * 2, scale, 1);
+    s.userData = { canvas, ctx, tex, text, color };
+    return s;
+  }
+
+  updateHealthBar(sprite, e) {
+    const ud = sprite.userData;
+    const h = e.get('health');
+    if (!h) return;
+    const med = e.get('medical');
+    const hpRatio = clamp(h.total / Math.max(1, h.maxTotal), 0, 1);
+    const blood = med ? clamp(med.BL / Math.max(0.001, med.B), 0, 1.3) : -1;
+    if (Math.abs(ud.lastHp - hpRatio) < 0.005 && Math.abs(ud.lastBlood - blood) < 0.005 && ud.lastDown === h.downed) return;
+    ud.lastHp = hpRatio; ud.lastBlood = blood; ud.lastDown = h.downed;
+    const ctx = ud.ctx, w = ud.canvas.width, hgt = ud.canvas.height;
+    ctx.clearRect(0, 0, w, hgt);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 0, w, hgt);
+    ctx.fillStyle = hpRatio > 0.5 ? '#5ce07a' : hpRatio > 0.25 ? '#e0c04a' : '#e05a5a';
+    ctx.fillRect(1, 1, (w - 2) * hpRatio, 8);
+    if (blood >= 0) {
+      ctx.fillStyle = blood > 0.85 ? '#4aa0e0' : blood > 0.65 ? '#e0a04a' : '#e05a5a';
+      ctx.fillRect(1, 11, (w - 2) * Math.min(1, blood), 6);
+    } else {
+      ctx.fillStyle = '#666';
+      ctx.fillRect(1, 11, w - 2, 6);
+    }
+    if (h.downed) {
+      ctx.fillStyle = '#ff4a4a';
+      ctx.fillRect(1, 11, w - 2, 6);
+    }
+    ud.tex.needsUpdate = true;
+  }
+
+  syncUnits() {
+    const alive = new Set();
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const unit = e.get('unit');
+      const tr = e.get('transform');
+      if (!unit || !tr) continue;
+      const team = e.get('team');
+      const isPlayer = team?.faction === 'player';
+      const observed = this.isObserved(e);
+      const known = isPlayer || observed || this.world.know(e, this.world.time, 5);
+      if (!isPlayer && !known) {
+        this.hideUnitView(e);
+        this.updateGhost(e);
+        continue;
+      }
+      alive.add(e.id);
+      this.removeGhost(e.id);
+
+      let view = this.unitViews.get(e.id);
+      if (!view) {
+        view = this.createUnitView(e);
+        this.unitGroup.add(view);
+        this.unitViews.set(e.id, view);
+      }
+      const ud = view.userData;
+      view.visible = isPlayer || observed;
+      if (!isPlayer && !observed && known) {
+        // 最后已知位置：显示半透明幽灵而非实时位置
+        const k = this.world.playerKnowledge.get(e.id);
+        if (k) view.position.set(k.x, k.y || tr.y, k.z);
+      } else {
+        view.position.set(tr.x, tr.y, tr.z);
+      }
+      view.rotation.y = tr.yaw;
+      const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
+      const moving = speed > 0.35;
+      const t = this.time * (moving ? 8 + speed : 2);
+      if (moving && !ud.downed) {
+        ud.legL.rotation.x = Math.sin(t) * 0.55;
+        ud.legR.rotation.x = -Math.sin(t) * 0.55;
+        ud.body.position.y = 1.0 * ud.size + Math.abs(Math.sin(t)) * 0.04;
+      } else {
+        ud.legL.rotation.x *= 0.85;
+        ud.legR.rotation.x *= 0.85;
+        ud.body.position.y = 1.0 * ud.size;
+      }
+      const h = e.get('health');
+      const downed = !!h?.downed;
+      if (downed !== ud.downed) {
+        ud.downed = downed;
+        ud.model.rotation.z = downed ? Math.PI / 2 : 0;
+        ud.model.position.y = downed ? -0.55 : 0;
+      }
+      const ai = e.get('ai');
+      if (ai?.stance === 'crouch') ud.model.scale.y = 0.85;
+      else ud.model.scale.y = 1;
+      if (e.get('health')?.empStun > 0) view.visible = Math.floor(this.time * 10) % 2 === 0;
+
+      this.updateHealthBar(ud.bar, e);
+      ud.bar.visible = isPlayer || observed;
+      ud.ring.visible = this.selection.has(e);
+      ud.hover.visible = this.hovered === e;
+      if (ud.squadMarker) ud.squadMarker.visible = isPlayer;
+    }
+    for (const [id, view] of this.unitViews) {
+      if (!alive.has(id)) {
+        this.unitGroup.remove(view);
+        this.disposeObject(view);
+        this.unitViews.delete(id);
+      }
+    }
+    for (const [id] of this.ghosts) {
+      if (!this.world.entities.has(id)) this.removeGhost(id);
+    }
+  }
+
+  isObserved(e) {
+    if (!this.world.dataLine.length) return false;
+    for (let i = this.world.dataLine.length - 1; i >= 0; i--) {
+      const o = this.world.dataLine[i];
+      if (o.target === e.id && o.type === 'enemy' && o.sourceFaction === 'player') {
+        return this.world.time - o.timestamp < 1.2;
+      }
+    }
+    return false;
+  }
+
+  hideUnitView(e) {
+    const v = this.unitViews.get(e.id);
+    if (v) v.visible = false;
+  }
+
+  updateGhost(e) {
+    const k = this.world.playerKnowledge.get(e.id);
+    if (!k) return;
+    let g = this.ghosts.get(e.id);
+    if (!g) {
+      g = new THREE.Group();
+      const geo = new THREE.OctahedronGeometry(0.55, 0);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xff5a5a, transparent: true, opacity: 0.55, wireframe: true });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.y = 1.2;
+      g.add(m);
+      const label = this.createTextSprite('?', '#ff9a9a', 0.5);
+      label.position.y = 2.2;
+      g.add(label);
+      this.ghostGroup.add(g);
+      this.ghosts.set(e.id, g);
+    }
+    g.position.set(k.x, k.y || this.map.getHeightAt(k.x, k.z), k.z);
+    const age = clamp((this.world.time - k.time) / 5, 0, 1);
+    g.children[0].material.opacity = 0.65 * (1 - age * 0.6);
+  }
+
+  removeGhost(id) {
+    const g = this.ghosts.get(id);
+    if (!g) return;
+    this.ghostGroup.remove(g);
+    this.disposeObject(g);
+    this.ghosts.delete(id);
+  }
+
+  syncZones() {
+    const seen = new Set();
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const z = e.get('zone');
+      const tr = e.get('transform');
+      if (!z || !tr) continue;
+      seen.add(e.id);
+      let v = this.zoneViews.get(e.id);
+      if (!v) {
+        v = this.createZoneView(z, tr);
+        this.zoneGroup.add(v.group);
+        this.zoneViews.set(e.id, v);
+      }
+      const color = this.zoneColor(z);
+      v.ring.material.color.set(color);
+      v.disc.material.color.set(color);
+      v.ring.material.opacity = z.active ? 0.72 : 0.28;
+      v.disc.material.opacity = z.active ? 0.1 : 0.035;
+      v.ring.position.set(tr.x, tr.y + 0.14, tr.z);
+      v.disc.position.set(tr.x, tr.y + 0.08, tr.z);
+      const pulse = z.active ? 1 + Math.sin(this.time * 2.2) * 0.015 : 1;
+      v.ring.scale.setScalar(pulse);
+      v.label.position.set(tr.x, tr.y + 7.5, tr.z);
+      this.updateZoneLabel(v, z);
+    }
+    for (const [id, v] of this.zoneViews) {
+      if (!seen.has(id)) {
+        this.zoneGroup.remove(v.group);
+        this.disposeObject(v.group);
+        this.zoneViews.delete(id);
+      }
+    }
+  }
+
+  createZoneView(z, tr) {
+    const group = new THREE.Group();
+    const color = this.zoneColor(z);
+    const ringGeo = new THREE.RingGeometry(z.radius - 0.9, z.radius, 64);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+    const discGeo = new THREE.CircleGeometry(z.radius, 48);
+    discGeo.rotateX(-Math.PI / 2);
+    const disc = new THREE.Mesh(discGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+    const label = this.createTextSprite(z.label, '#ffffff', 0.9);
+    group.add(ring, disc, label);
+    return { group, ring, disc, label, lastText: '' };
+  }
+
+  zoneColor(z) {
+    if (z.kind === 'extraction') return z.active ? 0x6dff9a : 0x667788;
+    if (z.kind === 'recon') return 0x6ad4ff;
+    if (z.kind === 'control') return z.owner === 'player' ? 0x6dff9a : z.owner === 'enemy' ? 0xff5a5a : 0xffcf5a;
+    return 0x9aa0aa;
+  }
+
+  updateZoneLabel(v, z) {
+    let text = z.label || z.kind;
+    if (z.kind === 'control' && z.progress) text += ` ${Math.floor(z.progress)}s`;
+    if (z.kind === 'extraction' && z.progress > 0) text += ` ${(z.progress * 100).toFixed(0)}%`;
+    if (text === v.lastText) return;
+    v.lastText = text;
+    const s = this.createTextSprite(text, z.active ? '#eaffef' : '#aab0b8', 0.85);
+    v.group.remove(v.label);
+    this.disposeObject(v.label);
+    v.label = s;
+    v.group.add(s);
+  }
+
+  syncCrates() {
+    const seen = new Set();
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const loot = e.get('loot');
+      const tr = e.get('transform');
+      if (!loot || !tr) continue;
+      seen.add(e.id);
+      let v = this.crateViews.get(e.id);
+      if (!v) {
+        const group = new THREE.Group();
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.9), new THREE.MeshStandardMaterial({ color: 0x8a7048, roughness: 0.8, metalness: 0.2, emissive: 0x2a1e0a, emissiveIntensity: 0.5 }));
+        box.position.y = 0.45;
+        const ringGeo = new THREE.RingGeometry(0.8, 1.0, 24);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd06a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+        ring.position.y = 0.06;
+        const label = this.createTextSprite('补给', '#ffd98a', 0.55);
+        label.position.y = 1.8;
+        group.add(box, ring, label);
+        this.crateGroup.add(group);
+        v = { group, box, ring, label };
+        this.crateViews.set(e.id, v);
+      }
+      v.group.position.set(tr.x, tr.y, tr.z);
+      v.box.position.y = 0.45 + Math.sin(this.time * 2 + tr.x) * 0.06;
+      v.ring.rotation.y = this.time * 0.8;
+    }
+    for (const [id, v] of this.crateViews) {
+      if (!seen.has(id)) {
+        this.crateGroup.remove(v.group);
+        this.disposeObject(v.group);
+        this.crateViews.delete(id);
+      }
+    }
+  }
+
+  syncEffects() {
+    const seen = new Set();
+    for (const e of this.world.effects) {
+      seen.add(e.id);
+      let v = this.effectViews.get(e.id);
+      if (!v) {
+        v = this.createEffectView(e);
+        if (!v) continue;
+        this.effectGroup.add(v.mesh);
+        if (v.light) this.effectGroup.add(v.light);
+        this.effectViews.set(e.id, v);
+      }
+      const t = clamp((e.t || 0) / Math.max(0.001, (e.t || 0) + e.life), 0, 1);
+      if (e.kind === 'explosion') {
+        const s = (e.radius || 8) * (0.25 + t * 0.9);
+        v.mesh.scale.setScalar(s);
+        v.mesh.material.opacity = Math.max(0, 0.7 * (1 - t));
+        if (v.light) v.light.intensity = Math.max(0, (e.radius || 8) * 0.35 * (1 - t));
+      } else if (e.kind === 'muzzle') {
+        v.mesh.scale.setScalar(0.4 + t * 0.6);
+        v.mesh.material.opacity = 1 - t;
+      } else if (e.kind === 'blood') {
+        v.mesh.scale.setScalar(0.3 + t * 0.8);
+        v.mesh.material.opacity = 1 - t;
+      } else if (e.kind === 'impact') {
+        v.mesh.scale.setScalar(0.15 + t * 0.45);
+        v.mesh.material.opacity = 1 - t;
+      } else if (e.kind === 'fire') {
+        v.mesh.scale.setScalar(1 + t * 0.3);
+        v.mesh.material.opacity = 0.45 * (1 - t);
+      }
+    }
+    for (const [id, v] of this.effectViews) {
+      if (!seen.has(id)) {
+        this.effectGroup.remove(v.mesh);
+        if (v.light) this.effectGroup.remove(v.light);
+        this.disposeObject(v.mesh);
+        this.effectViews.delete(id);
+      }
+    }
+  }
+
+  createEffectView(e) {
+    let mesh, light = null;
+    if (e.kind === 'explosion') {
+      mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: e.color || 0xffa04a, transparent: true, opacity: 0.65, depthWrite: false }));
+      mesh.position.set(e.x, e.y, e.z);
+      light = new THREE.PointLight(e.color || 0xffa04a, 20, 60, 2);
+      light.position.set(e.x, e.y + 2, e.z);
+    } else if (e.kind === 'fire') {
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(e.radius || 3, e.radius || 3, 1.2, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xff6a2a, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }));
+      mesh.position.set(e.x, e.y, e.z);
+    } else {
+      mesh = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), new THREE.MeshBasicMaterial({ color: e.color || 0xffd27a, transparent: true, opacity: 1, depthWrite: false }));
+      mesh.position.set(e.x, e.y, e.z);
+    }
+    return { mesh, light };
+  }
+
+  syncRays() {
+    const seen = new Set();
+    for (const r of this.world.activeRays) {
+      seen.add(r.id);
+      let v = this.rayViews.get(r.id);
+      if (!v) {
+        const geo = new THREE.CylinderGeometry(r.kind === 'laser' ? 0.06 : 0.035, r.kind === 'laser' ? 0.06 : 0.035, 1, 6);
+        geo.rotateX(Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({ color: r.color || 0x8fd8ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = 999;
+        this.effectGroup.add(mesh);
+        v = { mesh };
+        this.rayViews.set(r.id, v);
+      }
+      const dx = r.x2 - r.x1, dy = r.y2 - r.y1, dz = r.z2 - r.z1;
+      const len = Math.hypot(dx, dy, dz);
+      v.mesh.position.set(r.x1 + dx * 0.5, r.y1 + dy * 0.5, r.z1 + dz * 0.5);
+      v.mesh.scale.set(1, 1, Math.max(0.1, len));
+      const dir = new THREE.Vector3(dx, dy, dz);
+      if (dir.lengthSq() > 0.0001) {
+        dir.normalize();
+        v.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      }
+      const elapsed = (performance.now() - r.startMs) / r.durationMs;
+      v.mesh.material.opacity = Math.max(0, 1 - elapsed);
+    }
+    for (const [id, v] of this.rayViews) {
+      if (!seen.has(id)) {
+        this.effectGroup.remove(v.mesh);
+        this.disposeObject(v.mesh);
+        this.rayViews.delete(id);
+      }
+    }
+  }
+
+  syncProjectiles() {
+    const seen = new Set();
+    for (const p of this.world.projectiles) {
+      seen.add(p.id);
+      let v = this.projectileViews.get(p.id);
+      if (!v) {
+        const geo = p.kind === 'rocket' ? new THREE.CylinderGeometry(0.1, 0.14, 0.7, 6) : new THREE.SphereGeometry(0.18, 8, 6);
+        if (p.kind === 'rocket') geo.rotateX(Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({ color: p.color || 0xffcf6a });
+        const mesh = new THREE.Mesh(geo, mat);
+        this.projectileGroup.add(mesh);
+        v = { mesh };
+        this.projectileViews.set(p.id, v);
+      }
+      v.mesh.position.set(p.x, p.y, p.z);
+      if (p.kind === 'rocket') {
+        const dir = new THREE.Vector3(p.vx, p.vy, p.vz).normalize();
+        v.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      }
+    }
+    for (const [id, v] of this.projectileViews) {
+      if (!seen.has(id)) {
+        this.projectileGroup.remove(v.mesh);
+        this.disposeObject(v.mesh);
+        this.projectileViews.delete(id);
+      }
+    }
+  }
+
+  disposeObject(obj) {
+    obj.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+        else o.material.dispose();
+      }
+    });
+  }
+
+  worldToScreen(x, y, z) {
+    const cam = this.getCamera();
+    cam.updateMatrixWorld();
+    const v = new THREE.Vector3(x, y, z).project(cam);
+    return {
+      x: (v.x + 1) / 2 * this.canvas.clientWidth,
+      y: (-v.y + 1) / 2 * this.canvas.clientHeight,
+      visible: v.z > -1 && v.z < 1
+    };
+  }
+
+  screenToGround(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera({ x: nx, y: ny }, this.getCamera());
+    if (this.terrain) {
+      const hits = ray.intersectObject(this.terrain, false);
+      if (hits.length) {
+        const p = hits[0].point;
+        return { x: p.x, z: p.z, y: this.map.getHeightAt(p.x, p.z) };
+      }
+    }
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const p = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(plane, p)) return null;
+    return { x: p.x, z: p.z, y: this.map.getHeightAt(p.x, p.z) };
+  }
+
+  pickEntity(clientX, clientY, opts = {}) {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left, sy = clientY - rect.top;
+    let best = null, bestD = opts.threshold || 34;
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const unit = e.get('unit');
+      const tr = e.get('transform');
+      if (!unit || !tr) continue;
+      const isPlayer = e.get('team')?.faction === 'player';
+      if (!isPlayer && !opts.includeEnemies) continue;
+      if (!isPlayer && !this.world.know(e, this.world.time, 4)) continue;
+      const s = this.worldToScreen(tr.x, tr.y + 1.1, tr.z);
+      const d = Math.hypot(s.x - sx, s.y - sy);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
+  }
+
+  focusOn(x, z) {
+    this.rts.setTarget(x, z);
+    this.orbit.setTarget(x, z);
+  }
+}

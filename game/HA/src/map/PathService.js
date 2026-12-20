@@ -1,1 +1,198 @@
-// TODO
+class Heap {
+  constructor() { this.a = []; }
+  push(n) {
+    const a = this.a; a.push(n); let i = a.length - 1;
+    while (i > 0) { const p = (i - 1) >> 1; if (a[p].f <= a[i].f) break; [a[p], a[i]] = [a[i], a[p]]; i = p; }
+  }
+  pop() {
+    const a = this.a; const top = a[0]; const last = a.pop();
+    if (a.length && last) {
+      a[0] = last; let i = 0;
+      while (true) {
+        const l = i * 2 + 1, r = l + 1; let m = i;
+        if (l < a.length && a[l].f < a[m].f) m = l;
+        if (r < a.length && a[r].f < a[m].f) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]]; i = m;
+      }
+    }
+    return top;
+  }
+  get size() { return this.a.length; }
+}
+
+export class PathService {
+  constructor(map, cellSize = 4) {
+    this.map = map;
+    this.cellSize = cellSize;
+    this.n = Math.ceil(map.size / cellSize);
+    this.grid = null;
+    this.dirty = true;
+  }
+
+  build() {
+    const n = this.n, cs = this.cellSize, half = this.map.half;
+    const grid = new Uint8Array(n * n);
+    for (let gz = 0; gz < n; gz++) {
+      for (let gx = 0; gx < n; gx++) {
+        const x = -half + (gx + 0.5) * cs;
+        const z = -half + (gz + 0.5) * cs;
+        let blocked = this.map.isBlocked(x, z) ? 1 : 0;
+        if (!blocked) {
+          const slope = this.map.slopeAt(x, z);
+          if (slope > 1.1) blocked = 1;
+        }
+        grid[gz * n + gx] = blocked;
+      }
+    }
+    this.grid = grid;
+    this.dirty = false;
+  }
+
+  invalidate() { this.dirty = true; }
+
+  /** 建筑被毁后只清理对应格子，避免整张网格重建。 */
+  removeFeature(feature) {
+    if (!this.grid) return;
+    const set = this.map.blocks.featureColumns.get(feature.id);
+    if (!set) return;
+    const n = this.n, cs = this.cellSize, half = this.map.half;
+    for (const key of set) {
+      const [sx, sz] = key.split(',');
+      const ix = parseInt(sx, 10), iz = parseInt(sz, 10);
+      const gx = Math.floor((ix + 0.5 + half) / cs);
+      const gz = Math.floor((iz + 0.5 + half) / cs);
+      if (gx >= 0 && gz >= 0 && gx < n && gz < n) this.grid[gz * n + gx] = 0;
+    }
+  }
+
+  cellOf(x, z) {
+    return {
+      gx: Math.max(0, Math.min(this.n - 1, Math.floor((x + this.map.half) / this.cellSize))),
+      gz: Math.max(0, Math.min(this.n - 1, Math.floor((z + this.map.half) / this.cellSize)))
+    };
+  }
+  worldOf(gx, gz) {
+    return {
+      x: -this.map.half + (gx + 0.5) * this.cellSize,
+      z: -this.map.half + (gz + 0.5) * this.cellSize
+    };
+  }
+  blocked(gx, gz) {
+    if (!this.grid) this.build();
+    if (gx < 0 || gz < 0 || gx >= this.n || gz >= this.n) return true;
+    return this.grid[gz * this.n + gx] === 1;
+  }
+  nearestFree(gx, gz, maxR = 6) {
+    if (!this.blocked(gx, gz)) return { gx, gz };
+    for (let r = 1; r <= maxR; r++) {
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        const nx = gx + dx, nz = gz + dz;
+        if (!this.blocked(nx, nz)) return { gx: nx, gz: nz };
+      }
+    }
+    return null;
+  }
+
+  findPath(start, goal, opts = {}) {
+    if (!start || !goal) return null;
+    if (opts.flight) {
+      return [{ x: goal.x, z: goal.z }];
+    }
+    if (!this.grid || this.dirty) this.build();
+    let s = this.cellOf(start.x, start.z);
+    let g = this.cellOf(goal.x, goal.z);
+    s = this.nearestFree(s.gx, s.gz, 4) || s;
+    g = this.nearestFree(g.gx, g.gz, 6) || g;
+    const n = this.n;
+    const startKey = s.gz * n + s.gx;
+    const goalKey = g.gz * n + g.gx;
+    if (startKey === goalKey) return [{ x: goal.x, z: goal.z }];
+
+    const open = new Heap();
+    const gScore = new Map([[startKey, 0]]);
+    const came = new Map();
+    const closed = new Set();
+    open.push({ k: startKey, gx: s.gx, gz: s.gz, f: 0 });
+    const maxNodes = opts.maxNodes || 8000;
+    let nodes = 0;
+    const dirs = [
+      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+      [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]
+    ];
+    while (open.size && nodes++ < maxNodes) {
+      const cur = open.pop();
+      if (closed.has(cur.k)) continue;
+      closed.add(cur.k);
+      if (cur.k === goalKey) {
+        const out = [];
+        let k = goalKey;
+        while (k !== undefined) {
+          const gx = k % n, gz = Math.floor(k / n);
+          out.push(this.worldOf(gx, gz));
+          k = came.get(k);
+        }
+        out.reverse();
+        out.push({ x: goal.x, z: goal.z });
+        return this.smooth(out);
+      }
+      for (const [dx, dz, baseCost] of dirs) {
+        const gx = cur.gx + dx, gz = cur.gz + dz;
+        if (this.blocked(gx, gz)) continue;
+        if (dx && dz && (this.blocked(cur.gx + dx, cur.gz) || this.blocked(cur.gx, cur.gz + dz))) continue;
+        const k = gz * n + gx;
+        if (closed.has(k)) continue;
+        const p = this.worldOf(gx, gz);
+        const slope = Math.abs(this.map.getHeightAt(p.x, p.z) -
+          this.map.getHeightAt(this.worldOf(cur.gx, cur.gz).x, this.worldOf(cur.gx, cur.gz).z));
+        const cost = baseCost * (1 + slope * 1.2) * (this.map.isWater(p.x, p.z) ? 1.7 : 1);
+        const ng = (gScore.get(cur.k) || 0) + cost;
+        if (ng < (gScore.get(k) ?? Infinity)) {
+          gScore.set(k, ng);
+          came.set(k, cur.k);
+          const h = Math.hypot(gx - g.gx, gz - g.gz);
+          open.push({ k, gx, gz, f: ng + h });
+        }
+      }
+    }
+    // 失败：退化为直线（移动系统会尝试滑动）
+    return [{ x: goal.x, z: goal.z }];
+  }
+
+  lineWalkable(x1, z1, x2, z2) {
+    const d = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.ceil(d / 1.5));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (this.map.isBlocked(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t)) return false;
+    }
+    return true;
+  }
+
+  smooth(path) {
+    if (!path || path.length <= 2) return path;
+    const out = [path[0]];
+    let i = 0;
+    while (i < path.length - 1) {
+      let j = path.length - 1;
+      for (; j > i + 1; j--) {
+        if (this.lineWalkable(path[i].x, path[i].z, path[j].x, path[j].z)) break;
+      }
+      out.push(path[j]);
+      i = j;
+    }
+    return out;
+  }
+
+  findNearbyOpen(x, z, radius = 8) {
+    for (let r = 0; r <= radius; r += 2) {
+      for (let a = 0; a < 12; a++) {
+        const ang = a / 12 * Math.PI * 2;
+        const nx = x + Math.cos(ang) * r, nz = z + Math.sin(ang) * r;
+        if (!this.map.isBlocked(nx, nz) && !this.map.isWater(nx, nz)) return { x: nx, z: nz };
+      }
+    }
+    return { x, z };
+  }
+}

@@ -1,0 +1,14 @@
+.screen .panel { backdrop-filter: blur(3px); }
+.screen .panel:hover { border-color: rgba(120, 220, 255, .38); }
+.screen-footer { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; }
+.objective-list { display: flex; flex-direction: column; gap: 8px; }
+.objective-list .obj { border-left: 2px solid var(--line); padding-left: 9px; }
+.objective-list .obj.done { border-left-color: var(--green); opacity: .75; }
+.objective-list .obj.done .label::after { content: " ✓"; color: var(--green); }
+.objective-list .label { font-size: 12px; }
+.objective-list .meta { font-size: 10px; color: var(--muted); margin-top: 3px; }
+.env-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 11px; color: var(--muted); }
+.env-grid b { color: var(--text); font-weight: normal; }
+.warning-box { border: 1px solid rgba(255, 196, 106, .35); background: rgba(255, 196, 106, .05); padding: 8px 10px; color: var(--amber); font-size: 11px; line-height: 1.6; }
+.danger-box { border: 1px solid rgba(255, 106, 106, .4); background: rgba(255, 106, 106, .05); padding: 8px 10px; color: var(--red); font-size: 11px; line-height: 1.6; }
+.empty-note { color: var(--muted); font-size: 12px; padding: 18px 4px; }

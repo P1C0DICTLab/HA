@@ -1,1 +1,65 @@
-{}
+{
+  "suppression": {
+    "decay": 0.22,
+    "nearMiss": 8,
+    "hit": 18,
+    "explosion": 40,
+    "threshold": 45,
+    "panicThreshold": 85,
+    "accuracyPenalty": 0.55,
+    "moralePenalty": 0.35
+  },
+  "cover": {
+    "searchRadius": 24,
+    "searchAngles": 16,
+    "samples": 3,
+    "minQuality": 0.15,
+    "enemyLosWeight": 2.4,
+    "distanceWeight": 0.035,
+    "preferFewEnemies": true,
+    "moveWhileFiring": true
+  },
+  "morale": {
+    "base": 70,
+    "casualty": -18,
+    "wounded": -8,
+    "suppressed": -0.5,
+    "leaderAura": 0.15,
+    "victory": 12,
+    "recover": 0.35,
+    "breakThreshold": 22,
+    "rallyThreshold": 45
+  },
+  "ranges": {
+    "tooCloseFactor": 0.35,
+    "retreatAmmoRatio": 0.0,
+    "backupAmmoRatio": 0.15,
+    "coverSprintDistance": 35
+  },
+  "artillery": {
+    "cooldown": 120,
+    "delay": 8,
+    "shells": 4,
+    "spread": 18,
+    "damage": 3000,
+    "R": -30,
+    "radius": 14,
+    "minRange": 80,
+    "maxRange": 900,
+    "threatRatio": 1.6
+  },
+  "enemy": {
+    "detectionMultiplier": 0.9,
+    "aggression": 0.8,
+    "hearingRadius": 260,
+    "waveInterval": 55,
+    "waveGrowth": 0.05
+  },
+  "xp": {
+    "kill": 1.0,
+    "assist": 0.35,
+    "objective": 40,
+    "extract": 30,
+    "rankThresholds": [0, 100, 260, 520, 900, 1450]
+  }
+}

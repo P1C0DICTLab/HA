@@ -1,0 +1,257 @@
+import { clamp, dist2 } from '../../core/math.js';
+import { awardXP } from '../Damage.js';
+import { spawnEnemy } from '../EntityFactory.js';
+import { completeObjective } from '../../campaign/MissionBuilder.js';
+
+export function missionUpdate(world, dt) {
+  const s = world.session;
+  if (!s || s.status !== 'active') return;
+  s.elapsed += dt;
+  updateEnvironment(world, s, dt);
+  updateObjectives(world, s, dt);
+  updateLoot(world, s, dt);
+  updateExtraction(world, s, dt);
+  updateWaves(world, s, dt);
+  checkEnd(world, s);
+}
+
+function updateEnvironment(world, s, dt) {
+  const env = s.environment;
+  if (env.oxygen < 0.35) {
+    for (const e of world.queryTeam('player')) {
+      const h = e.get('health');
+      const med = e.get('medical');
+      const ai = e.get('ai');
+      if (!h || !med || !ai) continue;
+      if (h.armor?.sealed) continue;
+      med.stamina = clamp(med.stamina - 4 * dt, 0, 100);
+      if (med.stamina <= 0) {
+        h.total = Math.max(0, h.total - (world.config.sim.environment.hypoxiaDamage || 1.8) * dt);
+        med.BL = Math.max(0, med.BL - 0.008 * dt);
+        if (!ai.hypoxiaNotified) {
+          ai.hypoxiaNotified = true;
+          world.notify(`${e.get('team').name} 缺氧：需要密封护甲`, 'bad');
+        }
+      }
+    }
+  }
+  if (env.temperature < -20) {
+    for (const e of world.queryTeam('player')) {
+      const med = e.get('medical');
+      if (med) med.stamina = clamp(med.stamina - 0.8 * dt, 0, 100);
+    }
+  }
+}
+
+function updateObjectives(world, s, dt) {
+  for (const obj of s.objectives) {
+    if (obj.done) continue;
+    if (obj.type === 'recon') {
+      const zone = world.get(obj.zoneId);
+      if (!zone) continue;
+      const z = zone.get('zone');
+      let inside = 0;
+      for (const e of world.queryTeam('player')) {
+        const h = e.get('health');
+        if (h?.downed) continue;
+        const t = e.get('transform');
+        if (t && dist2(t.x, t.z, zone.get('transform').x, zone.get('transform').z) <= z.radius) inside++;
+      }
+      if (inside > 0) {
+        obj.progress = 1;
+        z.owner = 'player';
+        completeObjective(world, obj);
+      }
+    } else if (obj.type === 'control') {
+      const zone = world.get(obj.zoneId);
+      if (!zone) continue;
+      const z = zone.get('zone');
+      let players = 0, enemies = 0;
+      for (const e of world.entities.values()) {
+        if (!e.alive) continue;
+        const h = e.get('health');
+        if (h?.downed) continue;
+        const t = e.get('transform');
+        const team = e.get('team');
+        if (!t || !team || team.squadId === 'zone' || team.squadId === 'loot') continue;
+        if (dist2(t.x, t.z, zone.get('transform').x, zone.get('transform').z) > z.radius) continue;
+        if (team.faction === 'player') players++;
+        else if (team.faction !== 'neutral') enemies++;
+      }
+      if (players > 0 && enemies === 0) {
+        obj.progress += dt;
+        z.owner = 'player';
+      } else {
+        obj.progress = Math.max(0, obj.progress - dt * 0.25);
+        if (enemies > 0) z.owner = 'enemy';
+      }
+      z.progress = obj.progress;
+      if (obj.progress >= (obj.seconds || 120)) completeObjective(world, obj);
+    } else if (obj.type === 'survive') {
+      obj.progress += dt;
+      if (obj.progress >= (obj.seconds || 120)) completeObjective(world, obj);
+    }
+  }
+}
+
+function updateLoot(world, s, dt) {
+  const radius = world.config.sim.loot.pickupRadius;
+  for (const id of s.crates) {
+    const crate = world.get(id);
+    if (!crate || !crate.alive) continue;
+    const loot = crate.get('loot');
+    if (!loot || loot.picked) continue;
+    const ct = crate.get('transform');
+    if (!ct) continue;
+    let picker = null;
+    for (const e of world.queryTeam('player')) {
+      const h = e.get('health');
+      if (h?.downed) continue;
+      const t = e.get('transform');
+      if (t && dist2(t.x, t.z, ct.x, ct.z) <= radius) { picker = e; break; }
+    }
+    if (!picker) continue;
+    loot.picked = true;
+    const inv = picker.get('inventory');
+    if (inv) {
+      inv.lootMoney = (inv.lootMoney || 0) + (loot.money || 0);
+      inv.lootItems = inv.lootItems || {};
+      for (const [k, n] of Object.entries(loot.items || {})) inv.lootItems[k] = (inv.lootItems[k] || 0) + n;
+    }
+    world.remove(crate.id);
+    world.eventBus.emit('lootPicked', { crate, entity: picker, loot });
+    world.notify(`${picker.get('team').name} 回收补给：+${loot.money || 0} 资金`, 'good');
+  }
+}
+
+function updateExtraction(world, s, dt) {
+  const allDone = s.objectives.every(o => o.done);
+  if (allDone && !s.extractionUnlocked) {
+    s.extractionUnlocked = true;
+    const z = world.get(s.extractionZoneId);
+    if (z) z.get('zone').active = true;
+    world.notify('所有目标完成：撤离点已激活', 'good');
+    world.eventBus.emit('extractionUnlocked', s.extractionPoint);
+  }
+  if (!s.extractionUnlocked) return;
+  const zone = world.get(s.extractionZoneId);
+  if (!zone) return;
+  const zt = zone.get('transform');
+  const z = zone.get('zone');
+  const inside = new Set();
+  for (const e of world.queryTeam('player')) {
+    const h = e.get('health');
+    if (h?.downed) continue;
+    const t = e.get('transform');
+    if (!t) continue;
+    if (dist2(t.x, t.z, zt.x, zt.z) > z.radius) {
+      s.extractionTimers.set(e.id, 0);
+      continue;
+    }
+    inside.add(e.id);
+    const timer = (s.extractionTimers.get(e.id) || 0) + dt;
+    s.extractionTimers.set(e.id, timer);
+    if (timer >= (s.extractionHold || 5)) extractUnit(world, s, e);
+  }
+  z.progress = inside.size ? Math.min(1, Math.max(...[...inside].map(id => (s.extractionTimers.get(id) || 0) / (s.extractionHold || 5)))) : 0;
+}
+
+function extractUnit(world, s, e) {
+  if (s.extractedIds.has(e.id)) return;
+  const ai = e.get('ai');
+  const h = e.get('health');
+  const inv = e.get('inventory');
+  const xpCfg = world.config.ai.xp;
+  awardXP(world, e, xpCfg.extract);
+  const hpRatio = h ? clamp(h.total / Math.max(1, h.maxTotal), 0, 1) : 1;
+  s.extracted.push({
+    id: e.id, rosterId: e.get('unit')?.rosterId, name: e.get('team')?.name,
+    type: e.get('unit')?.type, xp: ai?.xp || 0, rank: ai?.rank || 0, hpRatio,
+    lootMoney: inv?.lootMoney || 0, lootItems: inv?.lootItems || {}
+  });
+  s.extractedIds.add(e.id);
+  s.playerUnitIds.delete(e.id);
+  e.alive = false;
+  world.remove(e.id);
+  world.notify(`${e.get('team')?.name || '单位'} 已撤离`, 'good');
+  world.eventBus.emit('extracted', { entity: e, rosterId: e.get('unit')?.rosterId });
+}
+
+function updateWaves(world, s, dt) {
+  const wave = s.mission.enemies?.waves?.[0];
+  if (!wave) return;
+  if (s.elapsed < s.nextWaveAt) return;
+  const players = world.queryTeam('player');
+  if (!players.length) return;
+  const enemyCount = world.query(e => e.get('team')?.faction !== 'player' && e.get('unit')).length;
+  if (enemyCount >= 70) { s.nextWaveAt += 45; return; }
+  s.threat = Math.min(world.config.sim.threat.maxMultiplier, 1 + s.elapsed / 60 * world.config.sim.threat.growthPerMinute);
+  const count = Math.min(10, Math.ceil(wave.count * (1 + s.elapsed / 60 * (wave.growth || 0.1)) * s.threat));
+  const spots = s.map.enemySpots.filter(sp => {
+    const near = players.some(p => {
+      const t = p.get('transform');
+      return t && dist2(t.x, t.z, sp.x, sp.z) < 220;
+    });
+    return !near;
+  });
+  for (let i = 0; i < count; i++) {
+    const sp = spots[(s.waveIndex * 7 + i) % Math.max(1, spots.length)] || { x: 0, z: 0 };
+    const type = wave.types[(i + s.waveIndex) % wave.types.length];
+    const e = spawnEnemy(world, type, sp.x + world.rng.range(-8, 8), sp.z + world.rng.range(-8, 8), 'E-WAVE-' + (s.waveIndex % 3));
+    e.get('ai').home = { x: sp.x, z: sp.z };
+    e.get('ai').investigate = { x: players[0].get('transform').x, z: players[0].get('transform').z, until: world.time + 25 };
+  }
+  s.waveIndex++;
+  s.nextWaveAt = s.elapsed + (wave.interval || 85);
+  world.notify(`敌军增援抵达：${count} 个目标`, 'warn');
+  world.eventBus.emit('wave', { count, index: s.waveIndex });
+}
+
+function checkEnd(world, s) {
+  const alive = world.queryTeam('player');
+  const allDone = s.objectives.every(o => o.done);
+  if (alive.length === 0) {
+    if (allDone && s.extracted.length > 0) finishMission(world, s, true, '任务完成，全员撤离');
+    else finishMission(world, s, false, allDone ? '全员阵亡' : '任务未完成且全员阵亡');
+    return;
+  }
+  if (allDone && s.extractionUnlocked && alive.length === 0 && s.extracted.length > 0) {
+    finishMission(world, s, true, '任务完成');
+    return;
+  }
+  if (s.elapsed > 3600) finishMission(world, s, false, '任务超时');
+}
+
+export function finishMission(world, s, success, reason) {
+  if (s.status !== 'active') return;
+  s.status = 'ended';
+  const econ = world.config.economy;
+  const lootItems = {};
+  let lootMoney = 0;
+  for (const u of s.extracted) {
+    lootMoney += u.lootMoney || 0;
+    for (const [k, n] of Object.entries(u.lootItems || {})) lootItems[k] = (lootItems[k] || 0) + n;
+  }
+  let lootValue = 0;
+  for (const [k, n] of Object.entries(lootItems)) lootValue += (econ.lootItems[k]?.price || 0) * n;
+  const base = success ? (s.mission.reward?.money || 0) : 0;
+  const extractionBonus = (econ.extractionBonus || 0) * s.extracted.length;
+  const money = base + extractionBonus + lootMoney + lootValue;
+  const result = {
+    success, reason,
+    missionId: s.mission.id, missionName: s.mission.name,
+    money, baseReward: base, lootMoney, lootValue, lootItems,
+    extractionBonus,
+    extracted: s.extracted.map(u => ({ ...u, xp: u.xp, rank: u.rank, hpRatio: u.hpRatio })),
+    deadRosterIds: s.deadRosterIds.slice(),
+    kills: s.kills,
+    killsByType: { ...s.killsByType },
+    time: s.elapsed,
+    objectives: s.objectives.map(o => ({ ...o })),
+    unlock: success ? (s.mission.reward?.unlock || []) : [],
+    remaining: world.queryTeam('player').map(e => e.get('team').name)
+  };
+  s.result = result;
+  world.notify(success ? '任务成功' : '任务失败', success ? 'good' : 'bad');
+  world.eventBus.emit('missionEnd', result);
+}
