@@ -34,6 +34,8 @@ export class Hud {
     this.world.eventBus.on('notify', this._toastHandler);
     this.world.eventBus.on('bark', (b) => this.addBark(b));
     this.bind();
+    this.bindPanels();
+    this.restoreLayout();
     this.update(true);
   }
 
@@ -48,7 +50,20 @@ export class Hud {
         <div class="hud-obj" id="hud-objs"></div>
         <div class="hud-clock"><span id="hud-time">0:00</span><small id="hud-threat">威胁 1.0</small></div>
       </div>
-      <div class="squad-panel" id="squad-panel"></div>
+      <div class="mission-overview" id="mission-overview">
+        <div class="hud-panel-head" data-drag="mission">
+          <span class="panel-glyph">◈</span><span class="panel-title-text">任务概况</span>
+          <button class="panel-toggle" data-collapse="mission" title="展开 / 收起">−</button>
+        </div>
+        <div class="mo-body" id="mission-overview-body"></div>
+      </div>
+      <div class="squad-panel" id="squad-panel">
+        <div class="hud-panel-head" data-drag="squad">
+          <span class="panel-glyph">▤</span><span class="panel-title-text">小队成员</span>
+          <button class="panel-toggle" data-collapse="squad" title="展开 / 收起">−</button>
+        </div>
+        <div class="squad-body" id="squad-body"></div>
+      </div>
       <div class="unit-panel" id="unit-panel"></div>
       <div class="hud-loot" id="hud-loot"></div>
       <div class="command-bar">
@@ -74,7 +89,7 @@ export class Hud {
         </div>
         <div class="group">
           <button data-cmd="direct">接管单位 <b>V</b></button>
-          <button data-cmd="selectall">全选 <b>Ctrl+A</b></button>
+          <button data-cmd="selectall">全选 <b>Q</b></button>
           <button data-cmd="view">视角 <b>B</b></button>
           <button data-cmd="pause">暂停 <b>P</b></button>
         </div>
@@ -83,7 +98,7 @@ export class Hud {
         <canvas id="minimap"></canvas>
         <div class="mm-label"><span>战术地图</span><span id="mm-count"></span></div>
       </div>
-      <div class="hud-hint" id="hud-hint">左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · B 切换视角 · V 接管</div>
+      <div class="hud-hint" id="hud-hint">左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · Q/Ctrl+A 全选 · B 切换视角 · V 接管</div>
     `;
   }
 
@@ -180,6 +195,7 @@ export class Hud {
       this.updateSquadPanel();
       this.updateUnitPanel();
       this.updateLoot();
+      this.updateMissionOverview();
       this.minimap.render(true);
     } else {
       this.minimap.render();
@@ -209,7 +225,7 @@ export class Hud {
   }
 
   updateSquadPanel() {
-    const panel = this.root.querySelector('#squad-panel');
+    const panel = this.root.querySelector('#squad-body');
     if (!panel || this._squadHover) return;
     const playerUnits = this.world.queryTeam('player');
     const squads = this.session.deployment?.squads?.map(s => s.id) || ['A'];
@@ -248,6 +264,8 @@ export class Hud {
       }
     }
     panel.innerHTML = html;
+    const title = this.root.querySelector('#squad-panel .panel-title-text');
+    if (title) title.textContent = `小队成员 · ${playerUnits.length}`;
     const count = this.root.querySelector('#mm-count');
     if (count) count.textContent = `${playerUnits.length} 人 · ${this.world.aliveEnemies().length} 敌`;
   }
@@ -425,7 +443,149 @@ export class Hud {
     }
   }
 
+  bindPanels() {
+    this.root.querySelectorAll('[data-collapse]').forEach(btn => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const key = btn.dataset.collapse;
+        const panel = key === 'mission' ? this.root.querySelector('#mission-overview') : this.root.querySelector('#squad-panel');
+        if (!panel) return;
+        panel.classList.toggle('collapsed');
+        btn.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+        this.saveLayout();
+      };
+    });
+    this.root.querySelectorAll('[data-drag]').forEach(handle => {
+      const panel = handle.closest('.mission-overview, .squad-panel');
+      if (panel) this.makeDraggable(panel, handle);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => {
+        clearTimeout(this._layoutTimer);
+        this._layoutTimer = setTimeout(() => this.saveLayout(), 250);
+      });
+      for (const el of this.root.querySelectorAll('.mission-overview, .squad-panel')) this._ro.observe(el);
+    }
+  }
+
+  layoutKey() { return 'ha_hud_layout_v1'; }
+
+  restoreLayout() {
+    let data = null;
+    try { data = JSON.parse(localStorage.getItem(this.layoutKey()) || 'null'); } catch {}
+    if (!data) return;
+    for (const key of ['mission', 'squad']) {
+      const panel = this.root.querySelector(key === 'mission' ? '#mission-overview' : '#squad-panel');
+      const l = data[key];
+      if (!panel || !l) continue;
+      if (Number.isFinite(l.left)) panel.style.left = l.left + 'px';
+      if (Number.isFinite(l.top)) panel.style.top = l.top + 'px';
+      if (Number.isFinite(l.width) && l.width > 120) panel.style.width = l.width + 'px';
+      if (Number.isFinite(l.height) && l.height > 60) panel.style.height = l.height + 'px';
+      if (l.collapsed) {
+        panel.classList.add('collapsed');
+        const btn = panel.querySelector('[data-collapse]');
+        if (btn) btn.textContent = '+';
+      }
+    }
+  }
+
+  saveLayout() {
+    const data = {};
+    for (const [key, sel] of [['mission', '#mission-overview'], ['squad', '#squad-panel']]) {
+      const el = this.root.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      data[key] = {
+        left: Math.round(r.left), top: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height),
+        collapsed: el.classList.contains('collapsed')
+      };
+    }
+    try { localStorage.setItem(this.layoutKey(), JSON.stringify(data)); } catch {}
+  }
+
+  makeDraggable(panel, handle) {
+    handle.style.cursor = 'grab';
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.target.closest('button')) return;
+      ev.preventDefault();
+      const rect = panel.getBoundingClientRect();
+      const sx = ev.clientX, sy = ev.clientY;
+      const left = rect.left, top = rect.top;
+      let moved = false;
+      panel.classList.add('dragging');
+      handle.style.cursor = 'grabbing';
+      const move = (e) => {
+        if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 4) moved = true;
+        const nx = Math.max(0, Math.min(innerWidth - 90, left + e.clientX - sx));
+        const ny = Math.max(0, Math.min(innerHeight - 44, top + e.clientY - sy));
+        panel.style.left = nx + 'px';
+        panel.style.top = ny + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        panel.classList.remove('dragging');
+        handle.style.cursor = 'grab';
+        // 收起后只剩图标，点击图标即可重新展开。
+        if (!moved && panel.classList.contains('collapsed')) {
+          panel.classList.remove('collapsed');
+          const btn = panel.querySelector('[data-collapse]');
+          if (btn) btn.textContent = '−';
+        }
+        this.saveLayout();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+  }
+
+  updateMissionOverview() {
+    const body = this.root.querySelector('#mission-overview-body');
+    if (!body) return;
+    const s = this.session;
+    const players = this.world.queryTeam('player');
+    const enemies = this.world.aliveEnemies();
+    const rows = (s.objectives || []).map(o => {
+      let meta = '';
+      let ratio = o.done ? 1 : 0;
+      if (o.type === 'loot' || o.type === 'eliminate') {
+        ratio = o.count ? Math.min(1, o.progress / o.count) : 0;
+        meta = `${o.progress}/${o.count}`;
+      } else if (o.type === 'control' || o.type === 'survive') {
+        ratio = o.seconds ? Math.min(1, o.progress / o.seconds) : 0;
+        meta = `${Math.floor(o.progress)}/${o.seconds}s`;
+      }
+      return `<div class="mo-obj ${o.done ? 'done' : ''}">
+        <div class="row between tiny"><span>${o.done ? '✓ ' : ''}${escAttr(o.label)}</span><span>${meta}</span></div>
+        <div class="mo-bar"><i style="width:${Math.round(ratio * 100)}%"></i></div>
+      </div>`;
+    }).join('');
+    const link = players.length
+      ? players.map(e => {
+          const sid = e.get('team').squadId;
+          return this.world.squadHasLink(sid) ? `小队 ${sid} 链路正常` : `小队 ${sid} 失联`;
+        }).filter((v, i, a) => a.indexOf(v) === i).join(' · ')
+      : '无地面单位';
+    body.innerHTML = `
+      <div class="mo-line"><span>行动时间</span><b>${Math.floor(s.elapsed / 60)}:${String(Math.floor(s.elapsed % 60)).padStart(2, '0')}</b></div>
+      <div class="mo-line"><span>威胁等级</span><b>${s.threat.toFixed(2)}</b></div>
+      <div class="mo-line"><span>敌军 / 预备</span><b>${enemies.length} / ${s.reserve?.length || 0}</b></div>
+      <div class="mo-line"><span>撤离窗口</span><b class="${s.extractionUnlocked ? 'green' : 'muted'}">${s.extractionUnlocked ? '已激活' : '未激活'}</b></div>
+      <div class="mo-line"><span>通讯</span><b class="tiny">${escAttr(link)}</b></div>
+      <div class="mo-sep"></div>
+      <div class="tiny muted" style="margin-bottom:4px">目标进度</div>
+      ${rows || '<div class="tiny muted">无目标</div>'}
+      <div class="mo-sep"></div>
+      <div class="tiny muted">左键选择 · 右键移动/攻击 · Q/Ctrl+A 全选 · V 接管 · B 视角</div>`;
+  }
+
   destroy() {
+    this._ro?.disconnect();
+    clearTimeout(this._layoutTimer);
     this.world.eventBus.off('notify', this._toastHandler);
     this.root.classList.add('hidden');
     this.root.innerHTML = '';

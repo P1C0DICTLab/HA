@@ -17,8 +17,9 @@ import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp } from '../core/math.js';
 import { keybindsFor } from './Keybinds.js';
+import { AudioManager } from '../audio/AudioManager.js';
 
-const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'about'];
+const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
 
 export class App {
   constructor() {
@@ -46,6 +47,8 @@ export class App {
     this.debug = false;
     this._fps = [];
     this._lastFrame = performance.now();
+    this._qualityAt = 0;
+    this._qualityCooldown = 0;
     this._handlersBound = false;
   }
 
@@ -58,6 +61,7 @@ export class App {
     }
     this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null);
     this.keybinds = keybindsFor(this.campaign.state.settings);
+    this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
     this.ui = new UI(this);
     this.ui.showMainMenu();
     this.bindGlobal();
@@ -102,6 +106,7 @@ export class App {
     this.world.session.deploymentCost = cost;
     this.selected = new Set(this.world.queryTeam('player'));
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
+    this.applyQualityPreference();
     this.view.showVision = this.campaign.state.settings?.showVision === true;
     this.view.setSelection(this.selected);
     this.hud = new Hud(this);
@@ -115,6 +120,7 @@ export class App {
     this.loop.onTick = (dt) => this.tick(dt);
     this.loop.onRender = () => this.render();
     this.loop.start();
+    this.audio?.playMusic('mission');
     this.ui.toast(`任务开始：${mission.name}`, 'good');
     this.updateHint();
   }
@@ -135,10 +141,47 @@ export class App {
     if (this._fps.length > 40) this._fps.shift();
     this.view.render(dt);
     if (this.hud) this.hud.update();
+    this.adaptQuality(dt);
+  }
+
+  /** 根据实际帧率自动降级/恢复画质，避免第二、三张大地图被填充率拖死。 */
+  adaptQuality(dt) {
+    if (!this.view) return;
+    if ((this.campaign?.state?.settings?.quality || 'auto') !== 'auto') return;
+    const now = performance.now() / 1000;
+    if (this._qualityCooldown > 0) { this._qualityCooldown -= dt; return; }
+    if (now - this._qualityAt < 3) return;
+    const fps = this.loop?.fps || (this._fps.length ? this._fps.reduce((a, b) => a + b, 0) / this._fps.length : 0);
+    if (!fps || fps > 200) return;
+    this._qualityAt = now;
+    const level = this.view.quality;
+    if (fps < 24 && level !== 'low') {
+      this.view.setQuality('low');
+      this._qualityCooldown = 6;
+      this.ui?.toast?.('帧率偏低：已自动降低画质', 'warn');
+    } else if (fps < 45 && level === 'high') {
+      this.view.setQuality('medium');
+      this._qualityCooldown = 6;
+    } else if (fps > 55 && level === 'low') {
+      this.view.setQuality('medium');
+      this._qualityCooldown = 8;
+    } else if (fps > 70 && level === 'medium') {
+      this.view.setQuality('high');
+      this._qualityCooldown = 10;
+    }
+  }
+
+  applyQualityPreference() {
+    if (!this.view) return;
+    const pref = this.campaign?.state?.settings?.quality || 'auto';
+    this._qualityAt = performance.now() / 1000;
+    this._qualityCooldown = 0;
+    if (pref !== 'auto') this.view.setQuality(pref);
   }
 
   cleanupMission() {
     if (this.loop) { this.loop.stop(); this.loop = null; }
+    this.audio?.playMusic('menu');
     this.exitDirectControl(true);
     if (this.hud) { this.hud.destroy(); this.hud = null; }
     if (this.view) {
@@ -164,6 +207,7 @@ export class App {
     if (this.loop) this.loop.stop();
     try {
       this.campaign.applyResult(result);
+      this.campaign.returnMissionKits(result);
       this.campaign.save();
     } catch (e) { console.error(e); }
     const r = result;
@@ -202,8 +246,18 @@ export class App {
         ev.stopPropagation();
         this.toggleDevConsole();
       }
+      // F3 在任何界面都可用：主菜单、部署、任务内都能查看性能。
+      if (ev.key === 'F3') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.toggleDebug();
+      }
     }, true);
     window.addEventListener('keyup', (ev) => { this.keys[ev.key.toLowerCase()] = false; });
+    window.addEventListener('pointerdown', (ev) => {
+      this.audio?.unlock();
+      if (ev.target?.closest?.('button, .btn')) this.audio?.playSfx('ui-click');
+    }, { capture: true });
     window.addEventListener('blur', () => { this.keys = {}; this._panStart = null; });
     window.addEventListener('resize', () => {
       if (this.view) this.view.resize(canvas.clientWidth, canvas.clientHeight);
@@ -274,7 +328,8 @@ export class App {
     this.hovered = ent;
     this.view.hovered = ent;
     const canvas = document.getElementById('game-canvas');
-    canvas.style.cursor = ent ? 'pointer' : (this.armedCommand ? 'crosshair' : 'default');
+    canvas.classList.toggle('cursor-pointer', !!ent);
+    canvas.classList.toggle('cursor-crosshair', !ent && !!this.armedCommand);
   }
 
   onMouseUp(ev) {
@@ -388,7 +443,12 @@ export class App {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const k = ev.key.toLowerCase();
     const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    if (['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
+    if ((ev.ctrlKey || ev.metaKey) && k === 'a') {
+      ev.preventDefault();
+      this.selectAll();
+      return;
+    }
+    if (!(ev.ctrlKey || ev.metaKey) && ['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
     if (this.view?.mode === 'direct' && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       ev.preventDefault();
       this.keys[k] = true;
@@ -441,15 +501,9 @@ export class App {
     if (k === binds.split) { this.splitSquad(); return; }
     if (k === binds.merge) { this.mergeSquads(); return; }
     if (k === binds.cycle) { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
-    if (ev.ctrlKey && k === 'a') { ev.preventDefault(); this.selectAll(); return; }
+    if (k === binds.selectAll) { ev.preventDefault(); this.selectAll(); return; }
     if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
-    if (k === '0') { this.selectAll(); return; }
-    if (ev.key === 'F3') {
-      ev.preventDefault();
-      this.debug = !this.debug;
-      document.getElementById('debug-panel').classList.toggle('hidden', !this.debug);
-      this.updateDebug();
-    }
+    if (ev.key === 'F3') { ev.preventDefault(); this.toggleDebug(); }
   }
 
   applyCameraKeys(dt) {
@@ -1194,19 +1248,33 @@ export class App {
       el.style.color = 'var(--amber)';
       return;
     }
-    el.textContent = '左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · B 切换视角 · V 接管';
+    el.textContent = '左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · Q/Ctrl+A 全选 · B 切换视角 · V 接管';
     el.style.color = '';
+  }
+
+  toggleDebug() {
+    this.debug = !this.debug;
+    const panel = document.getElementById('debug-panel');
+    if (panel) panel.classList.toggle('hidden', !this.debug);
+    this.updateDebug();
   }
 
   updateDebug() {
     const panel = document.getElementById('debug-panel');
-    if (!panel || !this.debug || !this.world) return;
-    const fps = this._fps.length ? this._fps.reduce((a, b) => a + b, 0) / this._fps.length : 0;
+    if (!panel || !this.debug) return;
+    const fps = this.loop?.fps || (this._fps.length ? this._fps.reduce((a, b) => a + b, 0) / this._fps.length : 0);
+    const lines = [];
+    lines.push(`<b>FPS</b> ${fps.toFixed(1)} · <b>TPS</b> ${(this.loop?.tps || 0).toFixed(1)} · <b>丢弃 tick</b> ${this.loop?.droppedTicks || 0}`);
+    lines.push(`<b>界面</b> ${this.session ? '任务' : (this.ui?.current ? '菜单/部署' : '启动中')} · <b>画质</b> ${this.view?.quality || '-'} · <b>debug</b> F3`);
+    if (!this.world) {
+      lines.push(`<b>资金</b> ₡${this.campaign?.money ?? 0} · <b>兵营</b> ${this.campaign?.roster?.length ?? 0} 人`);
+      panel.innerHTML = lines.join('<br>');
+      return;
+    }
     const players = this.world.queryTeam('player');
     const enemies = this.world.aliveEnemies();
     const sel = this.selectedUnits();
-    const lines = [];
-    lines.push(`<b>FPS</b> ${fps.toFixed(1)} · <b>tick</b> ${this.world.tick} · t=${this.world.time.toFixed(2)}`);
+    lines.push(`<b>tick</b> ${this.world.tick} · t=${this.world.time.toFixed(2)}`);
     lines.push(`<b>entities</b> ${this.world.entities.size} · P ${players.length} · E ${enemies.length}`);
     lines.push(`<b>dataLine</b> ${this.world.dataLine.length} · rays ${this.world.activeRays.length} · fx ${this.world.effects.length} · proj ${this.world.projectiles.length}`);
     lines.push(`<b>selected</b> ${sel.length} · <b>mode</b> ${this.view?.mode} · <b>paused</b> ${this.paused}`);

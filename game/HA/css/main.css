@@ -1,6 +1,6 @@
 @font-face {
   font-family: 'HA Noto';
-  src: url('../assets/fonts/NotoSansSC-subset.woff2') format('woff2');
+  src: url('../assets/fonts/NotoSansSC-subset.woff2?v=3') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -20,12 +20,17 @@
   --purple: #b98cff;
   --text: #d7e6ee;
   --muted: #7f95a3;
-  --mono: "HA Noto", ui-monospace, "SFMono-Regular", Consolas, "Noto Sans Mono CJK SC", monospace;
-  --sans: "HA Noto", "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --mono: "HA Noto", "JetBrains Mono", "Cascadia Mono", Consolas, "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", monospace;
+  --sans: "HA Noto", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --cursor-default: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l7 10-7 10-7-10z' fill='none' stroke='%237fe3ff' stroke-width='1.4'/%3E%3Cpath d='M12 8v8M8 12h8' stroke='%237fe3ff' stroke-width='1'/%3E%3C/svg%3E") 12 12, default;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4 3l14 8-6 1.6L9.5 19z' fill='%23081218' stroke='%237fe3ff' stroke-width='1.4'/%3E%3Cpath d='M13 12l5 5' stroke='%23ffc46a' stroke-width='1.4'/%3E%3C/svg%3E") 3 3, pointer;
+  --cursor-crosshair: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Ccircle cx='13' cy='13' r='7' fill='none' stroke='%23ffc46a' stroke-width='1.2'/%3E%3Cpath d='M13 1v7M13 18v7M1 13h7M18 13h7' stroke='%237fe3ff' stroke-width='1.2'/%3E%3Ccircle cx='13' cy='13' r='1' fill='%23ffc46a'/%3E%3C/svg%3E") 13 13, crosshair;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--mono); }
-#game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #05080c; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--mono); cursor: var(--cursor-default); }
+#game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #05080c; cursor: var(--cursor-default); }
+#game-canvas.cursor-pointer { cursor: var(--cursor-pointer); }
+#game-canvas.cursor-crosshair { cursor: var(--cursor-crosshair); }
 #screen-root { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
 #screen-root > * { pointer-events: auto; }
 .hidden { display: none !important; }
@@ -53,6 +58,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg);
 .tiny { font-size: 10px; letter-spacing: 1px; }
 .green { color: var(--green); } .red { color: var(--red); } .amber { color: var(--amber); } .cyan { color: var(--cyan); } .purple { color: var(--purple); }
 
+button, .btn, select, input, summary {
+  cursor: var(--cursor-pointer);
+}
 button, .btn {
   font-family: var(--mono); font-size: 12px; letter-spacing: 1px;
   background: linear-gradient(180deg, rgba(30, 48, 62, 0.85), rgba(12, 20, 28, 0.9));
@@ -157,6 +165,8 @@ input[type="number"] { width: 74px; }
 
 .modal-bg { position: fixed; inset: 0; z-index: 200; background: rgba(3, 6, 9, .72); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal { width: min(640px, 94vw); max-height: 88vh; overflow: auto; }
+.tutorial-lightbox { width: min(960px, 94vw); }
+.tutorial-lightbox img { width: 100%; max-height: 58vh; object-fit: contain; display: block; background: #081018; border: 1px solid var(--line); margin: 8px 0 14px; }
 .modal h2 { font-family: var(--sans); font-weight: 300; letter-spacing: 4px; color: var(--cyan); font-size: 24px; margin-bottom: 14px; }
 
 .aa-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 16px; }
@@ -184,3 +194,62 @@ input[type="number"] { width: 74px; }
 #dev-console .dev-input-row span { color: var(--cyan); }
 #dev-console input { flex: 1; border: none; background: transparent; color: #d9fff1; padding: 4px 0; font-size: 12px; }
 #dev-console input:focus { outline: none; }
+
+
+/* ---- main menu / tutorial ---- */
+.main-menu-screen { overflow: hidden; }
+.main-menu {
+  position: relative; z-index: 1; min-height: 100%; max-width: 1500px; margin: 0 auto;
+  padding: clamp(28px, 6vh, 72px) clamp(22px, 6vw, 90px);
+  display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, .65fr);
+  gap: clamp(28px, 6vw, 90px); align-items: center;
+}
+.main-menu::before {
+  content: ""; position: absolute; left: 2%; top: 12%; width: 44vw; height: 44vw; max-width: 620px; max-height: 620px;
+  border: 1px solid rgba(127, 227, 255, .08); border-radius: 50%;
+  box-shadow: 0 0 0 38px rgba(127, 227, 255, .025), 0 0 0 76px rgba(127, 227, 255, .018);
+  pointer-events: none;
+}
+.main-hero { position: relative; z-index: 1; }
+.main-kicker { font-size: 10px; letter-spacing: 6px; color: var(--cyan2); margin-bottom: 20px; }
+.main-menu .menu-title { margin-left: 0; font-size: clamp(64px, 11vw, 150px); line-height: .95; letter-spacing: .12em; }
+.main-menu .menu-sub { margin-left: 4px; letter-spacing: 10px; }
+.main-hero-line { width: min(520px, 86%); height: 1px; background: linear-gradient(90deg, var(--line-strong), transparent); margin: 28px 0; }
+.main-tagline { max-width: 560px; color: var(--muted); font-size: 13px; line-height: 2; letter-spacing: .5px; }
+.main-stats { display: flex; flex-wrap: wrap; gap: 20px 30px; margin-top: 32px; color: var(--muted); font-size: 11px; }
+.main-stats b { color: var(--text); font-weight: normal; }
+.main-actions {
+  position: relative; z-index: 1; padding: 18px; border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(12, 20, 28, .82), rgba(8, 14, 20, .72));
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .28);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+.main-actions-head { display: flex; justify-content: space-between; align-items: baseline; color: var(--cyan2); letter-spacing: 3px; font-size: 11px; padding: 2px 4px 12px; border-bottom: 1px solid rgba(120, 190, 220, .18); }
+.main-actions-head small { color: var(--muted); letter-spacing: 2px; font-size: 9px; }
+.main-action {
+  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: 10px 12px; margin-top: 7px; text-align: left; letter-spacing: 1px;
+  clip-path: none; background: rgba(10, 18, 26, .55);
+}
+.main-action span { font-size: 13px; letter-spacing: 2px; }
+.main-action small { color: var(--muted); font-size: 9px; letter-spacing: .5px; }
+.main-action:hover small { color: var(--cyan2); }
+.main-action.primary { border-color: rgba(120, 240, 190, .55); }
+.main-actions-foot { display: flex; justify-content: space-between; margin-top: 14px; padding: 10px 4px 0; border-top: 1px solid rgba(120, 190, 220, .14); color: var(--muted); font-size: 9px; letter-spacing: 1px; }
+.main-footer { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; color: var(--muted); font-size: 9px; letter-spacing: 3px; z-index: 1; }
+.tutorial-screen { max-width: 1280px; }
+.tutorial-intro { margin-bottom: 16px; }
+.tutorial-quick { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; color: var(--muted); font-size: 11px; }
+.tutorial-quick b { color: var(--cyan); font-weight: normal; border: 1px solid var(--line); padding: 2px 6px; margin-right: 4px; }
+.tutorial-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tutorial-card { padding: 0; overflow: hidden; cursor: zoom-in; transition: border-color .15s, transform .15s; }
+.tutorial-card:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+.tutorial-card img { width: 100%; aspect-ratio: 16 / 7; object-fit: cover; display: block; border-bottom: 1px solid var(--line); background: #081018; }
+.tutorial-card h3 { font-family: var(--sans); font-weight: 400; font-size: 17px; letter-spacing: 2px; color: var(--cyan); margin: 14px 16px 8px; }
+.tutorial-card p { color: var(--muted); font-size: 12px; line-height: 1.9; margin: 0 16px 16px; }
+@media (max-width: 900px) {
+  .main-menu { grid-template-columns: 1fr; gap: 28px; padding-top: 28px; padding-bottom: 48px; }
+  .main-menu .menu-title { font-size: clamp(52px, 16vw, 100px); }
+  .main-footer { position: static; margin-top: 18px; }
+  .tutorial-grid { grid-template-columns: 1fr; }
+}

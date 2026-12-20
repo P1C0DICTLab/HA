@@ -28,6 +28,13 @@ export class PathService {
     this.n = Math.ceil(map.size / cellSize);
     this.grid = null;
     this.dirty = true;
+    this.nodeBudget = Infinity;
+    this.nodesUsed = 0;
+  }
+
+  beginTick(budget = 12000) {
+    this.nodeBudget = budget;
+    this.nodesUsed = 0;
   }
 
   build() {
@@ -115,13 +122,14 @@ export class PathService {
     const came = new Map();
     const closed = new Set();
     open.push({ k: startKey, gx: s.gx, gz: s.gz, f: 0 });
-    const maxNodes = opts.maxNodes || 8000;
+    const maxNodes = opts.maxNodes || 3000;
     let nodes = 0;
     const dirs = [
       [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
       [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]
     ];
-    while (open.size && nodes++ < maxNodes) {
+    while (open.size && nodes++ < maxNodes && this.nodesUsed < this.nodeBudget) {
+      this.nodesUsed++;
       const cur = open.pop();
       if (closed.has(cur.k)) continue;
       closed.add(cur.k);
@@ -161,11 +169,13 @@ export class PathService {
   }
 
   lineWalkable(x1, z1, x2, z2) {
+    if (!this.grid || this.dirty) this.build();
     const d = Math.hypot(x2 - x1, z2 - z1);
-    const steps = Math.max(1, Math.ceil(d / 1.5));
+    const steps = Math.max(1, Math.ceil(d / (this.cellSize * 0.6)));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      if (this.map.isBlocked(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t)) return false;
+      const c = this.cellOf(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t);
+      if (this.blocked(c.gx, c.gz)) return false;
     }
     return true;
   }
@@ -175,7 +185,8 @@ export class PathService {
     const out = [path[0]];
     let i = 0;
     while (i < path.length - 1) {
-      let j = path.length - 1;
+      // 只向前看有限节点：整条 1km 路径做 O(n²) 视线平滑会造成寻路尖峰。
+      let j = Math.min(path.length - 1, i + 14);
       for (; j > i + 1; j--) {
         if (this.lineWalkable(path[i].x, path[i].z, path[j].x, path[j].z)) break;
       }

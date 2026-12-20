@@ -97,7 +97,8 @@ export class MapService {
     const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
     const dist = Math.hypot(dx, dy, dz);
     if (dist < 0.01) return true;
-    const step = opts.step || 2;
+    // 远距离射线用更粗的步长；狙击视角 1.3km 时不再逐 2m 采样。
+    const step = opts.step || (dist > 600 ? 4 : dist > 240 ? 3 : 2);
     const steps = Math.max(1, Math.ceil(dist / step));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
@@ -107,14 +108,20 @@ export class MapService {
   }
 
   /** 缓存版 LOS（短 TTL），供感知与战斗使用 */
-  losCached(x1, y1, z1, x2, y2, z2, ttl = 0.22) {
+  losCached(x1, y1, z1, x2, y2, z2, ttl = 0.35) {
     const key = `${Math.round(x1)},${Math.round(z1)},${Math.round(x2)},${Math.round(z2)}`;
     const now = performance.now() / 1000;
     const c = this.losCache.get(key);
     if (c && now - c.t < ttl) return c.v;
     const v = this.canConnectPoints(x1, y1, z1, x2, y2, z2);
     this.losCache.set(key, { v, t: now });
-    if (this.losCache.size > 20000) this.losCache.clear();
+    if (this.losCache.size > 16000) {
+      let n = 0;
+      for (const k of this.losCache.keys()) {
+        this.losCache.delete(k);
+        if (++n >= 4000) break;
+      }
+    }
     return v;
   }
 

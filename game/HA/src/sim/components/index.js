@@ -100,7 +100,7 @@ export function createAI(profile = 'line', squadId = 'A', options = {}) {
   return {
     profile, squadId, state: 'idle', order: null, orderType: null,
     targetId: null, targetPos: null, targetSeenAt: -999, targetVisible: false,
-    moveTarget: null, path: null, pathIndex: 0, pathGoal: null,
+    moveTarget: null, path: null, pathIndex: 0, pathGoal: null, nextRepathAt: 0,
     coverPoint: null, coverQuality: 0, coverStance: 'stand',
     suppression: 0, morale: options.morale ?? 70, moraleState: 'steady',
     alert: 0, lastBark: {}, barkCooldown: 0,

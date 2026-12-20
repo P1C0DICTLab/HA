@@ -16,7 +16,7 @@ export class Campaign {
     for (const s of this.data.economy.startingRoster) {
       roster.push(this.makeClone(s.type, s.name, 'C' + (id++)));
     }
-    return {
+    const state = {
       version: 1,
       money: this.data.economy.startingMoney,
       roster,
@@ -30,10 +30,14 @@ export class Campaign {
       totalKills: 0,
       totalExtracted: 0,
       armory: { ammo: {}, items: {} },
-      settings: { showVision: false, showBarks: true, difficulty: 1, keybinds: {} },
+      warehouse: { weapons: {}, armor: {}, ammo: {}, items: {} },
+      settings: { showVision: false, showBarks: true, difficulty: 1, keybinds: {}, audio: { master: 0.7, sfx: 0.8, music: 0.5 } },
       nextCloneId: id,
       nextContractId: 1
     };
+    this.state = state;
+    this.seedWarehouse();
+    return state;
   }
 
   makeClone(type, name, id) {
@@ -42,6 +46,7 @@ export class Campaign {
     return {
       id, name: name || this.randomName(), type, xp: 0, rank: 0,
       status: 'ready', recoveryMissions: 0,
+      kit: this.defaultKitForType(type),
       equipment: {
         primary: loadout.primary || null,
         sidearm: loadout.sidearm || null,
@@ -67,6 +72,8 @@ export class Campaign {
       s.settings = s.settings || { showVision: false, showBarks: true, difficulty: 1 };
       s.settings.keybinds = s.settings.keybinds || {};
       s.armory = s.armory || { ammo: {}, items: {} };
+      s.warehouse = s.warehouse || { weapons: {}, armor: {}, ammo: {}, items: {} };
+      s.settings.audio = s.settings.audio || { master: 0.7, sfx: 0.8, music: 0.5 };
       s.contracts = s.contracts || [];
       s.unlocked = s.unlocked || ['tutorial'];
       if ((s.unlocked.includes('ruins') || s.unlocked.includes('sandstorm')) && !s.unlocked.includes('iceRelay')) s.unlocked.push('iceRelay');
@@ -83,6 +90,7 @@ export class Campaign {
         c.equipment.armor = c.equipment.armor || defaults.armor || '标准护甲';
         c.equipment.ammo = c.equipment.ammo || {};
         c.equipment.items = c.equipment.items || {};
+        c.kit = c.kit || this.defaultKitForType(c.type);
         c.wounds = c.wounds || {};
         c.status = c.status || 'ready';
         c.recoveryMissions = c.recoveryMissions || 0;
@@ -91,6 +99,8 @@ export class Campaign {
       }
       s.nextCloneId = s.nextCloneId || (s.roster.length + 1);
       s.nextContractId = s.nextContractId || 1;
+      this.state = s;
+      if (!s.warehouse || !Object.keys(s.warehouse.weapons || {}).length && !Object.keys(s.warehouse.ammo || {}).length) this.seedWarehouse();
       return s;
     } catch { return null; }
   }
@@ -191,6 +201,149 @@ export class Campaign {
     this.state.money -= cost;
     this.save();
     return { ok: true };
+  }
+
+  defaultKitForType(type) {
+    return this.data.kits?.defaults?.[type] || 'standard';
+  }
+
+  kitDef(kitId) {
+    return this.data.kits?.kits?.[kitId] || this.data.kits?.kits?.standard || null;
+  }
+
+  kitOptionsFor(clone) {
+    const role = this.data.units[clone.type]?.role;
+    return Object.entries(this.data.kits?.kits || {})
+      .filter(([, kit]) => !kit.roles || kit.roles.includes(role))
+      .map(([id, kit]) => ({ id, ...kit }));
+  }
+
+  applyKit(clone, kitId) {
+    const kit = this.kitDef(kitId);
+    if (!kit) return false;
+    clone.kit = kitId;
+    clone.equipment = JSON.parse(JSON.stringify(kit.loadout || {}));
+    clone.equipment.ammo = clone.equipment.ammo || {};
+    clone.equipment.items = clone.equipment.items || {};
+    return true;
+  }
+
+  _warehouseAdd(wh, loadout, mul = 1) {
+    if (!loadout) return;
+    for (const slot of ['primary', 'sidearm']) {
+      const name = loadout[slot];
+      if (name) wh.weapons[name] = (wh.weapons[name] || 0) + mul;
+    }
+    if (loadout.armor) wh.armor[loadout.armor] = (wh.armor[loadout.armor] || 0) + mul;
+    for (const [name, n] of Object.entries(loadout.ammo || {})) wh.ammo[name] = (wh.ammo[name] || 0) + n * mul;
+    for (const [name, n] of Object.entries(loadout.items || {})) wh.items[name] = (wh.items[name] || 0) + n * mul;
+  }
+
+  seedWarehouse() {
+    const wh = { weapons: {}, armor: {}, ammo: {}, items: {} };
+    // 初始仓库按兵营默认套装的两倍配置，保证第一次部署不会立刻缺货。
+    for (const clone of this.state?.roster || []) {
+      const kit = this.kitDef(clone.kit || this.defaultKitForType(clone.type));
+      if (kit) this._warehouseAdd(wh, kit.loadout, 2);
+    }
+    if (this.state) this.state.warehouse = wh;
+    return wh;
+  }
+
+  kitRequirements(units) {
+    const req = { weapons: {}, armor: {}, ammo: {}, items: {} };
+    for (const u of units || []) {
+      const clone = this.getClone(u.rosterId || u.id);
+      if (!clone) continue;
+      const kit = this.kitDef(clone.kit || this.defaultKitForType(clone.type));
+      if (!kit) continue;
+      this._warehouseAdd(req, kit.loadout, 1);
+    }
+    return req;
+  }
+
+  _priceOf(kind, name) {
+    if (kind === 'weapons') return this.data.economy.weaponPrices[name] || 0;
+    if (kind === 'armor') return this.data.economy.armor[name]?.price || 0;
+    if (kind === 'ammo') return this.data.ammo[name]?.price || 0;
+    return this.data.medical?.treatments?.[name]?.price
+      || this.data.explosives?.[name]?.price
+      || this.data.economy.items?.[name]?.price
+      || this.data.economy.lootItems?.[name]?.price
+      || 0;
+  }
+
+  kitShortages(units) {
+    const req = this.kitRequirements(units);
+    const wh = this.state.warehouse || (this.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} });
+    const out = [];
+    for (const kind of ['weapons', 'armor', 'ammo', 'items']) {
+      for (const [name, need] of Object.entries(req[kind])) {
+        const have = wh[kind]?.[name] || 0;
+        if (need > have) out.push({ kind, name, need, have, missing: need - have, price: this._priceOf(kind, name) });
+      }
+    }
+    return out;
+  }
+
+  shortageCost(shortages) {
+    return Math.ceil(shortages.reduce((sum, s) => sum + s.missing * s.price, 0));
+  }
+
+  purchaseShortages(shortages) {
+    const cost = this.shortageCost(shortages);
+    if (this.state.money < cost) return { ok: false, reason: `资金不足：需要 ₡${cost}` };
+    this.state.money -= cost;
+    const wh = this.state.warehouse;
+    for (const s of shortages) wh[s.kind][s.name] = (wh[s.kind][s.name] || 0) + s.missing;
+    this.save();
+    return { ok: true, cost };
+  }
+
+  reserveDeploymentKits(squads) {
+    const units = (squads || []).flatMap(sq => sq.units || []);
+    const shortages = this.kitShortages(units);
+    if (shortages.length) return { ok: false, shortages, cost: this.shortageCost(shortages) };
+    const req = this.kitRequirements(units);
+    const wh = this.state.warehouse;
+    for (const kind of ['weapons', 'armor', 'ammo', 'items']) {
+      for (const [name, need] of Object.entries(req[kind])) {
+        wh[kind][name] -= need;
+        if (wh[kind][name] <= 0) delete wh[kind][name];
+      }
+    }
+    for (const sq of squads || []) {
+      for (const u of sq.units || []) {
+        const clone = this.getClone(u.rosterId);
+        if (!clone) continue;
+        this.applyKit(clone, clone.kit || this.defaultKitForType(clone.type));
+        u.loadout = clone.equipment;
+      }
+    }
+    this.save();
+    return { ok: true };
+  }
+
+  returnMissionKits(result) {
+    if (!result?.extracted?.length) return;
+    const wh = this.state.warehouse || (this.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} });
+    for (const u of result.extracted) {
+      const clone = this.getClone(u.rosterId);
+      if (!clone) continue;
+      const e = clone.equipment || {};
+      for (const slot of ['primary', 'sidearm']) if (e[slot]) wh.weapons[e[slot]] = (wh.weapons[e[slot]] || 0) + 1;
+      if (e.armor) wh.armor[e.armor] = (wh.armor[e.armor] || 0) + 1;
+    }
+    this.save();
+  }
+
+  warehouseSummary() {
+    const wh = this.state.warehouse || {};
+    const out = { weapons: [], armor: [], ammo: [], items: [] };
+    for (const kind of Object.keys(out)) {
+      out[kind] = Object.entries(wh[kind] || {}).filter(([, n]) => n > 0).map(([name, n]) => ({ name, n }));
+    }
+    return out;
   }
 
   loadoutMass(clone) {

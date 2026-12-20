@@ -12,6 +12,7 @@ export class Simulation {
     this.world.time += dt;
     if (!this.world.perfStats) this.world.perfStats = new Map();
     const now = () => (globalThis.performance?.now?.() ?? Date.now());
+    this.world.pathService?.beginTick?.(this.world.config.sim?.pathNodeBudget || 12000);
     for (const sys of this.systems) {
       const name = sys.name || 'anonymous';
       const t0 = now();

@@ -27,7 +27,7 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
   }
   const path = world.pathService.findPath(tr, goal, {
     flight: !!def.flight,
-    maxNodes: opts.maxNodes || 20000
+    maxNodes: opts.maxNodes || 3000
   });
   if (path && path.length) return apply(path);
   ai.moveTarget = null;

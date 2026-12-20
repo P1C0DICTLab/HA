@@ -1,5 +1,5 @@
 import { angleDiff, dist2, yawTo } from '../../core/math.js';
-import { bodyProfile } from '../components/index.js';
+import { activeWeapon, bodyProfile } from '../components/index.js';
 import { barkIf } from '../Bark.js';
 
 /**
@@ -85,12 +85,13 @@ export function perceptionUpdate(world, dt) {
 export function effectiveRanges(world, u, ranges, sand) {
   const out = [];
   let maxDist = 5;
-  const hasRanged = !!u.get('weapon')?.primary || !!u.get('weapon')?.sidearm;
+  const aw = activeWeapon(u);
+  const hasSniper = aw?.def?.class === 'sniper' || aw?.def?.class === 'laserSniper';
   const env = world.session?.environment || {};
   const visMul = 1 - (sand || 0) * (world.config.sim.environment.sandstormVisionMul || 0.55);
   const nightMul = env.night ? 0.8 : 1;
   for (const r of ranges) {
-    if (r.requireRangedWeapon && !hasRanged) continue;
+    if ((r.requireSniper || r.requireRangedWeapon) && !hasSniper) continue;
     const distance = r.distance * visMul * nightMul;
     out.push({ angleDeg: r.angleDeg, distance });
     maxDist = Math.max(maxDist, distance);
