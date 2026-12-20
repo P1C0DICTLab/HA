@@ -1,0 +1,18 @@
+{
+  "_comment": "音频占位清单。把空文件替换为真实音频即可；文件缺失或为空时 AudioManager 会静默跳过。",
+  "sfx": {
+    "ui-click": "ui-click.wav",
+    "ui-confirm": "ui-confirm.wav",
+    "weapon-fire": "weapon-fire.wav",
+    "explosion": "explosion.wav",
+    "medical": "medical.wav",
+    "warning": "warning.wav"
+  },
+  "music": {
+    "menu": "menu-theme.mp3",
+    "mission": "mission-ambient.mp3"
+  },
+  "midi": {
+    "menu": "menu-theme.json"
+  }
+}

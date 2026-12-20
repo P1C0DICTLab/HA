@@ -17,7 +17,8 @@ export const DEFAULT_KEYBINDS = {
   split: ',',
   merge: '.',
   cycle: 'tab',
-  grenade: 'g'
+  grenade: 'g',
+  selectAll: 'q'
 };
 
 export const KEYBIND_LABELS = {
@@ -39,7 +40,8 @@ export const KEYBIND_LABELS = {
   split: '拆分小队',
   merge: '合并小队',
   cycle: '循环选择单位',
-  grenade: '投掷（接管时）'
+  grenade: '投掷（接管时）',
+  selectAll: '全选己方单位'
 };
 
 export const KEYBIND_ORDER = Object.keys(DEFAULT_KEYBINDS);

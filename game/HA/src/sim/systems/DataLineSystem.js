@@ -38,13 +38,14 @@ export function recentTargets(world, faction, ttl = 5.0) {
 }
 
 export function recentTargetObservation(world, faction, targetId, ttl = 4.0) {
-  let best = null;
-  for (const o of world.dataLine) {
+  // 数据链按时间追加；从尾部找最新一条即可，避免每个单位每 tick 全表扫描。
+  for (let i = world.dataLine.length - 1; i >= 0; i--) {
+    const o = world.dataLine[i];
     if (o.type !== 'enemy' || o.target !== targetId || o.sourceFaction !== faction) continue;
     if (world.time - o.timestamp > ttl) continue;
-    if (!best || best.timestamp < o.timestamp) best = o;
+    return o;
   }
-  return best;
+  return null;
 }
 
 export function threatsForSquad(world, squadId, ttl = 5.0) {

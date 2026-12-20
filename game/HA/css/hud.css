@@ -16,11 +16,51 @@
 .hud-clock { text-align: right; font-size: 12px; color: var(--amber); }
 .hud-clock small { display: block; font-size: 9px; color: var(--muted); }
 
-.squad-panel {
-  position: absolute; left: 10px; top: 84px; width: 248px; max-height: calc(100vh - 260px);
-  overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
-  background: rgba(8, 14, 20, .72); border: 1px solid var(--line); padding: 8px;
+.squad-panel, .mission-overview {
+  position: absolute; left: 10px; top: 360px; width: 260px; max-height: calc(100vh - 440px);
+  min-width: 160px; min-height: 44px; resize: both; overflow: hidden;
+  display: flex; flex-direction: column;
+  background: rgba(8, 14, 20, .8); border: 1px solid var(--line); padding: 0;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .22);
 }
+.mission-overview { top: 10px; width: 280px; max-height: min(280px, calc(100vh - 380px)); }
+.hud-panel-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 7px;
+  border-bottom: 1px solid rgba(120, 190, 220, .18);
+  color: var(--cyan2); font-size: 10px; letter-spacing: 2px;
+  cursor: grab; user-select: none; flex: 0 0 auto;
+}
+.hud-panel-head:active { cursor: grabbing; }
+.hud-panel-head .panel-glyph { color: var(--cyan); font-size: 11px; }
+.hud-panel-head .panel-title-text { flex: 1; }
+.panel-toggle {
+  width: 20px; height: 20px; padding: 0; line-height: 16px; font-size: 14px;
+  border-color: rgba(120, 190, 220, .25); background: rgba(8, 14, 20, .8);
+  clip-path: none;
+}
+.squad-body { overflow-y: auto; padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; }
+.mo-body { overflow-y: auto; padding: 8px 10px 10px; flex: 1 1 auto; }
+.collapsed { width: 38px !important; height: 34px !important; min-width: 0 !important; min-height: 0 !important; max-height: 34px; resize: none; overflow: hidden; }
+.collapsed .mo-body, .collapsed .squad-body { display: none; }
+.collapsed .hud-panel-head { border-bottom: none; justify-content: center; padding: 6px 0; }
+.collapsed .panel-title-text, .collapsed .panel-toggle { display: none; }
+.mo-line { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); padding: 2px 0; }
+.mo-line b { color: var(--text); font-weight: normal; text-align: right; }
+.mo-sep { height: 1px; background: rgba(120, 190, 220, .16); margin: 7px 0; }
+.mo-obj { margin: 5px 0; }
+.mo-bar { height: 3px; background: #14202a; margin-top: 3px; }
+.mo-bar i { display: block; height: 100%; background: var(--cyan2); }
+.mo-obj.done .mo-bar i { background: var(--green); }
+.mo-obj.done .row { color: var(--green); }
+.warehouse-box { border: 1px solid rgba(120, 190, 220, .16); padding: 6px 7px; margin-bottom: 8px; background: rgba(8, 14, 20, .35); }
+.wh-row { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 6px; font-size: 10px; color: var(--muted); line-height: 1.6; }
+.wh-row span:first-child { color: var(--cyan2); }
+.kit-desc { font-size: 10px; color: var(--muted); line-height: 1.6; margin-top: 4px; }
+.advanced-loadout { margin-top: 10px; border-top: 1px solid rgba(120, 190, 220, .16); padding-top: 7px; }
+.advanced-loadout summary { cursor: pointer; color: var(--cyan2); font-size: 10px; letter-spacing: 1px; }
+.advanced-loadout[open] summary { margin-bottom: 8px; }
+.shortage-list { max-height: 220px; overflow-y: auto; border: 1px solid rgba(120, 190, 220, .16); padding: 6px 8px; }
+.squad-panel.dragging, .mission-overview.dragging { opacity: .94; }
 .squad-head { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 2px; color: var(--cyan2); padding: 2px 2px 4px; }
 .squad-head.lost { color: var(--red); }
 .unit-card {
@@ -103,7 +143,7 @@
 .pause-card { width: min(420px, 92vw); }
 .pause-card button { width: 100%; text-align: left; }
 
-#debug-panel { position: fixed; top: 10px; right: 10px; z-index: 130; width: 380px; max-height: 90vh; overflow-y: auto; background: rgba(0,0,0,.86); border: 1px solid #3a4a54; padding: 8px 10px; font-size: 10px; line-height: 1.5; color: #8f8; pointer-events: none; }
+#debug-panel { position: fixed; top: 10px; right: 10px; z-index: 130; width: 440px; max-height: 90vh; overflow-y: auto; background: rgba(0,0,0,.86); border: 1px solid #3a4a54; padding: 10px 12px; font-size: 12px; line-height: 1.6; color: #8f8; pointer-events: none; }
 #debug-panel b { color: #ff8; }
 #debug-panel hr { border: none; border-top: 1px solid #3a4a54; margin: 4px 0; }
 

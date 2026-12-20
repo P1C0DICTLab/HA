@@ -586,9 +586,12 @@ function coverSearch(world, entity, threats, opts) {
 function ensureMove(world, entity, x, z) {
   const ai = entity.get('ai');
   const cur = ai.moveTarget;
-  if (!cur || dist2(cur.x, cur.z, x, z) > 4 || (!ai.path && !ai.pathGoal)) {
-    setMoveTarget(world, entity, x, z);
-  }
+  const changed = !cur || dist2(cur.x, cur.z, x, z) > 4 || (!ai.path && !ai.pathGoal);
+  if (!changed) return;
+  // 追击/侧翼点每帧都会微动；限制重新寻路频率，避免整队同时跑 A*。
+  if (world.time < (ai.nextRepathAt || 0)) return;
+  const ok = setMoveTarget(world, entity, x, z);
+  ai.nextRepathAt = world.time + (ok ? 0.9 : 1.8);
 }
 
 function standoffPoint(world, entity, p, pref) {

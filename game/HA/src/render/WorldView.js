@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RtsCamera } from './RtsCamera.js';
 import { OrbitController } from './OrbitController.js';
 import { clamp } from '../core/math.js';
-import { bodyProfile } from '../sim/components/index.js';
+import { activeWeapon, bodyProfile } from '../sim/components/index.js';
 
 /**
  * 统一世界渲染：2.5D RTS 正交视角、3D 轨道视角、单兵第三人称视角。
@@ -37,10 +37,11 @@ export class WorldView {
     this.visionViews = new Map();
 
     this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.webgl.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.webgl.setPixelRatio(Math.min(1.1, window.devicePixelRatio || 1));
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
     this.webgl.shadowMap.enabled = true;
-    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.webgl.shadowMap.type = THREE.PCFShadowMap;
+    this.quality = 'medium';
     this.scene = new THREE.Scene();
 
     const w = canvas.clientWidth || 1200, h = canvas.clientHeight || 800;
@@ -74,7 +75,7 @@ export class WorldView {
     this.sun = new THREE.DirectionalLight(dark ? 0x9ab0ff : 0xfff2d8, dark ? 0.85 : 1.4);
     this.sun.position.set(250, 380, 140);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = -260;
     this.sun.shadow.camera.right = 260;
     this.sun.shadow.camera.top = 260;
@@ -156,14 +157,11 @@ export class WorldView {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.9, metalness: 0.015,
-      map: this.makeGroundTexture(), bumpMap: this.makeGroundTexture(), bumpScale: 0.35
+    const mat = new THREE.MeshLambertMaterial({
+      vertexColors: true, map: this.makeGroundTexture()
     });
     mat.map.repeat.set(Math.max(12, Math.round(size / 18)), Math.max(12, Math.round(size / 18)));
     mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
-    mat.bumpMap.wrapS = mat.bumpMap.wrapT = THREE.RepeatWrapping;
-    mat.bumpMap.repeat.copy(mat.map.repeat);
     this.terrain = new THREE.Mesh(geo, mat);
     this.terrain.receiveShadow = true;
     this.terrainGroup.add(this.terrain);
@@ -171,9 +169,9 @@ export class WorldView {
 
     const waterGeo = new THREE.PlaneGeometry(size, size, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
-    const waterMat = new THREE.MeshStandardMaterial({
+    const waterMat = new THREE.MeshLambertMaterial({
       color: new THREE.Color(map.biomeDef.water), transparent: true, opacity: 0.6,
-      roughness: 0.62, metalness: 0.02, depthWrite: false
+      depthWrite: false
     });
     this.water = new THREE.Mesh(waterGeo, waterMat);
     this.water.position.y = map.waterLevel + 0.05;
@@ -244,7 +242,7 @@ export class WorldView {
     }
     for (const [kind, list] of Object.entries(kinds)) {
       const geo = this.geometryFor(kind);
-      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.03 });
+      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -312,6 +310,29 @@ export class WorldView {
       this.sand = new THREE.Points(g, m);
       this.terrainGroup.add(this.sand);
     }
+  }
+
+  setQuality(level = 'medium') {
+    const dpr = window.devicePixelRatio || 1;
+    const presets = {
+      high: { ratio: Math.min(1.75, dpr), shadows: true, shadowSize: 2048, shadowType: THREE.PCFSoftShadowMap },
+      medium: { ratio: Math.min(1.1, dpr), shadows: true, shadowSize: 1024, shadowType: THREE.PCFShadowMap },
+      low: { ratio: 0.65, shadows: false, shadowSize: 512, shadowType: THREE.BasicShadowMap }
+    };
+    const q = presets[level] || presets.medium;
+    this.quality = level;
+    this.webgl.setPixelRatio(q.ratio);
+    this.webgl.shadowMap.enabled = q.shadows;
+    this.webgl.shadowMap.type = q.shadowType;
+    if (this.sun) {
+      this.sun.castShadow = q.shadows;
+      this.sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
+      if (this.sun.shadow.map) {
+        this.sun.shadow.map.dispose();
+        this.sun.shadow.map = null;
+      }
+    }
+    this.resize(this.canvas.clientWidth || innerWidth, this.canvas.clientHeight || innerHeight);
   }
 
   setMode(mode) {
@@ -453,9 +474,9 @@ export class WorldView {
     const model = new THREE.Group();
     group.add(model);
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.25 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.55), roughness: 0.7, metalness: 0.35 });
-    const headMat = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.22), roughness: 0.5, metalness: 0.2 });
+    const bodyMat = new THREE.MeshLambertMaterial({ color });
+    const darkMat = new THREE.MeshLambertMaterial({ color: color.clone().multiplyScalar(0.55) });
+    const headMat = new THREE.MeshLambertMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.22) });
 
     let body;
     if (def.kind === 'robot') {
@@ -484,7 +505,7 @@ export class WorldView {
     legR.position.set(0.17 * size, 0.4 * size, 0);
     model.add(legL, legR);
 
-    const armMat = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.8), roughness: 0.65, metalness: 0.25 });
+    const armMat = new THREE.MeshLambertMaterial({ color: color.clone().multiplyScalar(0.8) });
     const armL = new THREE.Mesh(new THREE.BoxGeometry(0.13 * size, 0.5 * size, 0.13 * size), armMat);
     const armR = armL.clone();
     armL.position.set(-0.43 * size, 1.02 * size, 0.05);
@@ -493,14 +514,14 @@ export class WorldView {
 
     const weapon = new THREE.Mesh(
       new THREE.BoxGeometry(0.1 * size, 0.1 * size, 0.8 * size),
-      new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.6 })
+      new THREE.MeshLambertMaterial({ color: 0x2a2d33 })
     );
     weapon.position.set(0.32 * size, 1.08 * size, 0.34 * size);
     model.add(weapon);
 
     let wingL = null, wingR = null;
     if (def.flight) {
-      const wingMat = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.35), roughness: 0.5, transparent: true, opacity: 0.85 });
+      const wingMat = new THREE.MeshLambertMaterial({ color: color.clone().lerp(new THREE.Color('#ffffff'), 0.35), transparent: true, opacity: 0.85 });
       wingL = new THREE.Mesh(new THREE.BoxGeometry(1.1 * size, 0.05, 0.34 * size), wingMat);
       wingR = wingL.clone();
       wingL.position.set(-0.75 * size, 1.25 * size, -0.1);
@@ -509,7 +530,7 @@ export class WorldView {
       model.add(wingL, wingR);
     }
     if (def.role === 'radio') {
-      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3 * size, 0.55 * size, 0.2 * size), new THREE.MeshStandardMaterial({ color: 0x6b3fa0, roughness: 0.5 }));
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3 * size, 0.55 * size, 0.2 * size), new THREE.MeshLambertMaterial({ color: 0x6b3fa0 }));
       pack.position.set(0, 1.18 * size, -0.38 * size);
       model.add(pack);
       const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8 * size, 5), new THREE.MeshBasicMaterial({ color: 0xb98cff }));
@@ -517,7 +538,7 @@ export class WorldView {
       model.add(antenna);
     }
     if (def.role === 'laser') {
-      armR.material = new THREE.MeshStandardMaterial({ color: 0x3dff7a, emissive: 0x1a7a3a, emissiveIntensity: 0.8, roughness: 0.3 });
+      armR.material = new THREE.MeshLambertMaterial({ color: 0x3dff7a, emissive: 0x1a7a3a, emissiveIntensity: 0.8 });
     }
 
     const selGeo = new THREE.RingGeometry(0.95 * size, 1.12 * size, 28);
@@ -535,7 +556,7 @@ export class WorldView {
     hover.visible = false;
     group.add(hover);
 
-    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    model.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
 
     const bar = this.createHealthBar();
     bar.position.y = 2.45 * size;
@@ -747,15 +768,24 @@ export class WorldView {
       const tr = e.get('transform');
       if (!tr || !e.alive) continue;
       seen.add(e.id);
+      const aw = activeWeapon(e);
+      const hasSniper = aw?.def?.class === 'sniper' || aw?.def?.class === 'laserSniper';
       let v = this.visionViews.get(e.id);
+      if (v && v.userData.sniper !== hasSniper) {
+        this.visionGroup.remove(v);
+        this.disposeObject(v);
+        this.visionViews.delete(e.id);
+        v = null;
+      }
       if (!v) {
         v = new THREE.Group();
+        v.userData.sniper = hasSniper;
         const layers = [
           { radius: 5, angle: 360, color: 0x7fe3ff, opacity: 0.08 },
           { radius: 150, angle: 140, color: 0x7dffb0, opacity: 0.05 },
-          { radius: 400, angle: 60, color: 0xffd27a, opacity: 0.04 },
-          { radius: 1300, angle: 20, color: 0xff7a6a, opacity: 0.035 }
+          { radius: 400, angle: 60, color: 0xffd27a, opacity: 0.04 }
         ];
+        if (hasSniper) layers.push({ radius: 1300, angle: 20, color: 0xff7a6a, opacity: 0.035 });
         for (const l of layers) {
           const half = l.angle * Math.PI / 360;
           const geo = new THREE.CircleGeometry(l.radius, 28, -Math.PI / 2 - half, half * 2);
@@ -864,7 +894,7 @@ export class WorldView {
       let v = this.crateViews.get(e.id);
       if (!v) {
         const group = new THREE.Group();
-        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.9), new THREE.MeshStandardMaterial({ color: 0x8a7048, roughness: 0.8, metalness: 0.2, emissive: 0x2a1e0a, emissiveIntensity: 0.5 }));
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.9), new THREE.MeshLambertMaterial({ color: 0x8a7048, emissive: 0x2a1e0a, emissiveIntensity: 0.5 }));
         box.position.y = 0.45;
         const ringGeo = new THREE.RingGeometry(0.8, 1.0, 24);
         ringGeo.rotateX(-Math.PI / 2);

@@ -1,0 +1,111 @@
+{
+  "_comment": "预设套装。部署时按套装汇总仓库需求；不足时由玩家决定是否购买。",
+  "defaults": {
+    "IRI-1": "standard",
+    "IRI-2": "medic",
+    "IRI-3": "command",
+    "IRI-4": "radio",
+    "IRI-5": "scout",
+    "IRI-6": "heavy",
+    "IRI-7": "marksman",
+    "IRI-8": "laser"
+  },
+  "kits": {
+    "standard": {
+      "name": "制式套装",
+      "desc": "制式步枪 + 手枪 + 标准护甲，适合常规交火。",
+      "roles": ["line", "commander", "radio"],
+      "loadout": {
+        "primary": "制式步枪",
+        "sidearm": "手枪",
+        "armor": "标准护甲",
+        "ammo": { "步枪弹": 168, "手枪弹": 45 },
+        "items": { "绷带": 2, "进攻手榴弹": 1 }
+      }
+    },
+    "command": {
+      "name": "精英指挥套装",
+      "desc": "制式步枪、信号弹与额外绷带；维持小队数据链。",
+      "roles": ["commander"],
+      "loadout": {
+        "primary": "制式步枪",
+        "sidearm": "手枪",
+        "armor": "标准护甲",
+        "ammo": { "步枪弹": 189, "手枪弹": 45 },
+        "items": { "绷带": 3, "进攻手榴弹": 1, "烟雾信号弹": 1 }
+      }
+    },
+    "radio": {
+      "name": "腐化通讯套装",
+      "desc": "制式步枪与烟雾信号弹，保证接收者生存。",
+      "roles": ["radio"],
+      "loadout": {
+        "primary": "制式步枪",
+        "sidearm": "手枪",
+        "armor": "标准护甲",
+        "ammo": { "步枪弹": 168, "手枪弹": 45 },
+        "items": { "绷带": 2, "烟雾信号弹": 1 }
+      }
+    },
+    "medic": {
+      "name": "萤火医疗套装",
+      "desc": "冲锋枪与完整急救物资，优先救治倒地成员。",
+      "roles": ["medic"],
+      "loadout": {
+        "primary": "冲锋枪",
+        "sidearm": "手枪",
+        "armor": "标准护甲",
+        "ammo": { "手枪弹": 152 },
+        "items": { "绷带": 5, "缝合线": 2, "血浆": 2, "生理盐水": 2, "止血剂": 2, "促凝剂": 1 }
+      }
+    },
+    "scout": {
+      "name": "天翼侦察套装",
+      "desc": "冲锋枪、轻型护甲与信号弹，适合前出观察。",
+      "roles": ["scout"],
+      "loadout": {
+        "primary": "冲锋枪",
+        "sidearm": null,
+        "armor": "轻型护甲",
+        "ammo": { "手枪弹": 152 },
+        "items": { "绷带": 1, "烟雾信号弹": 1 }
+      }
+    },
+    "heavy": {
+      "name": "蜘蛛重装套装",
+      "desc": "磁轨步枪、重型护甲与两枚手榴弹，正面压制。",
+      "roles": ["heavy"],
+      "loadout": {
+        "primary": "磁轨步枪",
+        "sidearm": "手枪",
+        "armor": "重型护甲",
+        "ammo": { "合金弹芯": 246, "手枪弹": 45 },
+        "items": { "绷带": 2, "进攻手榴弹": 2 }
+      }
+    },
+    "marksman": {
+      "name": "幻星狙击套装",
+      "desc": "狙击步枪与重型护甲；唯一拥有 20° / 1300m 超远视野的套装。",
+      "roles": ["marksman"],
+      "loadout": {
+        "primary": "狙击步枪",
+        "sidearm": "手枪",
+        "armor": "重型护甲",
+        "ammo": { "狙击弹": 54, "手枪弹": 45 },
+        "items": { "绷带": 2, "进攻手榴弹": 1 }
+      }
+    },
+    "laser": {
+      "name": "溶解射线套装",
+      "desc": "溶解射线、催化剂与标准护甲；依赖电池与反应催化剂。",
+      "roles": ["laser"],
+      "loadout": {
+        "primary": "溶解射线",
+        "sidearm": null,
+        "armor": "标准护甲",
+        "ammo": {},
+        "items": { "绷带": 2, "催化剂": 1 }
+      }
+    }
+  }
+}

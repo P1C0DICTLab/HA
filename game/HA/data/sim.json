@@ -1,11 +1,12 @@
 {
   "tickRate": 40,
+  "pathNodeBudget": 3000,
   "gravity": 9.8,
   "visionRanges": [
     { "angleDeg": 360, "distance": 5 },
     { "angleDeg": 140, "distance": 150 },
     { "angleDeg": 60, "distance": 400 },
-    { "angleDeg": 20, "distance": 1300, "requireRangedWeapon": true }
+    { "angleDeg": 20, "distance": 1300, "requireSniper": true }
   ],
   "projectile": {
     "rayAngleThresholdDeg": 30,
