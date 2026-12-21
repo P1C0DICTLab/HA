@@ -46,6 +46,10 @@ export function allocateSquadTargets(world, squadId, threats, opts = {}) {
       const maxAssign = list.length >= members.length ? 1 : 2 + Math.round(cmdSkill);
       if (assigned >= maxAssign) continue;
       let score = t.score - d * 0.02 - assigned * 30;
+      // 正在瞄准自己的目标最危险；正在攻击队友的目标次之。
+      const tai = t.entity?.get('ai');
+      if (tai?.targetId === m.id) score += 55;
+      else if (tai?.targetId && world.get(tai.targetId)?.get('team')?.squadId === squadId) score += 18;
       // 自己看得见的目标优先
       const los = world.mapService.losCached(tr.x, tr.y + bodyProfile(m).eye, tr.z, tt.x, tt.y + bodyProfile(t.entity).eye, tt.z);
       if (los) score += 45;

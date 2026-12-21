@@ -1,6 +1,6 @@
 {
   "name": "ha-irikuria",
-  "version": "1.0.0",
+  "version": "1.1.3",
   "private": true,
   "type": "module",
   "description": "HA / 伊利卡拉 — RTS × 搜打撤 战术仿真",

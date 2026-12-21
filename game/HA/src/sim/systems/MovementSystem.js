@@ -21,13 +21,14 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
     return true;
   };
   if (opts.direct) return apply([{ x: goal.x, z: goal.z }]);
-  // 视线可达时直接走，避免每单位每次巡逻都跑 A*
-  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z)) {
+  // 视线可达时直接走，避免每单位每次巡逻都跑 A*；移动模式额外避开水面。
+  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe' })) {
     return apply([{ x: goal.x, z: goal.z }]);
   }
   const path = world.pathService.findPath(tr, goal, {
     flight: !!def.flight,
-    maxNodes: opts.maxNodes || 3000
+    maxNodes: opts.maxNodes || 3000,
+    costMode: opts.costMode || 'safe'
   });
   if (path && path.length) return apply(path);
   ai.moveTarget = null;
@@ -154,7 +155,11 @@ export function movementUpdate(world, dt) {
       const staminaRatio = med.stamina / 100;
       if (staminaRatio < 0.15) speed *= 0.62;
     }
-    if (e.get('health').armor?.speedMul) speed *= e.get('health').armor.speedMul;
+    const armorSpeed = e.get('health').armor?.speedMul;
+    if (armorSpeed && armorSpeed < 1) {
+      const fit = Math.min(0.75, (world.session?.upgradesUsed?.plating || 0) * 0.12);
+      speed *= 1 - (1 - armorSpeed) * (1 - fit);
+    } else if (armorSpeed) speed *= armorSpeed;
     const depth = world.mapService.waterDepth(tr.x, tr.z);
     if (depth > 0.15) speed *= sim.waterSpeed;
     if (world.mapService.isRoad(tr.x, tr.z)) speed *= 1.12;
@@ -180,16 +185,33 @@ export function movementUpdate(world, dt) {
     };
 
     if (blocked(nx, nz)) {
-      if (!blocked(nx, tr.z)) { nz = tr.z; }
-      else if (!blocked(tr.x, nz)) { nx = tr.x; }
-      else {
+      // 沿墙滑行 + 左右试探，避免单位在拐角或窄口前原地卡死。
+      let sidestep = null;
+      for (const ang of [0.65, -0.65, 1.15, -1.15]) {
+        const cs = Math.cos(ang), sn = Math.sin(ang);
+        const sx = dirX * cs - dirZ * sn;
+        const sz = dirX * sn + dirZ * cs;
+        const px = tr.x + sx * step, pz = tr.z + sz * step;
+        if (!blocked(px, pz)) { sidestep = { x: px, z: pz, dx: sx, dz: sz }; break; }
+      }
+      if (sidestep) {
+        nx = sidestep.x; nz = sidestep.z; dirX = sidestep.dx; dirZ = sidestep.dz;
+      } else if (!blocked(nx, tr.z)) {
+        nz = tr.z;
+      } else if (!blocked(tr.x, nz)) {
+        nx = tr.x;
+      } else {
         nx = tr.x; nz = tr.z;
         ai.stuck += dt;
-        if (ai.stuck > 1.2) {
+        if (ai.stuck > 0.8) {
           ai.stuck = 0;
-          if (ai.moveTarget) setMoveTarget(world, e, ai.moveTarget.x, ai.moveTarget.z);
+          const side = (e.id.charCodeAt(e.id.length - 1) % 2) ? 1 : -1;
+          const p = world.pathService.findNearbyOpen(tr.x - dirZ * side * 2.5, tr.z + dirX * side * 2.5, 4);
+          if (ai.moveTarget) setMoveTarget(world, e, p.x, p.z, { direct: true });
         }
       }
+    } else {
+      ai.stuck = 0;
     }
 
     tr.x = clamp(nx, -world.mapService.half + 1, world.mapService.half - 1);

@@ -11,15 +11,23 @@ import {
 import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
 import { startTreatment } from '../sim/systems/MedicalSystem.js';
 import { throwExplosive } from '../sim/systems/ProjectileSystem.js';
-import { spawnClone, spawnEnemy } from '../sim/EntityFactory.js';
+import { spawnClone, spawnEnemy, spawnZone } from '../sim/EntityFactory.js';
 import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp } from '../core/math.js';
-import { keybindsFor } from './Keybinds.js';
+import { keybindsFor, keyLabel } from './Keybinds.js';
 import { AudioManager } from '../audio/AudioManager.js';
 
 const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
+const DATA_LABELS = {
+  sim: '战术参数', units: '单位档案', weapons: '武器数据', ammo: '弹药数据',
+  explosives: '爆炸物', medical: '医疗资料', ai: 'AI 参数', mapgen: '地形生成',
+  factions: '阵营资料', barks: '语音台词', missions: '行动档案', economy: '经济与升级',
+  kits: '套装模板', about: '版本信息'
+};
+const LOAD_STEPS = DATA_FILES.length + 4;
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export class App {
   constructor() {
@@ -34,6 +42,7 @@ export class App {
     this.selected = new Set();
     this.paused = false;
     this.armedCommand = null;
+    this.leftMode = 'move';
     this.keys = {};
     this.selectionBox = null;
     this._panStart = null;
@@ -53,28 +62,60 @@ export class App {
   }
 
   async boot() {
+    this.setLoading(0, LOAD_STEPS, '正在启动战术终端', '正在连接本地数据…');
     try {
-      this.data = await this.loadData();
+      this.data = await this.loadData((done, total, name) => {
+        this.setLoading(done, LOAD_STEPS, `正在加载${DATA_LABELS[name] || name}`,
+          `data/${name}.json · 已加载 ${Math.round(done / total * 100)}%`);
+      });
     } catch (e) {
       this.fatal(e);
       return;
     }
+    this.setLoading(DATA_FILES.length + 1, LOAD_STEPS, '正在建立战役档案', '读取兵营、仓库与行动记录…');
     this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null);
     this.keybinds = keybindsFor(this.campaign.state.settings);
+    this.setLoading(DATA_FILES.length + 2, LOAD_STEPS, '正在准备音频', '读取音频清单…');
     this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
+    this.setLoading(DATA_FILES.length + 3, LOAD_STEPS, '正在构建战术界面', '生成主菜单与操作终端…');
     this.ui = new UI(this);
     this.ui.showMainMenu();
     this.bindGlobal();
+    this.finishLoading();
     setInterval(() => this.updateDebug(), 500);
   }
 
-  async loadData() {
-    const entries = await Promise.all(DATA_FILES.map(async (name) => {
+  setLoading(step, total, label, hint) {
+    const fill = document.getElementById('loading-fill');
+    const stepEl = document.getElementById('loading-step');
+    const countEl = document.getElementById('loading-count');
+    const hintEl = document.getElementById('loading-hint');
+    const pct = total > 0 ? Math.max(0, Math.min(100, step / total * 100)) : 0;
+    if (fill) fill.style.width = `${pct}%`;
+    if (stepEl) stepEl.textContent = label || '正在加载';
+    if (countEl) countEl.textContent = `${step} / ${total}`;
+    if (hintEl) hintEl.textContent = hint || '';
+  }
+
+  finishLoading() {
+    this.setLoading(LOAD_STEPS, LOAD_STEPS, '加载完成', '正在进入伊利卡拉…');
+    const el = document.getElementById('loading-screen');
+    if (!el) return;
+    setTimeout(() => el.classList.add('done'), 160);
+    setTimeout(() => el.remove(), 700);
+  }
+
+  async loadData(onProgress) {
+    const results = new Array(DATA_FILES.length);
+    let done = 0;
+    await Promise.all(DATA_FILES.map(async (name, index) => {
       const res = await fetch(`data/${name}.json`, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`加载 data/${name}.json 失败 (${res.status})`);
-      return [name, await res.json()];
+      results[index] = [name, await res.json()];
+      done++;
+      onProgress?.(done, DATA_FILES.length, name);
     }));
-    return Object.fromEntries(entries);
+    return Object.fromEntries(results);
   }
 
   fatal(err) {
@@ -85,15 +126,19 @@ export class App {
   // ---------------------------------------------------------------- mission
   startMission(mission, deployment) {
     this.fatal = false;
+    const sandbox = !!mission?.sandbox;
     const econ = this.data.economy;
     const count = deployment?.squads?.reduce((n, sq) => n + (sq.units?.length || 0), 0) || 0;
-    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
-    if (this.campaign.state.money < cost) {
+    const cost = sandbox ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
+    if (!sandbox && this.campaign.state.money < cost) {
       this.ui.toast(`空投费用不足：需要 ₡${cost}`, 'bad');
       return false;
     }
-    this.campaign.state.money -= cost;
-    this.campaign.save();
+    if (!sandbox) {
+      this.campaign.state.money -= cost;
+      this.campaign.state.started = true;
+      this.campaign.save();
+    }
     this.cleanupMission();
     this.ui.clear();
     try {
@@ -113,16 +158,20 @@ export class App {
     this.paused = false;
     this.ending = false;
     this.armedCommand = null;
+    this.leftMode = 'move';
     this.directUnit = null;
     this.focusWorld(this.session.insertionPoint.x, this.session.insertionPoint.z);
     this.world.eventBus.on('missionEnd', (result) => this.endMission(result));
     this.loop = new GameLoop({ fixedStep: 1 / this.data.sim.tickRate });
+    this.loop.timeScale = 1;
     this.loop.onTick = (dt) => this.tick(dt);
     this.loop.onRender = () => this.render();
     this.loop.start();
     this.audio?.playMusic('mission');
-    this.ui.toast(`任务开始：${mission.name}`, 'good');
+    this.ui.toast(sandbox ? `沙盒开始：${mission.name}` : `任务开始：${mission.name}`, 'good');
     this.updateHint();
+    this.hud?.refreshModes?.();
+    this.hud?.refreshSpeed?.();
   }
 
   tick(dt) {
@@ -197,6 +246,7 @@ export class App {
     this.selected.clear();
     this.paused = false;
     this.armedCommand = null;
+    this.leftMode = 'move';
     this.selectionBox = null;
     this.hideSelectionBox();
   }
@@ -204,15 +254,18 @@ export class App {
   endMission(result) {
     if (this.ending) return;
     this.ending = true;
+    const sandbox = !!this.session?.mission?.sandbox;
     if (this.loop) this.loop.stop();
-    try {
-      this.campaign.applyResult(result);
-      this.campaign.returnMissionKits(result);
-      this.campaign.save();
-    } catch (e) { console.error(e); }
+    if (!sandbox) {
+      try {
+        this.campaign.applyResult(result);
+        this.campaign.returnMissionKits(result);
+        this.campaign.save();
+      } catch (e) { console.error(e); }
+    }
     const r = result;
     this.cleanupMission();
-    this.ui.showAfterAction(r);
+    this.ui.showAfterAction(r, sandbox);
     this.ending = false;
   }
 
@@ -243,13 +296,19 @@ export class App {
     window.addEventListener('keydown', (ev) => {
       if (ev.key === '`' || ev.key === '~') {
         ev.preventDefault();
-        ev.stopPropagation();
+        ev.stopImmediatePropagation();
         this.toggleDevConsole();
+      }
+      // F1 视野锥在任何界面都可切换；任务内即时生效。
+      if (ev.key === 'F1') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.toggleVision();
       }
       // F3 在任何界面都可用：主菜单、部署、任务内都能查看性能。
       if (ev.key === 'F3') {
         ev.preventDefault();
-        ev.stopPropagation();
+        ev.stopImmediatePropagation();
         this.toggleDebug();
       }
     }, true);
@@ -300,7 +359,6 @@ export class App {
       return;
     }
     if (ev.button === 0) {
-      if (this.armedCommand) { this.executeArmed(ev); return; }
       this.startSelection(ev);
     }
   }
@@ -329,7 +387,7 @@ export class App {
     this.view.hovered = ent;
     const canvas = document.getElementById('game-canvas');
     canvas.classList.toggle('cursor-pointer', !!ent);
-    canvas.classList.toggle('cursor-crosshair', !ent && !!this.armedCommand);
+    canvas.classList.toggle('cursor-crosshair', false);
   }
 
   onMouseUp(ev) {
@@ -348,7 +406,7 @@ export class App {
   onContextMenu(ev) {
     ev.preventDefault();
     if (!this.session || this.view?.mode === 'direct' || this.view?.mode === '3d') return;
-    if (this.armedCommand) { this.armedCommand = null; this.updateHint(); return; }
+    this.armedCommand = null;
     const units = this.selectedUnits();
     if (!units.length) return;
     const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 34 });
@@ -357,11 +415,7 @@ export class App {
       this.ui.toast(ok ? `攻击：${enemy.get('team').name}` : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
       return;
     }
-    const ground = this.view.screenToGround(ev.clientX, ev.clientY);
-    if (!ground) return;
-    const type = ev.ctrlKey ? 'attackMove' : 'move';
-    const ok = issueMove(this.world, units, ground.x, ground.z, type);
-    if (!ok) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
+    this.issueModeCommand(ev);
   }
 
   onWheel(ev) {
@@ -443,7 +497,13 @@ export class App {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const k = ev.key.toLowerCase();
     const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    if ((ev.ctrlKey || ev.metaKey) && k === 'a') {
+    if (!ev.ctrlKey && !ev.metaKey && (ev.key === ',' || ev.key === '.' || ev.key === '/')) {
+      ev.preventDefault();
+      if (ev.key === '/') this.setSpeed(1);
+      else this.adjustSpeed(ev.key === '.' ? 1 : -1);
+      return;
+    }
+    if (k === 'q' && !ev.ctrlKey && !ev.metaKey) {
       ev.preventDefault();
       this.selectAll();
       return;
@@ -458,6 +518,11 @@ export class App {
       ev.preventDefault();
       this.cycleDirectStance();
       return;
+    }
+    if (this.view?.mode !== 'direct' && !ev.repeat) {
+      if (k === binds.modeMove) { ev.preventDefault(); this.setLeftMode('move'); return; }
+      if (k === binds.modeMarch) { ev.preventDefault(); this.setLeftMode('march'); return; }
+      if (k === binds.modeForce) { ev.preventDefault(); this.setLeftMode('force'); return; }
     }
     if (k === binds.pause) { ev.preventDefault(); this.togglePause(); return; }
     if (ev.key === 'Escape') {
@@ -481,29 +546,17 @@ export class App {
       else this.enterDirectControl();
       return;
     }
-    if (k === binds.focus) { this.focusSelected(); return; }
-    if (k === binds.move) { this.armCommand('move'); return; }
-    if (k === binds.attackMove) { this.armCommand('attackMove'); return; }
-    if (k === binds.stop || k === 'backspace') { ev.preventDefault(); this.stopSelected(); return; }
-    if (k === binds.hold) { this.holdSelected(); return; }
-    if (k === binds.cover) { this.coverSelected(); return; }
-    if (k === binds.suppress) { this.armCommand('suppress'); return; }
-    if (k === binds.retreat) { this.retreatSelected(); return; }
-    if (k === binds.extract) { this.extractSelected(); return; }
+    if (k === binds.stop) { ev.preventDefault(); this.stopSelected(); return; }
+    if (k === binds.split) { this.splitSquad(); return; }
+    if (k === binds.merge) { this.mergeSquads(); return; }
     if (k === binds.reload) { this.reloadSelected(); return; }
-    if (k === binds.artillery) { this.armCommand('artillery'); return; }
     if (k === binds.grenade) {
       if (this.view?.mode === 'direct' && this.directUnit) this.directGrenade();
       else this.ui.toast('投掷由 AI 自动决策；接管单位后可手动投掷', 'warn');
       return;
     }
-    if (k === binds.reinforce) { this.reinforce(); return; }
-    if (k === binds.split) { this.splitSquad(); return; }
-    if (k === binds.merge) { this.mergeSquads(); return; }
     if (k === binds.cycle) { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
-    if (k === binds.selectAll) { ev.preventDefault(); this.selectAll(); return; }
     if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
-    if (ev.key === 'F3') { ev.preventDefault(); this.toggleDebug(); }
   }
 
   applyCameraKeys(dt) {
@@ -543,6 +596,68 @@ export class App {
   }
 
   // ---------------------------------------------------------------- commands
+  setLeftMode(mode) {
+    if (!['move', 'march', 'force'].includes(mode)) return;
+    if (this.view?.mode === 'direct') this.exitDirectControl(true);
+    this.leftMode = mode;
+    this.armedCommand = null;
+    this.selectionBox = null;
+    this.hideSelectionBox();
+    this.hud?.refreshModes?.();
+    this.updateHint();
+    this.ui?.toast?.({
+      move: '右键指令：移动（低成本路线，可被战斗打断）',
+      march: '右键指令：急行军（最短路线，可冲刺）',
+      force: '右键指令：强制令（不计代价，只做必要反击）'
+    }[mode], 'info');
+  }
+
+  issueModeCommand(ev) {
+    if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能下达指挥', 'warn'); return; }
+    const units = this.selectedUnits();
+    if (!units.length) { this.ui.toast('先框选单位，再右键下达指令', 'warn'); return; }
+    const ground = this.view.screenToGround(ev.clientX, ev.clientY);
+    if (!ground) return;
+    const type = this.leftMode || 'move';
+    const ok = issueMove(this.world, units, ground.x, ground.z, type);
+    if (!ok) this.ui.toast('指令被拒绝：检查通讯链路或目标是否可达', 'bad');
+  }
+
+  setSpeed(mult) {
+    const speeds = [0.25, 0.5, 1, 2, 5];
+    const speed = speeds.reduce((a, b) => Math.abs(b - mult) < Math.abs(a - mult) ? b : a, 1);
+    if (this.loop) this.loop.timeScale = speed;
+    this.hud?.refreshSpeed?.();
+    this.ui?.toast?.(`仿真速度 ×${speed}`, 'info');
+  }
+
+  adjustSpeed(dir) {
+    const speeds = [0.25, 0.5, 1, 2, 5];
+    const cur = this.loop?.timeScale || 1;
+    const idx = speeds.findIndex(v => Math.abs(v - cur) < 0.01);
+    const next = speeds[Math.max(0, Math.min(speeds.length - 1, (idx < 0 ? 2 : idx) + Math.sign(dir)))];
+    this.setSpeed(next);
+  }
+
+  toggleVision() {
+    if (!this.session || !this.view) return;
+    const settings = this.campaign.state.settings || (this.campaign.state.settings = {});
+    settings.showVision = !settings.showVision;
+    this.view.showVision = settings.showVision;
+    this.campaign.save();
+    this.ui.toast(settings.showVision ? '视野锥：开启（F1）' : '视野锥：关闭（F1）', 'info');
+    this.hud?.refreshModes?.();
+  }
+
+  selectSquad(squadId) {
+    if (this.view?.mode === 'direct') this.exitDirectControl(true);
+    const units = this.world.queryTeam('player').filter(e => e.get('team')?.squadId === squadId);
+    if (!units.length) return;
+    this.selected = new Set(units);
+    this.view?.setSelection(this.selected);
+    this.ui.toast(`已选中小队 ${squadId} · ${units.length} 人`, 'info');
+  }
+
   armCommand(cmd) {
     if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能下达指挥', 'warn'); return; }
     if (!this.selectedUnits().length) { this.ui.toast('先选择单位', 'warn'); return; }
@@ -551,7 +666,8 @@ export class App {
     this.ui.toast({
       move: '选择地面位置移动', attackMove: '选择地面位置攻击移动',
       attack: '选择敌方单位攻击', focus: '选择敌方单位集火',
-      suppress: '选择敌方单位压制', artillery: '选择炮击坐标'
+      suppress: '选择敌方单位压制', artillery: '选择炮击坐标',
+      reinforce: '选择增援空投落点', pod: '选择返回舱落点'
     }[cmd] || '选择目标', 'info');
   }
 
@@ -580,6 +696,10 @@ export class App {
       if (!issueMove(this.world, units, ground.x, ground.z, 'attackMove')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
     } else if (cmd === 'artillery') {
       requestArtillery(this.world, ground.x, ground.z);
+    } else if (cmd === 'reinforce') {
+      this.confirmReinforce(ground.x, ground.z);
+    } else if (cmd === 'pod') {
+      this.confirmReturnPod(ground.x, ground.z);
     }
   }
 
@@ -622,11 +742,10 @@ export class App {
   }
 
   reloadSelected() {
-    if (this.view?.mode !== 'direct' || !this.directUnit) {
-      this.ui.toast('装填由 AI 自动处理；接管单位后可手动装填', 'warn');
-      return;
-    }
-    const ok = startReload(this.world, this.directUnit);
+    const units = this.selectedUnits();
+    if (units.length !== 1 && !this.directUnit) { this.ui.toast('请选择单个单位', 'warn'); return; }
+    const e = this.directUnit || units[0];
+    const ok = startReload(this.world, e);
     this.ui.toast(ok ? '装填中' : '无需装填或没有备弹', ok ? 'info' : 'warn');
   }
 
@@ -718,7 +837,48 @@ export class App {
     }
   }
 
-  reinforce() {
+  armReinforce() {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
+    this.armCommand('reinforce');
+    return true;
+  }
+
+  confirmReinforce(x, z) {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
+    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const ids = s.reserve.slice(0, size);
+    const econ = this.data.economy;
+    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
+    const names = ids.map(id => this.campaign.getClone(id)?.name || id);
+    const canPay = this.campaign.state.money >= cost;
+    this.ui.modal(`
+      <div class="modal panel">
+        <h2>增援空投</h2>
+        <div class="small muted" style="line-height:1.8">落点 <b>${Math.round(x)}, ${Math.round(z)}</b>。空投会吸引附近敌军，建议先清理落点或选择掩体后方。</div>
+        <div class="warehouse-box" style="margin-top:10px">
+          <div class="wh-row"><span>人员</span><span>${ids.length} 人 · ${esc(names.join('、'))}</span></div>
+          <div class="wh-row"><span>费用</span><span>₡${cost}（基础 ${econ.airdropBase || 0} + 每人 ${econ.airdropPerPerson || 0}）</span></div>
+          <div class="wh-row"><span>余额</span><span class="${canPay ? '' : 'red'}">₡${this.campaign.state.money}${canPay ? '' : ' · 不足'}</span></div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:16px">
+          <button data-x="cancel">取消</button>
+          <button class="primary" data-x="ok" ${canPay ? '' : 'disabled'}>确认空投</button>
+        </div>
+      </div>`, (root) => {
+      root.querySelector('[data-x="cancel"]').onclick = () => this.ui.closeModal();
+      root.querySelector('[data-x="ok"]').onclick = () => {
+        this.ui.closeModal();
+        this.reinforce(x, z);
+      };
+    });
+    return true;
+  }
+
+  reinforce(x = null, z = null) {
     const s = this.session?.session;
     if (!s || s.status !== 'active') return false;
     if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
@@ -727,33 +887,41 @@ export class App {
     const econ = this.data.economy;
     const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
     if (this.campaign.state.money < cost) { this.ui.toast(`增援空投费用不足：需要 ₡${cost}`, 'bad'); return false; }
+    const center = (x == null || z == null) ? s.insertionPoint : { x, z };
+    if (this.world.mapService.isBlocked(center.x, center.z) || this.world.mapService.isDeepWater(center.x, center.z)) {
+      const open = this.world.pathService.findNearbyOpen(center.x, center.z, 18);
+      center.x = open.x; center.z = open.z;
+    }
     this.campaign.state.money -= cost;
     this.campaign.save();
     const sid = 'R' + (s.nextReinforceSquad = (s.nextReinforceSquad || 0) + 1);
-    const center = s.insertionPoint;
     let first = null;
     ids.forEach((rid, i) => {
       const clone = this.campaign.getClone(rid);
       if (!clone) return;
       const ang = (i / Math.max(1, ids.length)) * Math.PI * 2;
       const r = 5 + Math.sqrt(i) * 2.2;
-      let x = center.x + Math.cos(ang) * r;
-      let z = center.z + Math.sin(ang) * r;
-      if (this.world.mapService.isBlocked(x, z) || this.world.mapService.isDeepWater(x, z)) {
-        const open = this.world.pathService.findNearbyOpen(x, z, 12);
-        x = open.x; z = open.z;
+      let px = center.x + Math.cos(ang) * r;
+      let pz = center.z + Math.sin(ang) * r;
+      if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
+        const open = this.world.pathService.findNearbyOpen(px, pz, 12);
+        px = open.x; pz = open.z;
       }
       const e = spawnClone(this.world, {
         id: 'P-' + clone.id,
         rosterId: clone.id,
         type: clone.type,
+        name: clone.name,
         squadId: sid,
-        x, z,
+        x: px, z: pz,
         loadout: clone.equipment,
         xp: clone.xp,
         rank: clone.rank,
-        wounds: clone.wounds
+        wounds: clone.wounds,
+        upgrades: this.campaign.upgrades
       });
+      e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
+      e.get('ai').weaponSkill = this.campaign.upgrades.marksmanship || 0;
       s.playerUnitIds.add(e.id);
       if (!first) first = e;
     });
@@ -766,6 +934,77 @@ export class App {
     this.ui.toast(`增援抵达：${ids.length} 人 · 费用 ₡${cost}`, 'good');
     this.world.notify(`增援小队 ${sid} 已空投`, 'good');
     this.hud?.refreshUnitPanel();
+    return true;
+  }
+
+  armReturnPod() {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return false; }
+    this.armCommand('pod');
+    return true;
+  }
+
+  confirmReturnPod(x, z) {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return false; }
+    let threat = 0;
+    for (const e of this.world.entities.values()) {
+      if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
+      const t = e.get('transform');
+      if (t && Math.hypot(t.x - x, t.z - z) <= 500) threat++;
+    }
+    const cap = this.data.economy.returnPodCapacity || 10;
+    const base = this.data.economy.returnPodBase || 60;
+    this.ui.modal(`
+      <div class="modal panel">
+        <h2>呼叫返回舱</h2>
+        <div class="small muted" style="line-height:1.8">落点 <b>${Math.round(x)}, ${Math.round(z)}</b>。返回舱容量 ${cap} 人，登舱需要 ${s.extractionHold || 5} 秒；费用在结算时按实际使用舱体扣除。</div>
+        <div class="warehouse-box" style="margin-top:10px">
+          <div class="wh-row"><span>防空威胁</span><span class="${threat ? 'amber' : ''}">${threat ? `${threat} 个敌军在 500 米内 · 可能被拦截` : '未发现近距防空火力'}</span></div>
+          <div class="wh-row"><span>舱体费用</span><span>₡${base} / 舱 · 容量 ${cap}</span></div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:16px">
+          <button data-x="cancel">取消</button>
+          <button class="primary" data-x="ok">确认呼叫</button>
+        </div>
+      </div>`, (root) => {
+      root.querySelector('[data-x="cancel"]').onclick = () => this.ui.closeModal();
+      root.querySelector('[data-x="ok"]').onclick = () => {
+        this.ui.closeModal();
+        this.callReturnPod(x, z, threat);
+      };
+    });
+    return true;
+  }
+
+  callReturnPod(x, z, threat = 0) {
+    const s = this.session?.session;
+    if (!s || s.status !== 'active') return false;
+    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活', 'warn'); return false; }
+    let px = x, pz = z;
+    if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
+      const open = this.world.pathService.findNearbyOpen(px, pz, 24);
+      px = open.x; pz = open.z;
+    }
+    if (threat > 0 && Math.random() < Math.min(0.65, 0.18 + threat * 0.05)) {
+      this.world.notify('返回舱被防空火力拦截，未能抵达', 'bad');
+      this.ui.toast('返回舱被拦截：换一个远离敌军的落点再试', 'bad');
+      return false;
+    }
+    const cap = this.data.economy.returnPodCapacity || 10;
+    const zone = spawnZone(this.world, 'extraction', px, pz, 9, {
+      label: '返回舱', active: true, hold: s.extractionHold || 5
+    });
+    const pod = {
+      id: 'POD' + (s.podIndex = (s.podIndex || 0) + 1),
+      zoneId: zone.id, x: px, z: pz, capacity: cap, boarded: 0, active: true
+    };
+    s.pods = s.pods || [];
+    s.pods.push(pod);
+    this.world.notify(`返回舱已抵达：容量 ${cap} 人 · 登舱 ${s.extractionHold || 5} 秒`, 'good');
+    this.ui.toast('返回舱已抵达：带人进入绿圈登舱', 'good');
     return true;
   }
 
@@ -793,13 +1032,9 @@ export class App {
   }
 
   useMedical(item) {
-    if (this.view?.mode !== 'direct' || !this.directUnit) {
-      this.ui.toast('医疗由 AI 自动决策；接管单位后可手动处理', 'warn');
-      return;
-    }
     const units = this.selectedUnits();
-    if (units.length !== 1) { this.ui.toast('请选择单个单位', 'warn'); return; }
-    const e = units[0];
+    if (units.length !== 1 && !this.directUnit) { this.ui.toast('请选择单个单位', 'warn'); return; }
+    const e = this.directUnit || units[0];
     const med = e.get('medical');
     if (!med) { this.ui.toast('机械单位无法使用医疗物品', 'warn'); return; }
     const part = med.wounds.find(w => !w.bandaged)?.part || null;
@@ -809,13 +1044,10 @@ export class App {
   }
 
   switchWeapon(slot) {
-    if (this.view?.mode !== 'direct' || !this.directUnit) {
-      this.ui.toast('换武器由 AI 自动决策；接管单位后可手动切换', 'warn');
-      return;
-    }
     const units = this.selectedUnits();
-    if (units.length !== 1) return;
-    if (switchWeapon(this.world, units[0], slot)) { this.ui.toast('切换武器', 'info'); this.hud?.refreshUnitPanel(); }
+    if (units.length !== 1 && !this.directUnit) { this.ui.toast('请选择单个单位', 'warn'); return; }
+    const e = this.directUnit || units[0];
+    if (switchWeapon(this.world, e, slot)) { this.ui.toast('切换武器', 'info'); this.hud?.refreshUnitPanel(); }
     else this.ui.toast('没有可用武器', 'warn');
   }
 
@@ -1057,18 +1289,24 @@ export class App {
           for (const e of w.aliveEnemies()) e.alive = false, w.remove(e.id);
           this.devLog('已清除所有敌军', 'ok');
           break;
-        case 'objective':
+        case 'objective': {
           if (!s) break;
           for (const o of s.objectives) o.done = true;
           s.extractionUnlocked = true;
+          const ezone = w.get(s.extractionZoneId);
+          if (ezone) ezone.get('zone').active = true;
           this.devLog('所有目标已标记完成，撤离已激活', 'ok');
           break;
-        case 'win':
+        }
+        case 'win': {
           if (!s) break;
           for (const o of s.objectives) o.done = true;
           s.extractionUnlocked = true;
+          const ezone = w.get(s.extractionZoneId);
+          if (ezone) ezone.get('zone').active = true;
           this.devLog('目标完成；前往撤离点即可结算', 'ok');
           break;
+        }
         case 'lose':
           if (!s) break;
           finishMission(w, s, false, '开发者指令：任务失败');
@@ -1194,8 +1432,10 @@ export class App {
         </div>
         <div class="sep"></div>
         <div class="tiny muted" style="line-height:1.7">
-          左键框选 · 右键移动/攻击 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>
-          B 切换视角 · V 接管单位 · P 暂停 · F3 调试
+          左键永久框选 · 右键执行当前指令 / 攻击敌人<br>
+          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>
+          F 拆分 / J 合并 · Q 全选 · , . / 减速 / 加速 / 复位<br>
+          F1 视野锥 · B 切换视角 · V 接管单位 · P 暂停 · F3 调试
         </div>
       </div>`, (root) => {
       root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
@@ -1203,13 +1443,16 @@ export class App {
         root.querySelector('.pause-card').innerHTML = `
           <h2>操作说明</h2>
           <div class="small muted" style="line-height:1.9">
-            左键拖拽框选，点击选择单个单位；Shift 追加选择。<br>
-            右键地面：移动；右键敌人：攻击；Ctrl+右键：攻击移动。<br>
+            左键永久点选 / 拖拽框选，Shift 追加；右键执行当前指令或攻击敌人。<br>
+            M 移动：优先低成本路线，接敌后停下反击。<br>
+            N 急行军：最短路线并冲刺，接敌后停下反击。<br>
+            L 强制令：不计代价前进，只做必要还击，不追击。<br>
+            底部状态栏显示当前右键指令；, 减速、. 加速、/ 恢复 ×1。<br>
             中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角。<br>
-            B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位（WASD 移动，鼠标瞄准，左键射击，右键瞄准，Shift 切换姿态）。<br>
-            C 找掩体 · X 压制 · H 坚守 · Y 撤退 · E 前往撤离点 · T 炮击。<br>
-            装填、医疗、换武器、投掷由 AI 自动决策；接管时可在右侧面板或按 R/G 手动操作。<br>
-            没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒。
+            F1 开关视野锥；B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位。<br>
+            Q 全选；F 拆分、J 合并小队。<br>
+            装填、医疗、换武器、投掷、找掩体、躲避炮火与目标选择由 AI 自主完成。<br>
+            没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒；队长/接收者倒地会加重延迟或失联。
           </div>
           <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-p="resume">继续</button></div>`;
         root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
@@ -1238,7 +1481,8 @@ export class App {
       el.textContent = {
         move: '移动：点击地面', attackMove: '攻击移动：点击地面',
         attack: '攻击：点击敌人', focus: '集火：点击敌人',
-        suppress: '压制：点击敌人', artillery: '炮击：点击坐标（8 秒后弹着）'
+        suppress: '压制：点击敌人', artillery: '炮击：点击坐标（8 秒后弹着）',
+        reinforce: '增援：点击空投落点', pod: '返回舱：点击落点'
       }[this.armedCommand] || '选择目标';
       el.style.color = 'var(--amber)';
       return;
@@ -1248,37 +1492,147 @@ export class App {
       el.style.color = 'var(--amber)';
       return;
     }
-    el.textContent = '左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · Q/Ctrl+A 全选 · B 切换视角 · V 接管';
-    el.style.color = '';
+    const modeName = { move: '移动', march: '急行军', force: '强制令' }[this.leftMode] || '移动';
+    const modeHint = {
+      move: '低成本路线，接敌后停下反击',
+      march: '最短路线并冲刺，接敌后停下反击',
+      force: '不计代价前进，只做必要还击'
+    }[this.leftMode] || '';
+    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
+    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Q 全选 · F1 视野 · B 视角 · V 接管 · , . / 调速`;
+    el.style.color = 'var(--cyan)';
   }
 
   toggleDebug() {
     this.debug = !this.debug;
-    const panel = document.getElementById('debug-panel');
+    const panel = this.ensureDebugPanel();
     if (panel) panel.classList.toggle('hidden', !this.debug);
     this.updateDebug();
+  }
+
+  ensureDebugPanel() {
+    const panel = document.getElementById('debug-panel');
+    if (!panel) return null;
+    if (panel.dataset.ready) return panel;
+    panel.dataset.ready = '1';
+    panel.innerHTML = `
+      <div class="debug-head" id="debug-drag">
+        <span>调试 / 性能</span>
+        <span class="debug-actions">
+          <button type="button" data-debug="collapse" title="折叠 / 展开">−</button>
+          <button type="button" data-debug="reset" title="重置位置与大小">↺</button>
+        </span>
+      </div>
+      <div class="debug-body" id="debug-body"></div>
+      <div class="debug-resize" id="debug-resize" title="拖动调整大小"></div>`;
+    panel.querySelector('[data-debug="collapse"]').onclick = () => {
+      panel.classList.toggle('collapsed');
+      this.saveDebugLayout(panel);
+    };
+    panel.querySelector('[data-debug="reset"]').onclick = () => {
+      panel.classList.remove('collapsed');
+      panel.style.left = panel.style.top = panel.style.width = panel.style.height = panel.style.right = '';
+      panel.style.removeProperty('right');
+      this.saveDebugLayout(panel);
+    };
+    this.bindDebugDrag(panel);
+    this.restoreDebugLayout(panel);
+    return panel;
+  }
+
+  bindDebugDrag(panel) {
+    const head = panel.querySelector('#debug-drag');
+    let drag = null;
+    head.addEventListener('pointerdown', (ev) => {
+      if (ev.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      drag = { dx: ev.clientX - r.left, dy: ev.clientY - r.top };
+      head.setPointerCapture?.(ev.pointerId);
+      ev.preventDefault();
+    });
+    head.addEventListener('pointermove', (ev) => {
+      if (!drag) return;
+      const w = panel.offsetWidth;
+      const x = Math.max(0, Math.min(window.innerWidth - w, ev.clientX - drag.dx));
+      const y = Math.max(0, Math.min(window.innerHeight - 28, ev.clientY - drag.dy));
+      panel.style.left = `${x}px`;
+      panel.style.top = `${y}px`;
+      panel.style.right = 'auto';
+    });
+    const end = () => { if (drag) { drag = null; this.saveDebugLayout(panel); } };
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+
+    const handle = panel.querySelector('#debug-resize');
+    let resize = null;
+    handle.addEventListener('pointerdown', (ev) => {
+      const r = panel.getBoundingClientRect();
+      resize = { x: ev.clientX, y: ev.clientY, w: r.width, h: r.height };
+      handle.setPointerCapture?.(ev.pointerId);
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+    handle.addEventListener('pointermove', (ev) => {
+      if (!resize) return;
+      panel.style.width = `${Math.max(260, Math.min(window.innerWidth - 10, resize.w + ev.clientX - resize.x))}px`;
+      panel.style.height = `${Math.max(90, Math.min(window.innerHeight - 10, resize.h + ev.clientY - resize.y))}px`;
+    });
+    const endResize = () => { if (resize) { resize = null; this.saveDebugLayout(panel); } };
+    handle.addEventListener('pointerup', endResize);
+    handle.addEventListener('pointercancel', endResize);
+  }
+
+  debugLayoutKey() { return 'ha_debug_layout_v1'; }
+
+  saveDebugLayout(panel) {
+    if (!panel) return;
+    try {
+      const r = panel.getBoundingClientRect();
+      localStorage.setItem(this.debugLayoutKey(), JSON.stringify({
+        left: r.left, top: r.top, width: r.width, height: r.height,
+        collapsed: panel.classList.contains('collapsed')
+      }));
+    } catch {}
+  }
+
+  restoreDebugLayout(panel) {
+    try {
+      const raw = localStorage.getItem(this.debugLayoutKey());
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.collapsed) panel.classList.add('collapsed');
+      if (Number.isFinite(s.width)) panel.style.width = `${s.width}px`;
+      if (Number.isFinite(s.height)) panel.style.height = `${s.height}px`;
+      if (Number.isFinite(s.left) && Number.isFinite(s.top)) {
+        panel.style.left = `${Math.max(0, s.left)}px`;
+        panel.style.top = `${Math.max(0, s.top)}px`;
+        panel.style.right = 'auto';
+      }
+    } catch {}
   }
 
   updateDebug() {
     const panel = document.getElementById('debug-panel');
     if (!panel || !this.debug) return;
+    const body = panel.querySelector('#debug-body');
+    if (!body) return;
     const fps = this.loop?.fps || (this._fps.length ? this._fps.reduce((a, b) => a + b, 0) / this._fps.length : 0);
     const lines = [];
     lines.push(`<b>FPS</b> ${fps.toFixed(1)} · <b>TPS</b> ${(this.loop?.tps || 0).toFixed(1)} · <b>丢弃 tick</b> ${this.loop?.droppedTicks || 0}`);
-    lines.push(`<b>界面</b> ${this.session ? '任务' : (this.ui?.current ? '菜单/部署' : '启动中')} · <b>画质</b> ${this.view?.quality || '-'} · <b>debug</b> F3`);
+    lines.push(`<b>界面</b> ${this.session ? '任务' : (this.ui?.current ? '菜单/部署' : '启动中')} · <b>画质</b> ${this.view?.quality || '-'} · <b>速度</b> ×${this.loop?.timeScale || 1}`);
     if (!this.world) {
       lines.push(`<b>资金</b> ₡${this.campaign?.money ?? 0} · <b>兵营</b> ${this.campaign?.roster?.length ?? 0} 人`);
-      panel.innerHTML = lines.join('<br>');
+      body.innerHTML = lines.join('<br>');
       return;
     }
     const players = this.world.queryTeam('player');
     const enemies = this.world.aliveEnemies();
     const sel = this.selectedUnits();
-    lines.push(`<b>tick</b> ${this.world.tick} · t=${this.world.time.toFixed(2)}`);
-    lines.push(`<b>entities</b> ${this.world.entities.size} · P ${players.length} · E ${enemies.length}`);
-    lines.push(`<b>dataLine</b> ${this.world.dataLine.length} · rays ${this.world.activeRays.length} · fx ${this.world.effects.length} · proj ${this.world.projectiles.length}`);
-    lines.push(`<b>selected</b> ${sel.length} · <b>mode</b> ${this.view?.mode} · <b>paused</b> ${this.paused}`);
-    if (this.session) lines.push(`<b>status</b> ${this.session.status} · threat ${this.session.threat.toFixed(2)} · extraction ${this.session.extractionUnlocked}`);
+    lines.push(`<b>tick</b> ${this.world.tick} · t=${this.world.time.toFixed(2)} · <b>寻路节点</b> ${this.world.pathService?.nodesUsed || 0}`);
+    lines.push(`<b>实体</b> ${this.world.entities.size} · P ${players.length} · E ${enemies.length} · <b>弹体</b> ${this.world.projectiles.length}`);
+    lines.push(`<b>数据链</b> ${this.world.dataLine.length} · rays ${this.world.activeRays.length} · fx ${this.world.effects.length}`);
+    lines.push(`<b>选中</b> ${sel.length} · <b>视角</b> ${this.view?.mode} · <b>暂停</b> ${this.paused}`);
+    if (this.session) lines.push(`<b>状态</b> ${this.session.status} · 威胁 ${this.session.threat.toFixed(2)} · 撤离 ${this.session.extractionUnlocked}`);
     const perf = [...(this.world.perfStats?.values?.() || [])]
       .map(r => ({ ...r, avg: r.samples.length ? r.samples.reduce((a, b) => a + b, 0) / r.samples.length : 0 }))
       .sort((a, b) => b.avg - a.avg)
@@ -1296,6 +1650,6 @@ export class App {
       const aw = activeWeapon(e);
       lines.push(`${this.selected.has(e) ? '★' : ' '}${e.get('team').name}: hp ${Math.round(h.total)}/${Math.round(h.maxTotal)} · mor ${Math.round(ai.morale)} · sup ${Math.round(ai.suppression)} · ${aw ? aw.def.name + ' ' + aw.mag : '无'} · ${ai.state}`);
     }
-    panel.innerHTML = lines.join('<br>');
+    body.innerHTML = lines.join('<br>');
   }
 }

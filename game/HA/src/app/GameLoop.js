@@ -10,6 +10,7 @@ export class GameLoop {
     this.rafId = null;
     this.onTick = null;
     this.onRender = null;
+    this.timeScale = 1;
     this.fps = 0;
     this.tps = 0;
     this.droppedTicks = 0;
@@ -27,11 +28,12 @@ export class GameLoop {
       let dt = now - this.lastTime;
       this.lastTime = now;
       if (dt > this.maxFrame) dt = this.maxFrame;
-      this.accumulator += dt;
+      this.accumulator += dt * Math.max(0.05, this.timeScale || 1);
 
-      // 每帧最多追赶固定数量的 tick；积压过多时丢弃，避免渲染被仿真拖死。
+      // 每帧最多追赶固定数量的 tick；高倍速只是尝试提高 TPS，仿真本身过重时会自然受限。
+      const tickLimit = Math.max(1, Math.ceil(this.maxTicksPerFrame * Math.max(1, this.timeScale || 1)));
       let ticks = 0;
-      while (this.accumulator >= this.fixedStep && ticks < this.maxTicksPerFrame) {
+      while (this.accumulator >= this.fixedStep && ticks < tickLimit) {
         this.onTick && this.onTick(this.fixedStep);
         this.accumulator -= this.fixedStep;
         ticks++;

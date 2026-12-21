@@ -23,6 +23,7 @@ export class Campaign {
       upgrades: { marksmanship: 0, plating: 0, medical: 0, radio: 0, artillery: 0, carry: 0, squad: 0 },
       completed: [],
       mainDone: [],
+      started: false,
       ending: null,
       unlocked: ['tutorial'],
       contracts: [],
@@ -79,6 +80,7 @@ export class Campaign {
       if ((s.unlocked.includes('ruins') || s.unlocked.includes('sandstorm')) && !s.unlocked.includes('iceRelay')) s.unlocked.push('iceRelay');
       s.completed = s.completed || [];
       s.mainDone = s.mainDone || [];
+      s.started = !!s.started;
       s.ending = s.ending || null;
       s.upgrades = s.upgrades || {};
       s.roster = s.roster || [];
@@ -103,6 +105,11 @@ export class Campaign {
       if (!s.warehouse || !Object.keys(s.warehouse.weapons || {}).length && !Object.keys(s.warehouse.ammo || {}).length) this.seedWarehouse();
       return s;
     } catch { return null; }
+  }
+
+  hasSave() {
+    if (!this.storage) return false;
+    try { return !!this.storage.getItem(KEY); } catch { return false; }
   }
 
   save() {

@@ -13,12 +13,11 @@ export function createTeam(faction, squadId, role, name = '') {
 export function createHealth(def, data, upgrades = {}, armorName = null) {
   const bases = data.units.partBases;
   const mult = def.multiplier || 1;
-  const plating = 1 + (upgrades.plating || 0) * 0.06;
   const parts = {};
   const isRobot = def.kind === 'robot' || def.kind === 'hybrid';
 
   if (isRobot) {
-    const total = (def.hp || 800) * plating;
+    const total = (def.hp || 800);
     const shares = { chest: 0.50, head: 0.15, abdomen: 0.20, handL: 0.05, handR: 0.05, legL: 0.025, legR: 0.025 };
     for (const [k, s] of Object.entries(shares)) {
       parts[k] = { hp: total * s, max: total * s, disabled: false };
@@ -28,8 +27,8 @@ export function createHealth(def, data, upgrades = {}, armorName = null) {
       const base = bases[k] || 0;
       const hasWing = !!def.flight;
       const max = (k === 'wingL' || k === 'wingR')
-        ? (hasWing ? base * mult * plating : 0)
-        : base * mult * plating;
+        ? (hasWing ? base * mult : 0)
+        : base * mult;
       parts[k] = { hp: max, max, disabled: false };
     }
   }
@@ -104,7 +103,7 @@ export function createAI(profile = 'line', squadId = 'A', options = {}) {
     coverPoint: null, coverQuality: 0, coverStance: 'stand',
     suppression: 0, morale: options.morale ?? 70, moraleState: 'steady',
     alert: 0, lastBark: {}, barkCooldown: 0,
-    xp: options.xp || 0, rank: 0, skill: options.skill ?? 0.5,
+    xp: options.xp || 0, rank: 0, skill: options.skill ?? 0.5, weaponSkill: 0,
     stance: 'stand', sprint: false, trigger: false, forceFire: false,
     aimPart: null, aimTimer: 0, lastOrderAt: -999,
     medicTarget: null, treatTimer: 0, repairTimer: 0,

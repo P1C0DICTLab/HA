@@ -11,6 +11,7 @@
 - `menu-theme.mp3` — 主菜单音乐
 - `mission-ambient.mp3` — 任务环境音乐
 - `menu-theme.mid` — 原始 MIDI 占位（当前播放器读取 `menu-theme.json` 序列）
-- `menu-theme.json` — MIDI 风格音符序列
+- `menu-theme.json` — 主菜单 MIDI 风格音符序列
+- `mission-ambient.json` — 任务环境 MIDI 风格音符序列
 
-音频文件为空或缺失时不会报错，只会跳过播放。
+音频文件为空或缺失时不会报错：音效自动使用程序化合成，音乐自动回退到对应 JSON 序列。

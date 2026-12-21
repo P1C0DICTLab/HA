@@ -145,6 +145,7 @@ function aimTimeFor(w, entity, dist) {
   const cls = w.def.class;
   let base = cls === 'sniper' || cls === 'laserSniper' ? 1.1 : (cls === 'mg' ? 0.7 : 0.45);
   base *= 1 - (ai.skill || 0) * 0.25;
+  base *= 1 - Math.min(0.4, (ai.weaponSkill || 0) * 0.08);
   if (dist > w.def.preferredRange * 2) base *= 1.25;
   if (entity.get('medical')?.pain > 60) base *= 1.3;
   return base;
@@ -155,7 +156,8 @@ export function hitChance(world, shooter, target, w, dist) {
   const def = shooter.get('unit')?.def || {};
   const acc = world.config.sim.accuracy;
   const med = shooter.get('medical');
-  let chance = acc.base + (ai.skill || 0.5) * acc.skillWeight;
+  // 技能只影响瞄准/装填等操作速度，不直接提高基础命中率。
+  let chance = acc.base;
   chance *= (w.def.stability || 1) * (def.stability || 1);
 
   const pref = w.def.preferredRange || 100;
@@ -321,7 +323,8 @@ export function startReload(world, entity) {
   if (reserve <= 0) return false;
   const skill = entity.get('ai')?.skill || 0.5;
   w.state = 'reloading';
-  w.reloadTimer = w.def.reload * (1 - skill * 0.22);
+  const weaponSkill = entity.get('ai')?.weaponSkill || 0;
+  w.reloadTimer = w.def.reload * (1 - skill * 0.22) * (1 - Math.min(0.4, weaponSkill * 0.08));
   w.burstLeft = 0;
   w.aimTime = 0;
   barkIf(world, entity, 'reload', 10);

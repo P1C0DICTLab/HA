@@ -54,7 +54,8 @@ export class UI {
   showMainMenu() {
     this.app.audio?.playMusic('menu');
     const c = this.campaign;
-    const hasProgress = c.state.missionsDone > 0 || c.roster.length > 0;
+    const hasProgress = !!(c.state.started || c.state.missionsDone > 0 || c.state.totalKills > 0
+      || c.state.totalExtracted > 0 || c.state.completed?.length || c.state.mainDone?.length);
     const html = `
       <div class="screen main-menu-screen">
         <div class="main-menu">
@@ -73,11 +74,10 @@ export class UI {
           </div>
           <div class="main-actions">
             <div class="main-actions-head"><span>作战终端</span><small>OPERATIONS</small></div>
-            <button class="main-action primary" data-a="continue"><span>继续战役</span><small>${hasProgress ? '返回行动选择' : '从第一次降落开始'}</small></button>
-            <button class="main-action" data-a="new"><span>新战役</span><small>清除当前进度并重新开始</small></button>
+            ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
+            <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与资金'}</small></button>
             <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
-            <button class="main-action" data-a="roster"><span>兵营</span><small>查看克隆体与伤情</small></button>
-            <button class="main-action" data-a="shop"><span>装备商店</span><small>武器、护甲与招募</small></button>
+            <button class="main-action" data-a="sandbox"><span>沙盒模式</span><small>自定义地图、敌军与目标进行测试</small></button>
             <button class="main-action" data-a="settings"><span>设置</span><small>按键、显示与音频</small></button>
             <button class="main-action" data-a="about"><span>关于</span><small>设计文档与版本信息</small></button>
             <div class="main-actions-foot"><span>F3 查看性能</span><span>本地存档</span></div>
@@ -86,11 +86,11 @@ export class UI {
         <div class="main-footer">即时战术 × 搜打撤 · 2.5D / 3D · 克隆体不会回来</div>
       </div>`;
     this.show(html, (root) => {
-      root.querySelector('[data-a="continue"]').onclick = () => this.showMissionSelect();
+      const continueBtn = root.querySelector('[data-a="continue"]');
+      if (continueBtn) continueBtn.onclick = () => this.showMissionSelect();
       root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
       root.querySelector('[data-a="tutorial"]').onclick = () => this.showTutorial();
-      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
-      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      root.querySelector('[data-a="sandbox"]').onclick = () => this.showSandbox();
       const endingBtn = root.querySelector('[data-a="ending"]');
       if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
       root.querySelector('[data-a="settings"]').onclick = () => this.showSettings();
@@ -108,21 +108,63 @@ export class UI {
       },
       {
         title: '02 · 视野与接敌',
-        text: '普通单位拥有近距离全向视野、140°中距视野和 60°远距视野。只有携带狙击武器的单位才拥有 20°超远视野。敌人必须真正看见你才会锁定；墙后和视野外是安全的。',
+        text: '普通单位拥有近距离全向视野、140°中距视野和 60°远距视野。携带射程 300 米以上远程武器的单位还会获得 20°超远视野。敌人必须真正看见你才会锁定；墙后和视野外是安全的。',
         img: 'data/images/tutorial-vision.svg',
         alt: '视野锥示意图'
       },
       {
         title: '03 · 指挥与接管',
-        text: '左键选择，右键移动或攻击，Q 或 Ctrl+A 全选，V 接管单个单位。接管后使用 WASD 移动、鼠标观察、左键射击、右键瞄准、R 装填、G 投掷、Shift 切换姿态，Esc 退出。',
-        img: 'data/images/tutorial-control.svg',
-        alt: '指挥与接管示意图'
+        text: '左键永久用于点选/框选，右键按当前指令行动。M 移动、N 急行军、L 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。Q 全选，V 接管单个单位，F/J 拆分或合并小队。',
+        img: null,
+        alt: '指挥与接管示意图',
+        html: `<div class="tutorial-diagram">
+          <div class="td-box"><div class="td-title">RTS 指挥</div>
+            <div class="td-row"><b>左键</b> 点选 / 框选</div>
+            <div class="td-row"><b>M</b> 移动 · 低成本路线</div>
+            <div class="td-row"><b>N</b> 急行军 · 最短路线</div>
+            <div class="td-row"><b>L</b> 强制令 · 不计代价</div>
+            <div class="td-row"><b>右键</b> 执行当前指令 / 攻击</div>
+            <div class="td-row"><b>Q</b> 全选 · <b>V</b> 接管</div>
+            <div class="td-row"><b>F/J</b> 拆分 / 合并小队</div>
+            <div class="td-row"><b>, . /</b> 减速 / 加速 / 复位</div>
+            <div class="td-row"><b>F1</b> 视野锥 · <b>B</b> 视角</div>
+          </div>
+          <div class="td-box"><div class="td-title">直接接管</div>
+            <div class="td-row"><b>WASD</b> 移动</div>
+            <div class="td-row"><b>鼠标</b> 观察 / 左键射击</div>
+            <div class="td-row"><b>右键</b> 瞄准</div>
+            <div class="td-row"><b>Shift</b> 冲刺</div>
+            <div class="td-row"><b>R</b> 装填 · <b>G</b> 投掷</div>
+            <div class="td-row"><b>V / E</b> 退出接管</div>
+            <div class="td-row muted">接管单位仍受通讯链路限制</div>
+          </div>
+        </div>`
       },
       {
         title: '04 · 医疗与撤离',
         text: '伤员会失血、疼痛并可能倒地。医疗兵会优先使用绷带、血浆和缝合线；倒地单位需要被拖回或现场急救。完成目标后前往绿色撤离点，坚持到倒计时结束。',
         img: 'data/images/tutorial-medical.svg',
         alt: '医疗与撤离示意图'
+      },
+      {
+        title: '05 · 自主战术',
+        text: '你只负责决定路线与目标，细节交给克隆体。它们会自主选择掩体、分配火力、换武器、装填、投掷手雷、躲避炮火、救治伤员、回收附近补给，并在失联时向队长靠拢。',
+        img: null,
+        alt: '自主战术示意图',
+        html: `<div class="tutorial-diagram">
+          <div class="td-box"><div class="td-title">玩家决定</div>
+            <div class="td-row">路线与集结点</div>
+            <div class="td-row">移动 / 急行军 / 强制令</div>
+            <div class="td-row">攻击哪个敌人</div>
+            <div class="td-row muted">左键框选 · 右键下令</div>
+          </div>
+          <div class="td-box"><div class="td-title">AI 自主处理</div>
+            <div class="td-row">掩体、火力分配、侧翼</div>
+            <div class="td-row">装填、换枪、手雷、躲避</div>
+            <div class="td-row">医疗、救援、回收补给</div>
+            <div class="td-row muted">失联时自动向队长靠拢</div>
+          </div>
+        </div>`
       }
     ];
     const html = `
@@ -138,12 +180,12 @@ export class UI {
             点击任意教学图片可放大查看。
           </div>
           <div class="tutorial-quick">
-            <span><b>Q</b>/<b>Ctrl+A</b> 全选</span><span><b>V</b> 接管</span><span><b>B</b> 视角</span><span><b>P</b> 暂停</span><span><b>F3</b> 性能</span>
+            <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>M/N/L</b> 指令类型</span><span><b>Q</b> 全选</span><span><b>F1</b> 视野锥</span><span><b>V</b> 接管</span><span><b>B</b> 视角</span><span><b>P</b> 暂停</span><span><b>, . /</b> 调速</span>
           </div>
         </div>
         <div class="tutorial-grid">
           ${sections.map(sec => `<div class="panel tutorial-card">
-            <img src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy">
+            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy">` : sec.html}
             <h3>${esc(sec.title)}</h3>
             <p>${esc(sec.text)}</p>
           </div>`).join('')}
@@ -161,7 +203,7 @@ export class UI {
         card.onclick = () => this.modal(`
           <div class="modal panel tutorial-lightbox">
             <h2>${esc(sec.title)}</h2>
-            <img src="${sec.img}" alt="${esc(sec.alt)}">
+            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}">` : sec.html}
             <p class="muted small" style="line-height:1.9">${esc(sec.text)}</p>
             <div class="row" style="justify-content:flex-end"><button data-x="close">关闭</button></div>
           </div>`, (m) => {
@@ -171,7 +213,130 @@ export class UI {
     });
   }
 
+  showSandbox() {
+    const proc = this.data.missions.procedural;
+    const biomes = Object.entries(this.data.mapgen.biomes).map(([k, v]) => `<option value="${k}">${esc(v.name || k)}</option>`).join('');
+    const ready = this.campaign.readyRoster();
+    const playerOpts = Array.from({ length: Math.max(1, Math.min(ready.length, 12)) }, (_, i) => `<option value="${i + 1}" ${i + 1 === Math.min(ready.length, 6) ? 'selected' : ''}>${i + 1} 人</option>`).join('');
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head"><h1>沙盒模式<small>SANDBOX / TEST RANGE</small></h1><div class="head-actions">${this.money()}${this.backButton()}</div></div>
+        <div class="panel" style="margin-bottom:16px">
+          <div class="small muted" style="line-height:1.9">
+            沙盒不会扣除空投费用、不会消耗仓库物资，也不会写入战役战果。用于测试地图、敌军规模、AI 与武器手感。
+            开始后仍需在部署界面选择参战克隆体。
+          </div>
+        </div>
+        <div class="grid cols-2">
+          <div class="panel">
+            <div class="panel-title">战场参数</div>
+            <div class="sandbox-form">
+              <label class="row between"><span>地图生态</span><select id="sb-biome">${biomes}</select></label>
+              <label class="row between"><span>地图尺寸</span>
+                <select id="sb-size">${[600, 800, 1000, 1200, 1400].map(n => `<option value="${n}" ${n === 1000 ? 'selected' : ''}>${n} m</option>`).join('')}</select>
+              </label>
+              <label class="row between"><span>沙暴强度</span>
+                <select id="sb-storm">${[['0','无'],['0.3','轻度'],['0.6','中度'],['0.9','重度']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+              </label>
+              <label class="row between"><span>参战人数</span><select id="sb-players">${playerOpts}</select></label>
+              <label class="row between"><span>火力支援</span><input type="checkbox" id="sb-support"></label>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">敌军与目标</div>
+            <div class="sandbox-form">
+              <label class="row between"><span>敌军规模</span>
+                <select id="sb-enemies">${[[0,'无'], [4,'4'], [8,'8'], [12,'12'], [20,'20'], [30,'30']].map(([v, l]) => `<option value="${v}" ${v === 8 ? 'selected' : ''}>${l}</option>`).join('')}</select>
+              </label>
+              <label class="row between"><span>敌军等级</span>
+                <select id="sb-diff">${[1,2,3,4,5].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${n} 级</option>`).join('')}</select>
+              </label>
+              <label class="row between"><span>主要目标</span>
+                <select id="sb-objective">
+                  <option value="recon">侦察区域</option>
+                  <option value="eliminate">清除 HVT</option>
+                  <option value="loot">回收补给</option>
+                  <option value="survive">坚守阵地</option>
+                </select>
+              </label>
+              <div class="tiny muted" style="line-height:1.8;margin-top:8px">沙盒会使用当前兵营中“就绪”的克隆体；伤员不会参战。</div>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="justify-content:center;margin-top:22px">
+          <button class="primary" id="sb-start" style="min-width:220px">进入沙盒部署 →</button>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      this.bindBack(() => this.showMainMenu());
+      root.querySelector('#sb-start').onclick = () => this.startSandbox(root);
+    });
+  }
+
+  startSandbox(root) {
+    const value = (id) => root.querySelector(id)?.value;
+    const checked = (id) => !!root.querySelector(id)?.checked;
+    const size = parseInt(value('#sb-size'), 10) || 1000;
+    const biome = value('#sb-biome') || 'temperate';
+    const storm = parseFloat(value('#sb-storm')) || 0;
+    const diff = clamp(parseInt(value('#sb-diff'), 10) || 2, 1, 5);
+    const enemyCount = Math.max(0, parseInt(value('#sb-enemies'), 10) || 0);
+    const players = Math.max(1, parseInt(value('#sb-players'), 10) || 6);
+    const objective = value('#sb-objective') || 'recon';
+    const proc = this.data.missions.procedural;
+    const pool = proc.enemyPools[String(diff)] || proc.enemyPools['2'] || ['ScrapBot'];
+    const initialCount = Math.ceil(enemyCount * 0.45);
+    const garrisonCount = Math.max(0, enemyCount - initialCount);
+    const objectiveDef = objective === 'recon'
+      ? { type: 'recon', id: 'sb-recon', label: '侦察沙盒区域', radius: 46, count: 1, marker: 0 }
+      : objective === 'eliminate'
+        ? { type: 'eliminate', id: 'sb-hvt', label: '清除沙盒 HVT', target: 'HVT', count: 1 }
+        : objective === 'loot'
+          ? { type: 'loot', id: 'sb-loot', label: '回收 3 个补给箱', count: 3 }
+          : { type: 'survive', id: 'sb-survive', label: '坚守 120 秒', seconds: 120 };
+    const mission = {
+      id: 'sandbox-' + Date.now(),
+      name: '沙盒演练 · ' + (this.data.mapgen.biomes[biome]?.name || biome),
+      difficulty: diff,
+      procedural: true,
+      sandbox: true,
+      briefing: '沙盒测试场。没有战役结算，没有空投费用。调整参数，观察 AI、寻路、视野与战斗表现。',
+      map: {
+        size, biome, seed: (Date.now() % 999999) + 1,
+        waterCoverage: biome === 'desert' ? 0.06 : 0.14,
+        outposts: Math.max(2, Math.round(size / 500 * 1.4)), ruins: 0.65
+      },
+      environment: {
+        oxygen: biome === 'vacuum' ? 0.03 : 1.0,
+        sandstorm: storm,
+        temperature: biome === 'vacuum' ? -60 : biome === 'night' ? 4 : 20,
+        wind: 3 + Math.round(storm * 10)
+      },
+      support: { artillery: checked('#sb-support'), orbital: false },
+      objectives: [objectiveDef],
+      extraction: { auto: true, radius: 30, hold: 4 },
+      enemies: {
+        initial: initialCount > 0 ? [{ type: pool[0], count: initialCount }] : [],
+        garrison: garrisonCount > 0 ? pool.map(t => ({ type: t, count: Math.max(1, Math.floor(garrisonCount / pool.length)) })) : [],
+        waves: []
+      },
+      reward: { money: 0, unlock: [] },
+      limits: { squads: 1, roster: players }
+    };
+    this.sandboxMission = mission;
+    this.showDeployment(mission);
+    this.deployment.returnTo = 'sandbox';
+    this.autoFill();
+    this.deployment.returnTo = 'sandbox';
+  }
+
   confirmNewCampaign() {
+    // 没有存档时不存在需要清除的进度，直接进入新战役。
+    if (!this.campaign.hasSave?.()) {
+      this.campaign.reset();
+      this.showMissionSelect();
+      return;
+    }
     this.modal(`
       <div class="modal panel">
         <h2>新战役</h2>
@@ -185,7 +350,7 @@ export class UI {
       root.querySelector('[data-x="ok"]').onclick = () => {
         this.campaign.reset();
         this.closeModal();
-        this.showMainMenu();
+        this.showMissionSelect();
       };
     });
   }
@@ -304,7 +469,9 @@ export class UI {
   showDeployment(mission) {
     const limits = mission.limits || {};
     const maxSquads = Math.min(this.data.economy.maxSquads, limits.squads || 2);
+    let fresh = false;
     if (!this.deployment || this.deployment.missionId !== mission.id) {
+      fresh = true;
       this.deployment = {
         missionId: mission.id,
         insertionIndex: 0,
@@ -322,7 +489,11 @@ export class UI {
       if (!sq.units.some(u => u.rosterId === sq.captainId)) sq.captainId = sq.units[0]?.rosterId || null;
     }
     this.ensurePreview(mission);
-    this.renderDeployment();
+    if (fresh && !this.deployment.squads.some(sq => sq.units.length) && this.campaign.readyRoster().length) {
+      this.autoFill();
+    } else {
+      this.renderDeployment();
+    }
   }
 
   ensurePreview(mission) {
@@ -393,7 +564,9 @@ export class UI {
     if (selectedClone) loadoutHtml = this.loadoutEditor(selectedClone);
     const deployedUnits = dep.squads.flatMap(sq => sq.units);
     const kitShortages = this.campaign.kitShortages(deployedUnits);
-    const warehouseHtml = this.warehouseHtml(kitShortages);
+    const warehouseHtml = mission.sandbox
+      ? '<div class="warehouse-box"><div class="tiny green">沙盒模式：不检查、不消耗仓库物资。</div></div>'
+      : this.warehouseHtml(kitShortages);
     const lowOxygen = (mission.environment?.oxygen ?? 1) < 0.35;
     const unsealed = dep.squads.flatMap(s => s.units).map(u => this.campaign.getClone(u.rosterId)).filter(c => c && !this.data.economy.armor[c.equipment.armor]?.sealed);
     const oxygenWarning = lowOxygen && unsealed.length ? `<div class="danger-box">缺氧环境：${unsealed.length} 名克隆体未装备密封护甲，部署后会持续窒息。</div>` : '';
@@ -471,7 +644,7 @@ export class UI {
             </div>
             <div class="panel">
               <div class="row between">
-                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : `空投 ₡${(this.data.economy.airdropBase || 0) + (this.data.economy.airdropPerPerson || 0) * totalSelected} · 返回舱（${this.data.economy.returnPodCapacity || 10} 人/具）₡${Math.ceil(totalSelected / (this.data.economy.returnPodCapacity || 10)) * (this.data.economy.returnPodBase || 0)}`}</span>
+                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : mission.sandbox ? `沙盒演练 · ${totalSelected} 人 · 无空投费用` : `空投 ₡${(this.data.economy.airdropBase || 0) + (this.data.economy.airdropPerPerson || 0) * totalSelected} · 返回舱（${this.data.economy.returnPodCapacity || 10} 人/具）₡${Math.ceil(totalSelected / (this.data.economy.returnPodCapacity || 10)) * (this.data.economy.returnPodBase || 0)}`}</span>
                 <button class="primary" id="start-mission" ${totalSelected === 0 ? 'disabled' : ''}>开始任务 →</button>
               </div>
             </div>
@@ -479,7 +652,7 @@ export class UI {
         </div>
       </div></div>`;
     this.show(html, (root) => {
-      this.bindBack(() => this.showMissionSelect());
+      this.bindBack(() => this.deployment?.returnTo === 'sandbox' ? this.showSandbox() : this.showMissionSelect());
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
       const endingBtn = root.querySelector('[data-a="ending"]');
@@ -837,11 +1010,13 @@ export class UI {
     const count = squads.reduce((n, sq) => n + sq.units.length, 0);
     const econ = this.data.economy;
     const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
-    if (this.campaign.state.money < cost) { this.toast(`空投费用不足：需要 ₡${cost}`, 'bad'); return; }
-    const reserve = this.campaign.reserveDeploymentKits(squads);
-    if (!reserve.ok) {
-      this.showShortageModal(reserve, () => this.startFromDeployment());
-      return;
+    if (!mission.sandbox) {
+      if (this.campaign.state.money < cost) { this.toast(`空投费用不足：需要 ₡${cost}`, 'bad'); return; }
+      const reserve = this.campaign.reserveDeploymentKits(squads);
+      if (!reserve.ok) {
+        this.showShortageModal(reserve, () => this.startFromDeployment());
+        return;
+      }
     }
     const payload = {
       insertionIndex: dep.insertionIndex,
@@ -932,10 +1107,11 @@ export class UI {
           </div>
         </div>
         <div class="tabs">${tabs.map(([k, v]) => `<button class="${this.shopTab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
+        ${this.shopTab === 'upgrades' ? '<div class="panel" style="margin-bottom:12px"><div class="small muted">升级只提升器械使用、医疗、通讯、后勤与编制能力，不直接提高生命值、伤害、减伤或基础命中率。</div></div>' : ''}
         <div class="grid cols-4">${body}</div>
       </div></div>`;
     this.show(html, (root) => {
-      this.bindBack(() => this.showMainMenu());
+      this.bindBack(() => this.deployment ? this.renderDeployment() : this.showMainMenu());
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
       const target = root.querySelector('#shop-target');
       target.onchange = () => { this.shopCloneId = target.value || ''; };
@@ -1039,17 +1215,18 @@ export class UI {
               <label class="row between" style="padding:6px 0"><span>主音量</span><input type="range" min="0" max="1" step="0.05" id="set-vol-master" value="${s.audio?.master ?? 0.7}"></label>
               <label class="row between" style="padding:6px 0"><span>音效</span><input type="range" min="0" max="1" step="0.05" id="set-vol-sfx" value="${s.audio?.sfx ?? 0.8}"></label>
               <label class="row between" style="padding:6px 0"><span>音乐</span><input type="range" min="0" max="1" step="0.05" id="set-vol-music" value="${s.audio?.music ?? 0.5}"></label>
-              <div class="tiny muted" style="margin-top:4px">音频文件为占位，替换 data/audio/ 下的空文件后自动生效。</div>
+              <div class="tiny muted" style="margin-top:4px">缺失音频会自动使用程序化音效与序列；替换 data/audio/ 下的空文件后优先播放真实音频。</div>
             </div>
             <div class="panel">
               <div class="panel-title">操作提示</div>
               <div class="small muted" style="line-height:1.9">
-                左键框选 / 点击单位 · 右键移动或攻击 · Q 或 Ctrl+A 全选<br>
+                左键永久点选 / 框选 · Shift 追加 · 右键执行当前指令或攻击<br>
+                M 移动 · N 急行军 · L 强制令；底部显示当前右键指令<br>
+                Q 全选 · F1 视野锥 · V 接管 · F/J 拆分 / 合并<br>
                 中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转<br>
-                B 切换 2.5D / 3D（3D 仅观察） · V 接管单位<br>
-                P 暂停 · Esc 菜单 · F3 调试 · ~ 开发者控制台<br>
-                接管时：左键射击 · 右键瞄准 · Shift 切换下蹲/正常/奔跑<br>
-                投掷、装填、医疗、换武器只在接管时手动操作，其余由 AI 决策。
+                B 切换 2.5D / 3D（3D 仅观察） · P 暂停 · F3 调试<br>
+                , 减速 · . 加速 · / 恢复 ×1<br>
+                投掷、装填、医疗、换武器、找掩体、躲避炮火与目标选择由 AI 自主决策。
               </div>
               <div class="sep"></div>
               <button class="danger" id="reset-campaign">清除战役存档</button>
@@ -1068,7 +1245,7 @@ export class UI {
             <div class="panel-title">按键绑定</div>
             <div class="keybind-grid">${bindRows}</div>
             <div class="sep"></div>
-            <div class="tiny muted">点击右侧按键后按下新键。Esc 取消。~ 开发者控制台与 F3 调试为固定键，不可修改。</div>
+            <div class="tiny muted">点击右侧按键后按下新键。Esc 取消。~ 开发者控制台、F3 调试、F1 视野锥与 Q 全选为固定键，不可修改。<br>左键永久框选；M/N/L 为可修改的右键指令类型；速度固定为 , 减速 / . 加速 / / 复位 ×1。</div>
           </div>
         </div>
         <div class="screen-footer"><button class="primary" data-back="1">保存并返回</button></div>
@@ -1109,6 +1286,12 @@ export class UI {
             if (ev.key === 'Escape') { cleanup(); this.showSettings(); return; }
             if (['Shift', 'Control', 'Alt', 'Meta'].includes(ev.key)) return;
             const key = normalizeKey(ev.key);
+            if (['q', ',', '.', '/', 'f1', 'f3', '`', '~'].includes(key)) {
+              this.toast('该键为固定功能键，不能重新绑定', 'warn');
+              cleanup();
+              this.showSettings();
+              return;
+            }
             const dup = Object.entries(binds).find(([a, v]) => a !== action && v === key);
             if (dup) {
               this.toast(`按键已被「${KEYBIND_LABELS[dup[0]] || dup[0]}」占用`, 'warn');
@@ -1192,7 +1375,7 @@ export class UI {
   }
 
   // ------------------------------------------------------------- after action
-  showAfterAction(result) {
+  showAfterAction(result, sandbox = false) {
     const ok = result.success;
     const extracted = result.extracted || [];
     const objectives = result.objectives || [];
@@ -1239,13 +1422,13 @@ export class UI {
               <div class="aa-list">${(result.unlock || []).map(u => `<div class="green">新行动：${esc(this.data.missions[u]?.name || u)}</div>`).join('') || '<div class="muted">无</div>'}</div>
               <div class="sep"></div>
               ${this.mainStoryComplete() && !this.campaign.state.ending ? '<button class="primary" style="width:100%;margin-bottom:8px" id="aa-ending">主线完成：终局抉择 →</button>' : ''}
-              <button class="primary" style="width:100%" id="aa-continue">返回行动选择 →</button>
+              <button class="primary" style="width:100%" id="aa-continue">${sandbox ? '返回沙盒设置 →' : '返回行动选择 →'}</button>
             </div>
           </div>
         </div>
       </div></div>`;
     this.show(html, (root) => {
-      root.querySelector('#aa-continue').onclick = () => this.showMissionSelect();
+      root.querySelector('#aa-continue').onclick = () => sandbox ? this.showSandbox() : this.showMissionSelect();
       const aaEnding = root.querySelector('#aa-ending');
       if (aaEnding) aaEnding.onclick = () => this.showEndingChoice();
       root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
@@ -1264,6 +1447,7 @@ export class UI {
     el.className = 'toast ' + kind;
     el.textContent = text;
     const root = document.getElementById('toasts');
+    while (root.children.length >= 4) root.firstElementChild.remove();
     root.appendChild(el);
     setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3600);
   }
