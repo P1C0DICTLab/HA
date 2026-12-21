@@ -49,6 +49,8 @@ export function buildMission(data, mission, deployment, campaign) {
     extractionUnlocked: false,
     extractionZoneId: null,
     extractionTimers: new Map(),
+    pods: [],
+    podIndex: 0,
     objectives: [],
     crates: [],
     playerUnitIds: new Set(),
@@ -103,7 +105,8 @@ export function buildMission(data, mission, deployment, campaign) {
       });
       e.get('ai').holdPos = { x, z };
       e.get('ai').home = { x, z };
-      e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04 + (upgrades.marksmanship || 0) * 0.04);
+      e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
+      e.get('ai').weaponSkill = upgrades.marksmanship || 0;
       session.playerUnitIds.add(e.id);
       if (!world.squadCaptains.has(sq.id) || sq.captainId === clone.id) world.squadCaptains.set(sq.id, e.id);
       allUnits.push(e);

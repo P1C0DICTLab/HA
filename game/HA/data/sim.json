@@ -3,10 +3,23 @@
   "pathNodeBudget": 3000,
   "gravity": 9.8,
   "visionRanges": [
-    { "angleDeg": 360, "distance": 5 },
-    { "angleDeg": 140, "distance": 150 },
-    { "angleDeg": 60, "distance": 400 },
-    { "angleDeg": 20, "distance": 1300, "requireSniper": true }
+    {
+      "angleDeg": 360,
+      "distance": 5
+    },
+    {
+      "angleDeg": 140,
+      "distance": 150
+    },
+    {
+      "angleDeg": 60,
+      "distance": 400
+    },
+    {
+      "angleDeg": 20,
+      "distance": 1300,
+      "requireRangedWeapon": true
+    }
   ],
   "projectile": {
     "rayAngleThresholdDeg": 30,
@@ -39,14 +52,22 @@
     "crouchBonus": 0.08,
     "suppressionPenalty": 0.55,
     "painPenalty": 0.35,
-    "apPenalty": 0.30,
+    "apPenalty": 0.3,
     "stabilityWeight": 0.25,
     "aimTime": 0.55,
     "coverPenalty": 0.55,
     "rangeFalloff": 0.55
   },
   "damage": {
-    "partHitWeights": { "head": 0.08, "chest": 0.34, "abdomen": 0.22, "handL": 0.06, "handR": 0.06, "legL": 0.12, "legR": 0.12 },
+    "partHitWeights": {
+      "head": 0.08,
+      "chest": 0.34,
+      "abdomen": 0.22,
+      "handL": 0.06,
+      "handR": 0.06,
+      "legL": 0.12,
+      "legR": 0.12
+    },
     "headMultiplier": 1.6,
     "chestMultiplier": 1.0,
     "abdomenMultiplier": 1.05,
@@ -67,9 +88,24 @@
   },
   "loot": {
     "pickupRadius": 10,
-    "crateMoney": [30, 90],
-    "crateLoot": ["废料", "情报芯片", "军用电池", "生物样本", "加密数据"],
-    "crateWeights": [0.45, 0.2, 0.15, 0.12, 0.08]
+    "crateMoney": [
+      30,
+      90
+    ],
+    "crateLoot": [
+      "废料",
+      "情报芯片",
+      "军用电池",
+      "生物样本",
+      "加密数据"
+    ],
+    "crateWeights": [
+      0.45,
+      0.2,
+      0.15,
+      0.12,
+      0.08
+    ]
   },
   "extraction": {
     "defaultHold": 5,

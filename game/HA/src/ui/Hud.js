@@ -2,6 +2,7 @@ import { Minimap } from './Minimap.js';
 import { activeWeapon, bodyProfile } from '../sim/components/index.js';
 import { ammoState } from '../sim/ai/MemberAI.js';
 import { weaponAmmoSummary } from '../sim/systems/CombatSystem.js';
+import { keyLabel } from '../app/Keybinds.js';
 
 const PART_ORDER = ['head', 'chest', 'abdomen', 'handL', 'handR', 'legL', 'legR', 'wingL', 'wingR'];
 const BP_TEXT = {
@@ -26,7 +27,10 @@ export class Hud {
     this.root = document.getElementById('hud');
     this.root.classList.remove('hidden');
     this.root.innerHTML = this.template();
-    this.minimap = new Minimap(this.root.querySelector('#minimap'), this.world, app.view);
+    // 离屏画布负责绘制；DOM 用 img 显示，避开 Chromium 对画布层的重复合成。
+    this.minimap = new Minimap(document.createElement('canvas'), this.world, app.view);
+    this.minimapImage = this.root.querySelector('#minimap');
+    this._mmStamp = 0;
     this.barks = [];
     this._lastPanel = 0;
     this._lastBark = 0;
@@ -41,6 +45,7 @@ export class Hud {
 
   template() {
     const s = this.session;
+    const binds = this.app.keybinds || {};
     return `
       <div class="hud-top">
         <div>
@@ -66,39 +71,25 @@ export class Hud {
       </div>
       <div class="unit-panel" id="unit-panel"></div>
       <div class="hud-loot" id="hud-loot"></div>
+      <div class="mode-bar" id="mode-bar">
+        <span class="mode-label">右键指令</span>
+        <span class="mode-current" id="mode-current">移动 <b>${keyLabel(binds.modeMove || 'm')}</b></span>
+        <span class="mode-status" id="mode-status">低成本路线</span>
+        <span class="speed-readout" id="speed-readout">速度 ×1 <small>, . /</small></span>
+      </div>
       <div class="command-bar">
         <div class="group">
-          <button data-cmd="move">移动 <b>M</b></button>
-          <button data-cmd="attackMove">攻击移动 <b>Z</b></button>
-          <button data-cmd="attack">攻击 <b>RMB</b></button>
-          <button data-cmd="focus">集火 <b>F</b></button>
-        </div>
-        <div class="group">
-          <button data-cmd="stop">停止 <b>Del</b></button>
-          <button data-cmd="hold">坚守 <b>H</b></button>
-          <button data-cmd="cover">找掩体 <b>C</b></button>
-          <button data-cmd="suppress">压制 <b>X</b></button>
-        </div>
-        <div class="group">
-          <button data-cmd="retreat">撤退 <b>Y</b></button>
-          <button data-cmd="extract">前往撤离点 <b>E</b></button>
-          <button data-cmd="artillery">炮击 <b>T</b></button>
-          <button data-cmd="reinforce">增援 <b>N</b></button>
-          <button data-cmd="split">拆分 <b>,</b></button>
-          <button data-cmd="merge">合并 <b>.</b></button>
-        </div>
-        <div class="group">
-          <button data-cmd="direct">接管单位 <b>V</b></button>
-          <button data-cmd="selectall">全选 <b>Q</b></button>
-          <button data-cmd="view">视角 <b>B</b></button>
-          <button data-cmd="pause">暂停 <b>P</b></button>
+          <button data-cmd="pause">暂停 <b>${keyLabel(binds.pause || 'p')}</b></button>
+          <button data-cmd="view">视角 <b>${keyLabel(binds.view || 'b')}</b></button>
+          <button data-cmd="direct">接管 <b>${keyLabel(binds.direct || 'v')}</b></button>
+          <button data-cmd="stop">停止 <b>${keyLabel(binds.stop || 'delete')}</b></button>
         </div>
       </div>
       <div class="minimap-wrap">
-        <canvas id="minimap"></canvas>
+        <img id="minimap" alt="战术地图" draggable="false">
         <div class="mm-label"><span>战术地图</span><span id="mm-count"></span></div>
       </div>
-      <div class="hud-hint" id="hud-hint">左键框选 · 右键移动/攻击 · 中键或 WASD 平移 · [ ] 旋转 · Q/Ctrl+A 全选 · B 切换视角 · V 接管</div>
+      <div class="hud-hint" id="hud-hint">左键框选 · 右键按当前指令行动 · M/N/L 切换 · Q 全选 · F1 视野 · V 接管</div>
     `;
   }
 
@@ -106,12 +97,17 @@ export class Hud {
     this.root.querySelectorAll('[data-cmd]').forEach(b => {
       b.onclick = () => this.command(b.dataset.cmd);
     });
+    this.root.querySelectorAll('[data-mode]').forEach(b => {
+      b.onclick = () => this.app.setLeftMode(b.dataset.mode);
+    });
     // 面板每 180ms 重建一次；用 pointerdown 立即响应，避免按钮在 mouseup 前被替换。
     this.root.querySelector('#squad-panel').addEventListener('pointerenter', () => { this._squadHover = true; });
     this.root.querySelector('#squad-panel').addEventListener('pointerleave', () => { this._squadHover = false; });
     this.root.querySelector('#unit-panel').addEventListener('pointerenter', () => { this._unitHover = true; });
     this.root.querySelector('#unit-panel').addEventListener('pointerleave', () => { this._unitHover = false; });
     this.root.querySelector('#squad-panel').addEventListener('pointerdown', (ev) => {
+      const squad = ev.target.closest('[data-squad]');
+      if (squad) { this.app.selectSquad(squad.dataset.squad); return; }
       const card = ev.target.closest('[data-unit]');
       if (!card) return;
       const e = this.world.get(card.dataset.unit);
@@ -141,25 +137,34 @@ export class Hud {
   command(cmd) {
     const app = this.app;
     switch (cmd) {
-      case 'move': app.armCommand('move'); break;
-      case 'attackMove': app.armCommand('attackMove'); break;
-      case 'attack': app.armCommand('attack'); break;
-      case 'focus': app.armCommand('focus'); break;
-      case 'suppress': app.armCommand('suppress'); break;
-      case 'artillery': app.armCommand('artillery'); break;
-      case 'reinforce': app.reinforce(); break;
-      case 'split': app.splitSquad(); break;
-      case 'merge': app.mergeSquads(); break;
       case 'stop': app.stopSelected(); break;
-      case 'hold': app.holdSelected(); break;
-      case 'cover': app.coverSelected(); break;
-      case 'retreat': app.retreatSelected(); break;
-      case 'extract': app.extractSelected(); break;
       case 'direct': app.enterDirectControl(); break;
-      case 'selectall': app.selectAll(); break;
       case 'pause': app.togglePause(); break;
       case 'view': app.toggleViewMode(); break;
     }
+  }
+
+  refreshModes() {
+    const mode = this.app.leftMode || 'move';
+    const binds = this.app.keybinds || {};
+    const keys = { move: binds.modeMove, march: binds.modeMarch, force: binds.modeForce };
+    const names = { move: '移动', march: '急行军', force: '强制令' };
+    const current = this.root.querySelector('#mode-current');
+    if (current) current.innerHTML = `${names[mode] || '移动'} <b>${keyLabel(keys[mode] || mode[0])}</b>`;
+    const status = this.root.querySelector('#mode-status');
+    if (status) {
+      status.textContent = {
+        move: '低成本路线',
+        march: '最短路线 / 冲刺',
+        force: '不计代价前进'
+      }[mode] || '低成本路线';
+    }
+  }
+
+  refreshSpeed() {
+    const speed = this.app.loop?.timeScale || 1;
+    const el = this.root.querySelector('#speed-readout');
+    if (el) el.innerHTML = `速度 ×${speed} <small>, . /</small>`;
   }
 
   refreshUnitPanel() { this._panelDirty = true; }
@@ -196,10 +201,22 @@ export class Hud {
       this.updateUnitPanel();
       this.updateLoot();
       this.updateMissionOverview();
+      this.refreshModes();
+      this.refreshSpeed();
       this.minimap.render(true);
+      this.syncMinimap();
     } else {
       this.minimap.render();
+      this.syncMinimap();
     }
+  }
+
+  syncMinimap() {
+    if (!this.minimapImage) return;
+    const stamp = this.minimap.last;
+    if (stamp === this._mmStamp) return;
+    this._mmStamp = stamp;
+    this.minimapImage.src = this.minimap.canvas.toDataURL('image/png');
   }
 
   updateTop() {
@@ -228,8 +245,9 @@ export class Hud {
     const panel = this.root.querySelector('#squad-body');
     if (!panel || this._squadHover) return;
     const playerUnits = this.world.queryTeam('player');
-    const squads = this.session.deployment?.squads?.map(s => s.id) || ['A'];
-    const ids = [...new Set([...squads, ...playerUnits.map(e => e.get('team').squadId)])];
+    const activeIds = new Set(playerUnits.map(e => e.get('team').squadId));
+    const squads = (this.session.deployment?.squads || []).map(s => s.id).filter(id => activeIds.has(id));
+    const ids = [...new Set([...squads, ...activeIds])];
     let html = '';
     for (const sid of ids) {
       const members = playerUnits.filter(e => e.get('team').squadId === sid);
@@ -240,7 +258,7 @@ export class Hud {
       const linkText = receiver
         ? `链路 ${Number.isFinite(delay) ? delay.toFixed(1) + 's' : '--'}${receiver.relay ? ' · 中继' : ''}`
         : '链路中断';
-      html += `<div class="squad-head ${receiver ? '' : 'lost'}"><span>小队 ${sid}${captain ? ' · ' + captain.get('team').name : ''}</span><span>${linkText}${cmd ? '' : ' · 无精英'}</span></div>`;
+      html += `<div class="squad-head ${receiver ? '' : 'lost'}" data-squad="${sid}" title="点击全选该小队"><span>小队 ${sid}${captain ? ' · ' + captain.get('team').name : ''}</span><span>${linkText}${cmd ? '' : ' · 无精英'} · 全选</span></div>`;
       if (!members.length) {
         html += `<div class="tiny muted" style="padding:2px 4px 6px">全灭 / 已撤离</div>`;
         continue;
@@ -307,7 +325,7 @@ export class Hud {
           return `<div class="row between small"><span>${e.get('team').name} <span class="muted">${ROLE_TEXT[e.get('unit').def.role] || ''}</span></span><span class="${st.cls}">${st.text} ${(hp * 100).toFixed(0)}%</span></div>`;
         }).join('')}</div>
         <div class="sep"></div>
-        <div class="tiny muted">右键移动/攻击 · 命令栏下达战术指令</div>`;
+        <div class="tiny muted">左键框选 · 右键按当前指令行动 · M/N/L 切换</div>`;
       return;
     }
     const e = sel[0];
@@ -325,14 +343,11 @@ export class Hud {
       const r = p.hp / p.max;
       return `<div class="part ${p.disabled ? 'disabled' : ''}"><span style="width:26px">${this.partName(k)}</span><div class="pbar"><i style="width:${r * 100}%;background:${r > .5 ? '#7dffb0' : r > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div><span>${Math.ceil(p.hp)}</span></div>`;
     }).join('');
-    const direct = this.app.directUnit === e;
-    const medButtons = direct
-      ? Object.entries(this.app.data.medical.treatments).filter(([k]) => !k.startsWith('_')).map(([k, t]) => {
-        const n = inv?.items[k] || 0;
-        const cd = med?.cooldowns[k] || 0;
-        return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
-      }).join('')
-      : '<div class="tiny muted">非接管状态：医疗由 AI 自动决策</div>';
+    const medButtons = Object.entries(this.app.data.medical.treatments).filter(([k]) => !k.startsWith('_')).map(([k, t]) => {
+      const n = inv?.items[k] || 0;
+      const cd = med?.cooldowns[k] || 0;
+      return `<button data-med="${k}" ${n <= 0 || cd > 0 ? 'disabled' : ''} title="${escAttr(t.desc)}">${k} ${n > 0 ? '×' + n : ''}${cd > 0 ? ' <span class="cd">' + Math.ceil(cd) + 's</span>' : ''}</button>`;
+    }).join('');
     const wounds = med?.wounds?.length ? med.wounds.map(w => `<span class="w">${this.partName(w.part)} ${WOUND_TEXT[w.kind] || w.kind}${w.large ? '（大创口）' : ''}${w.treated ? '·已处理' : ''}</span>`).join('<br>') : '<span class="muted">无创口</span>';
     const ammoList = Object.entries(inv?.ammo || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
     const itemList = Object.entries(inv?.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${n}`).join(' · ') || '无';
@@ -361,10 +376,10 @@ export class Hud {
       <div class="stat-line"><span>副武器</span><b>${w?.sidearm ? w.sidearm.def.name : '无'}</b></div>
       ${aw ? `<div class="stat-line"><span>当前 / 弹药</span><b>${aw.def.name} ${aw.def.builtin ? '∞' : aw.mag + '/' + (inv?.ammo[aw.def.ammo] || 0)}</b></div>
       <div class="stat-line"><span>耐久</span><b>${Math.max(0, Math.round(aw.durability))} / ${aw.maxDurability}</b></div>` : ''}
-      ${direct ? `<div class="row" style="margin:6px 0">
+      <div class="row" style="margin:6px 0">
         <button class="small-btn" data-switch="primary" ${!w?.primary ? 'disabled' : ''}>主武器</button>
         <button class="small-btn" data-switch="sidearm" ${!w?.sidearm ? 'disabled' : ''}>副武器</button>
-      </div>` : '<div class="tiny muted">非接管状态：武器切换/装填由 AI 自动处理</div>'}
+      </div>
       <div class="stat-line"><span>士气 / 压制</span><b>${Math.round(ai?.morale || 0)} / ${Math.round(ai?.suppression || 0)}</b></div>
       <div class="stat-line"><span>姿态 / 掩体</span><b>${{ crouch: '下蹲', stand: '正常', run: '奔跑' }[ai?.stance] || '正常'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
       <div class="stat-line"><span>碰撞体</span><b>直径 ${bodyProfile(e).diameter.toFixed(1)}m · 高 ${bodyProfile(e).height.toFixed(1)}m</b></div>
@@ -393,7 +408,8 @@ export class Hud {
       <div class="stat-line"><span>环境</span><b>氧 ${Math.round(env.oxygen * 100)}% · 沙暴 ${Math.round((env.sandstorm || 0) * 100)}%</b></div>
       <div class="sep"></div>
       <div class="tiny muted" style="line-height:1.8">
-        左键框选单位，右键移动或攻击。<br>
+        左键永久点选 / 框选；右键执行当前指令或攻击敌人。<br>
+        M 移动 / N 急行军 / L 强制令，底部显示当前右键指令。<br>
         选择单位后可查看部位损伤与医疗物品。<br>
         任务目标完成后，把单位移动到撤离点并停留数秒。
       </div>`;
@@ -580,7 +596,7 @@ export class Hud {
       <div class="tiny muted" style="margin-bottom:4px">目标进度</div>
       ${rows || '<div class="tiny muted">无目标</div>'}
       <div class="mo-sep"></div>
-      <div class="tiny muted">左键选择 · 右键移动/攻击 · Q/Ctrl+A 全选 · V 接管 · B 视角</div>`;
+      <div class="tiny muted">左键框选 · 右键指令 · Q 全选 · F1 视野 · V 接管 · B 视角 · , . / 调速</div>`;
   }
 
   destroy() {

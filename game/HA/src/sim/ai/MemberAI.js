@@ -2,7 +2,7 @@ import { clamp, dist2 } from '../../core/math.js';
 import { activeWeapon, bodyProfile } from '../components/index.js';
 import { setMoveTarget, stopMovement } from '../systems/MovementSystem.js';
 import { findCover, updateCoverState } from '../systems/CoverSystem.js';
-import { switchWeapon } from '../systems/CombatSystem.js';
+import { startReload, switchWeapon } from '../systems/CombatSystem.js';
 import { bark, barkIf } from '../Bark.js';
 import { startTreatment, reviveEntity } from '../systems/MedicalSystem.js';
 import { throwExplosive } from '../systems/ProjectileSystem.js';
@@ -25,6 +25,9 @@ export function memberAI(world, entity, dt) {
   }
   if (health.empStun > 0) { ai.trigger = false; return; }
   if (ai.directControl) return;
+
+  // 先处理落在身边的爆炸物：暂时放弃射击，横向脱离爆区后再恢复决策。
+  if (avoidIncomingExplosive(world, entity)) return;
 
   const isPlayer = entity.get('team').faction === 'player';
   const rawOrder = ai.order || (isPlayer ? world.squadOrders.get(entity.get('team').squadId) : null);
@@ -116,8 +119,11 @@ export function memberAI(world, entity, dt) {
   if (!target || !tt) {
     ai.trigger = false;
     ai.noAmmo = false;
-    if (isPlayer) guardPosition(world, entity, order);
-    else enemyIdle(world, entity, dt);
+    if (isPlayer) {
+      if (!order && tryAutoLoot(world, entity)) return;
+      if (!order && tryRegroup(world, entity)) return;
+      guardPosition(world, entity, order);
+    } else enemyIdle(world, entity, dt);
     return;
   }
 
@@ -179,15 +185,42 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
     case 'attack':
     case 'focus':
       return false;
-    case 'move': {
+    case 'move':
+    case 'march':
+    case 'force': {
       const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
-      if (!near) {
-        ensureMove(world, entity, order.x, order.z);
-        ai.trigger = false;
+      const range = activeWeapon(entity)?.def.range || 300;
+      const sprint = order.type !== 'move';
+      if (near) {
+        stopMovement(entity);
+        ai.sprint = false;
+        ai.stance = 'stand';
+        if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
+        else ai.trigger = false;
         return true;
       }
-      // 到达目的地后可以原地还击，但不会为了追击离开
-      if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
+      // 强制令：不计代价前进，只对当前可见目标做必要还击，不追击、不找掩体。
+      if (order.type === 'force') {
+        ai.stance = 'run';
+        ai.sprint = true;
+        ensureMove(world, entity, order.x, order.z, { costMode: 'shortest' });
+        if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
+        else ai.trigger = false;
+        return true;
+      }
+      // 移动 / 急行军：接敌后停下反击，目标消失后自动继续前往原目标。
+      if (target && los && dist <= range) {
+        stopMovement(entity);
+        ai.sprint = false;
+        ai.stance = 'stand';
+        ai.trigger = true;
+        ai.fireMode = fireModeFor(entity, dist);
+        return true;
+      }
+      ai.stance = sprint ? 'run' : 'stand';
+      ai.sprint = sprint;
+      ai.trigger = false;
+      ensureMove(world, entity, order.x, order.z, { costMode: ai.travelCost || (sprint ? 'shortest' : 'safe') });
       return true;
     }
     case 'attackMove': {
@@ -226,6 +259,14 @@ function engage(world, entity, target, tt, dist, los, w, ammo, dt) {
   const range = w?.def.range || 300;
   ai.noAmmo = false;
   ai.sprint = false;
+
+  if (w && w.mag === 0 && !w.def.builtin) {
+    if (startReload(world, entity)) {
+      if (target && ai.coverQuality < 0.35) seekCover(world, entity, [target]);
+      return;
+    }
+    if (switchWeapon(world, entity)) return;
+  }
 
   if (w && w.def.class === 'sniper' && dist < 45) {
     if (switchWeapon(world, entity, 'sidearm')) return;
@@ -311,10 +352,7 @@ function acquireTarget(world, entity) {
     if (d > maxRange) continue;
     // 视野锥/遮挡限制：不能因为单位在武器射程内就直接发现。
     if (!canSeeEntity(world, entity, e)) continue;
-    let score = 1000 - d + 600;
-    const edef = e.get('unit')?.def;
-    if (edef?.role === 'commander' || e.get('unit')?.type === 'HVT') score += 300;
-    if (e.get('health')?.downed) score -= 250;
+    const score = threatScore(world, entity, e, d, w);
     if (score > bestScore) { bestScore = score; best = e; }
   }
   if (best) return best;
@@ -408,7 +446,10 @@ function tryGrenade(world, entity, target, dist) {
   if (world.time - (ai.lastGrenade || -999) < 18) return false;
   const inv = entity.get('inventory');
   if (!inv) return false;
-  const items = ['进攻手榴弹', '防御手榴弹', '燃烧瓶'];
+  const isRobot = target.get('unit')?.def?.kind === 'robot';
+  const items = isRobot
+    ? ['雷球', 'FCG-emp', '进攻手榴弹', '防御手榴弹', '燃烧瓶']
+    : ['进攻手榴弹', '防御手榴弹', '燃烧瓶'];
   const item = items.find(k => (inv.items[k] || 0) > 0);
   if (!item) return false;
   const def = world.config.explosives[item];
@@ -485,6 +526,10 @@ function guardPosition(world, entity, order) {
     ai.coverSearchAt = world.time;
     const c = coverSearch(world, entity, [], { radius: 12, stance: 'crouch' });
     if (c) ai.coverPoint = c;
+  }
+  if (ai.coverPoint && dist2(tr.x, tr.z, ai.coverPoint.x, ai.coverPoint.z) > 1.5) {
+    ensureMove(world, entity, ai.coverPoint.x, ai.coverPoint.z);
+    ai.stance = 'crouch';
   }
 }
 
@@ -583,14 +628,14 @@ function coverSearch(world, entity, threats, opts) {
   return findCover(world, entity, threats, opts);
 }
 
-function ensureMove(world, entity, x, z) {
+function ensureMove(world, entity, x, z, opts = {}) {
   const ai = entity.get('ai');
   const cur = ai.moveTarget;
   const changed = !cur || dist2(cur.x, cur.z, x, z) > 4 || (!ai.path && !ai.pathGoal);
   if (!changed) return;
   // 追击/侧翼点每帧都会微动；限制重新寻路频率，避免整队同时跑 A*。
   if (world.time < (ai.nextRepathAt || 0)) return;
-  const ok = setMoveTarget(world, entity, x, z);
+  const ok = setMoveTarget(world, entity, x, z, opts);
   ai.nextRepathAt = world.time + (ok ? 0.9 : 1.8);
 }
 
@@ -618,11 +663,122 @@ function flankPoint(world, entity, p) {
   const tr = entity.get('transform');
   const dx = p.x - tr.x, dz = p.z - tr.z;
   const d = Math.hypot(dx, dz) || 1;
-  const side = (entity.id.charCodeAt(entity.id.length - 1) % 2) ? 1 : -1;
-  const x = p.x + (-dz / d) * 12 * side;
-  const z = p.z + (dx / d) * 12 * side;
-  if (world.mapService.isBlocked(x, z)) return p;
-  return { x, z };
+  const preferred = (entity.id.charCodeAt(entity.id.length - 1) % 2) ? 1 : -1;
+  let best = null, bestScore = -Infinity;
+  for (const side of [preferred, -preferred]) {
+    for (const reach of [12, 18]) {
+      const x = p.x + (-dz / d) * reach * side;
+      const z = p.z + (dx / d) * reach * side;
+      if (world.mapService.isBlocked(x, z)) continue;
+      // 优先绕到目标视线被遮挡的一侧，减少横切火线的距离。
+      const hidden = !world.mapService.losCached(x, world.mapService.getHeightAt(x, z) + 1.4, z, p.x, world.mapService.getHeightAt(p.x, p.z) + 1.2, p.z);
+      const score = (hidden ? 20 : 0) + reach - dist2(tr.x, tr.z, x, z) * 0.05;
+      if (score > bestScore) { bestScore = score; best = { x, z }; }
+    }
+  }
+  return best || p;
+}
+
+function avoidIncomingExplosive(world, entity) {
+  const tr = entity.get('transform');
+  const team = entity.get('team');
+  if (!tr || !team || !world.projectiles?.length) return false;
+  let danger = null, dangerD = Infinity;
+  for (const p of world.projectiles) {
+    if (!p || p.ownerFaction === team.faction) continue;
+    if (!['grenade', 'thrown', 'rocket', 'artillery'].includes(p.kind)) continue;
+    const tx = p.targetX ?? p.x;
+    const tz = p.targetZ ?? p.z;
+    const radius = (p.blast?.radius || 8) + 3;
+    const d = dist2(tr.x, tr.z, tx, tz);
+    if (d > radius) continue;
+    const eta = p.kind === 'artillery'
+      ? Math.max(0, (p.y - world.mapService.getHeightAt(tx, tz)) / 90)
+      : (p.kind === 'rocket' ? d / Math.max(1, p.speed || 55) : (p.fuse ?? 3));
+    if (eta > 2.8) continue;
+    if (d < dangerD) { dangerD = d; danger = { x: tx, z: tz, radius }; }
+  }
+  const ai = entity.get('ai');
+  if (!danger) { ai.dodging = false; return false; }
+  if (!ai.dodging) {
+    ai.dodging = true;
+    barkIf(world, entity, 'grenade', 4, danger);
+  }
+  if (world.time >= (ai.nextDodgeAt || 0)) {
+    ai.nextDodgeAt = world.time + 0.85;
+    const away = awayPoint(world, entity, danger, danger.radius + 8);
+    ensureMove(world, entity, away.x, away.z, { costMode: 'shortest' });
+    ai.stance = 'run';
+    ai.sprint = true;
+    ai.trigger = false;
+  }
+  return true;
+}
+
+function tryAutoLoot(world, entity) {
+  const ai = entity.get('ai');
+  if (world.time < (ai.nextLootAt || 0)) return false;
+  ai.nextLootAt = world.time + 1.4;
+  const tr = entity.get('transform');
+  if (!tr) return false;
+  const pickup = world.config.sim?.loot?.pickupRadius || 2;
+  let best = null, bestD = 24;
+  for (const e of world.entities.values()) {
+    const loot = e.get('loot');
+    if (!loot || loot.picked) continue;
+    const et = e.get('transform');
+    if (!et) continue;
+    const d = dist2(tr.x, tr.z, et.x, et.z);
+    if (d < bestD) { bestD = d; best = e; }
+  }
+  if (!best || bestD <= pickup) return false;
+  const bt = best.get('transform');
+  ensureMove(world, entity, bt.x, bt.z, { costMode: 'safe' });
+  ai.stance = 'stand';
+  ai.trigger = false;
+  return true;
+}
+
+function tryRegroup(world, entity) {
+  const ai = entity.get('ai');
+  if (!ai.autonomous) return false;
+  const squadId = entity.get('team')?.squadId;
+  const captain = world.squadCaptain(squadId);
+  if (!captain || captain === entity) return false;
+  const tr = entity.get('transform'), ct = captain.get('transform');
+  if (!tr || !ct) return false;
+  if (dist2(tr.x, tr.z, ct.x, ct.z) < 42) return false;
+  ensureMove(world, entity, ct.x, ct.z, { costMode: 'safe' });
+  ai.stance = 'stand';
+  ai.trigger = false;
+  return true;
+}
+
+function threatScore(world, entity, e, d, w) {
+  let score = 1600 - d;
+  const edef = e.get('unit')?.def;
+  const eai = e.get('ai');
+  const eh = e.get('health');
+  if (edef?.role === 'commander' || e.get('unit')?.type === 'HVT') score += 300;
+  if (edef?.role === 'marksman' || edef?.role === 'heavy' || edef?.role === 'laser') score += 90;
+  if (eai?.targetId === entity.id) score += 260;
+  else if (eai?.targetId) {
+    const ally = world.get(eai.targetId);
+    if (ally?.get('team')?.squadId === entity.get('team')?.squadId) score += 80;
+  }
+  if (eh && eh.maxTotal > 0 && eh.total / eh.maxTotal < 0.5) score += 120;
+  if (eh?.downed) score -= 350;
+  if (w) {
+    const pref = w.def.preferredRange || 100;
+    const range = w.def.range || 300;
+    if (d <= range + 60) score += 35;
+    if (d >= pref * 0.3 && d <= pref * 2.2) score += 70;
+    else if (d < pref * 0.3) score -= 20;
+  }
+  const ew = activeWeapon(e);
+  if (ew && d <= (ew.def.range || 300) + 50) score += 40;
+  if (eai?.fireMode === 'auto') score += 20;
+  return score;
 }
 
 function posOf(entity) {

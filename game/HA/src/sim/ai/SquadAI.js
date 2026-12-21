@@ -69,12 +69,21 @@ function updatePlayerSquad(world, squadId, members, dt) {
   }
   if (commander) {
     if (!world._commanderSeen) world._commanderSeen = {};
-    world._commanderSeen[squadId] = true;
+    world._commanderSeen[squadId] = { id: commander.id, rosterId: commander.get('unit')?.rosterId };
+    if (world._commanderLostNotified) world._commanderLostNotified[squadId] = false;
   } else if (world._commanderSeen?.[squadId]) {
-    if (!world._commanderLostNotified) world._commanderLostNotified = {};
-    if (!world._commanderLostNotified[squadId]) {
+    const prev = world._commanderSeen[squadId];
+    const prevEntity = world.get(prev.id);
+    const transferred = !!prevEntity?.alive && prevEntity.get('team')?.squadId !== squadId;
+    const extracted = !!prev.rosterId && !!world.session?.extracted?.some(u => u.rosterId === prev.rosterId);
+    if (transferred || extracted) {
+      delete world._commanderSeen[squadId];
+      if (world._commanderLostNotified) world._commanderLostNotified[squadId] = false;
+    } else if (!world._commanderLostNotified?.[squadId]) {
+      if (!world._commanderLostNotified) world._commanderLostNotified = {};
       world._commanderLostNotified[squadId] = true;
-      world.notify(`小队 ${squadId} 的精英阵亡：目标分配失效`, 'warn');
+      const downed = !!prevEntity?.alive && !!prevEntity.get('health')?.downed;
+      world.notify(`小队 ${squadId} 的精英${downed ? '失去战斗能力' : '阵亡'}：目标分配失效`, 'warn');
     }
   }
 

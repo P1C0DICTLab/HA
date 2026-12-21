@@ -83,12 +83,13 @@ export function issueMove(world, entities, x, z, type = 'move') {
         const ai = p.unit.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = type; ai.lastOrderAt = world.time;
-        ai.autonomous = false;
+        ai.autonomous = true;
         ai.targetId = type === 'attackMove' ? ai.targetId : null;
         ai.targetVisible = false;
-        ai.stance = type === 'retreat' ? 'run' : 'stand';
-        ai.sprint = type === 'retreat';
-        if (setMoveTarget(world, p.unit, p.x, p.z)) moving++;
+        ai.stance = type === 'move' || type === 'attackMove' ? 'stand' : 'run';
+        ai.sprint = type === 'march' || type === 'force' || type === 'retreat';
+        ai.travelCost = type === 'move' || type === 'attackMove' ? 'safe' : 'shortest';
+        if (setMoveTarget(world, p.unit, p.x, p.z, { costMode: ai.travelCost })) moving++;
         if (type === 'retreat') ai.trigger = false;
       }
       if (moving === 0) {

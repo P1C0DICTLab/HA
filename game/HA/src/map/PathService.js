@@ -143,7 +143,7 @@ export class PathService {
         }
         out.reverse();
         out.push({ x: goal.x, z: goal.z });
-        return this.smooth(out);
+        return this.smooth(out, { avoidWater: opts.costMode === 'safe' });
       }
       for (const [dx, dz, baseCost] of dirs) {
         const gx = cur.gx + dx, gz = cur.gz + dz;
@@ -154,7 +154,11 @@ export class PathService {
         const p = this.worldOf(gx, gz);
         const slope = Math.abs(this.map.getHeightAt(p.x, p.z) -
           this.map.getHeightAt(this.worldOf(cur.gx, cur.gz).x, this.worldOf(cur.gx, cur.gz).z));
-        const cost = baseCost * (1 + slope * 1.2) * (this.map.isWater(p.x, p.z) ? 1.7 : 1);
+        const terrain = this.map.isRoad(p.x, p.z) ? 0.82
+          : (this.map.isSwamp(p.x, p.z) ? 1.45 : (this.map.isField(p.x, p.z) ? 1.08 : 1));
+        const cost = opts.costMode === 'shortest'
+          ? baseCost
+          : baseCost * terrain * (1 + slope * 1.2) * (this.map.isWater(p.x, p.z) ? 1.7 : 1);
         const ng = (gScore.get(cur.k) || 0) + cost;
         if (ng < (gScore.get(k) ?? Infinity)) {
           gScore.set(k, ng);
@@ -168,19 +172,21 @@ export class PathService {
     return null;
   }
 
-  lineWalkable(x1, z1, x2, z2) {
+  lineWalkable(x1, z1, x2, z2, opts = {}) {
     if (!this.grid || this.dirty) this.build();
     const d = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(1, Math.ceil(d / (this.cellSize * 0.6)));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      const c = this.cellOf(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t);
+      const x = x1 + (x2 - x1) * t, z = z1 + (z2 - z1) * t;
+      const c = this.cellOf(x, z);
       if (this.blocked(c.gx, c.gz)) return false;
+      if (opts.avoidWater && this.map.isWater(x, z)) return false;
     }
     return true;
   }
 
-  smooth(path) {
+  smooth(path, opts = {}) {
     if (!path || path.length <= 2) return path;
     const out = [path[0]];
     let i = 0;
@@ -188,7 +194,7 @@ export class PathService {
       // 只向前看有限节点：整条 1km 路径做 O(n²) 视线平滑会造成寻路尖峰。
       let j = Math.min(path.length - 1, i + 14);
       for (; j > i + 1; j--) {
-        if (this.lineWalkable(path[i].x, path[i].z, path[j].x, path[j].z)) break;
+        if (this.lineWalkable(path[i].x, path[i].z, path[j].x, path[j].z, opts)) break;
       }
       out.push(path[j]);
       i = j;

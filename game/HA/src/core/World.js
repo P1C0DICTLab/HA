@@ -148,13 +148,15 @@ export class World {
     const members = this.squadMembers(squadId);
     if (!members.length) return null;
     const localRadio = members.find(e =>
-      e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver);
+      e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver && !e.get('health')?.downed);
     if (localRadio) return { entity: localRadio, relay: false, degraded: false };
     // 没有 IRI-4 时仍可指挥，但只能走低速备用链路；附近 IRI-4 可作中继。
     const relay = this.nearbyReceiver(members, 'radio');
     if (relay) return { entity: relay, relay: true, degraded: false };
     const captain = this.squadCaptain(squadId);
-    return captain ? { entity: captain, relay: false, captain: true, degraded: true } : null;
+    return captain && !captain.get('health')?.downed
+      ? { entity: captain, relay: false, captain: true, degraded: true }
+      : null;
   }
 
   nearbyReceiver(members, role = null) {

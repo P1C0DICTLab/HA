@@ -10,6 +10,8 @@ import { enemyTargetAllowed } from '../src/sim/ai/MemberAI.js';
 import { World } from '../src/core/World.js';
 import { exportSaveZip, importSaveZip } from '../src/campaign/SaveZip.js';
 import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS } from '../src/app/Keybinds.js';
+import { AudioManager } from '../src/audio/AudioManager.js';
+import { Campaign } from '../src/campaign/Campaign.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -19,6 +21,15 @@ const units = read('units.json');
 const economy = read('economy.json');
 const missions = read('missions.json');
 const medical = read('medical.json');
+const audioManifest = read('audio/manifest.json');
+const menuSequence = read('audio/menu-theme.json');
+const missionSequence = read('audio/mission-ambient.json');
+assert.equal(audioManifest.midi.menu, 'menu-theme.json');
+assert.equal(audioManifest.midi.mission, 'mission-ambient.json');
+for (const seq of [menuSequence, missionSequence]) {
+  assert.ok(seq.bpm > 0 && seq.notes.length > 0, '音频序列为空');
+  for (const n of seq.notes) assert.ok(n.freq > 0 && n.dur > 0, '音频序列音符参数无效');
+}
 
 for (const [name, w] of Object.entries(weapons)) {
   if (name.startsWith('_')) continue;
@@ -115,7 +126,39 @@ assert.equal(imported.state.money, 4321);
 assert.equal(imported.state.settings.keybinds.pause, 'k');
 assert.equal(keybindsFor({ keybinds: { pause: 'k' } }).pause, 'k');
 assert.equal(keybindsFor(null).view, DEFAULT_KEYBINDS.view);
+assert.equal(DEFAULT_KEYBINDS.modeMove, 'm');
+assert.equal(DEFAULT_KEYBINDS.modeMarch, 'n');
+assert.equal(DEFAULT_KEYBINDS.modeForce, 'l');
+assert.equal(DEFAULT_KEYBINDS.selectAll, undefined);
 assert.equal(normalizeKey(' '), 'space');
+assert.equal(normalizeKey(','), ',');
 assert.equal(keyLabel('delete'), 'Del');
+
+// 首次进入新战役时，没有存档就不应触发“清除进度”确认。
+const memory = new Map();
+const fakeStorage = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
+const campaign = new Campaign({ economy: { startingMoney: 0, startingRoster: [] }, units: {} }, fakeStorage);
+assert.equal(campaign.hasSave(), false);
+campaign.save();
+assert.equal(campaign.hasSave(), true);
+
+// 音频缺失时必须降级到程序化音效，而不是抛错或阻塞游戏。
+const audio = new AudioManager();
+assert.equal(audio._path('ui-click.wav'), 'data/audio/ui-click.wav');
+assert.equal(audio._path('https://example.com/a.wav'), 'https://example.com/a.wav');
+audio.manifest = { sfx: { 'ui-click': 'missing.wav' }, music: { menu: 'missing.mp3' }, midi: {} };
+assert.equal(await audio.playSfx('ui-click'), null);
+assert.equal(await audio.playMusic('menu'), null);
+
+// 所有 ES 模块都必须带版本映射，避免浏览器缓存旧模块。
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+assert.ok(mapMatch, '缺少 importmap');
+const imports = JSON.parse(mapMatch[1]).imports;
+for (const f of fs.readdirSync(path.join(root, 'src'), { recursive: true })) {
+  if (!f.endsWith('.js')) continue;
+  const key = './src/' + f.split(path.sep).join('/');
+  assert.ok(imports[key]?.includes('?v='), `模块 ${key} 未加入版本映射`);
+}
 
 console.log('ALL_TESTS_OK');

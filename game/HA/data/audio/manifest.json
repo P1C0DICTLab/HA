@@ -1,5 +1,5 @@
 {
-  "_comment": "音频占位清单。把空文件替换为真实音频即可；文件缺失或为空时 AudioManager 会静默跳过。",
+  "_comment": "音频占位清单。把空文件替换为真实音频即可；文件缺失或为空时自动使用程序化音效与 MIDI 风格序列。",
   "sfx": {
     "ui-click": "ui-click.wav",
     "ui-confirm": "ui-confirm.wav",
@@ -13,6 +13,7 @@
     "mission": "mission-ambient.mp3"
   },
   "midi": {
-    "menu": "menu-theme.json"
+    "menu": "menu-theme.json",
+    "mission": "mission-ambient.json"
   }
 }

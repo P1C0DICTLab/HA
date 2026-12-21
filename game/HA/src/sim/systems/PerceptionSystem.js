@@ -86,12 +86,12 @@ export function effectiveRanges(world, u, ranges, sand) {
   const out = [];
   let maxDist = 5;
   const aw = activeWeapon(u);
-  const hasSniper = aw?.def?.class === 'sniper' || aw?.def?.class === 'laserSniper';
+  const hasRangedWeapon = !!aw && !aw.def?.builtin && (aw.def?.range || 0) >= 300;
   const env = world.session?.environment || {};
   const visMul = 1 - (sand || 0) * (world.config.sim.environment.sandstormVisionMul || 0.55);
   const nightMul = env.night ? 0.8 : 1;
   for (const r of ranges) {
-    if ((r.requireSniper || r.requireRangedWeapon) && !hasSniper) continue;
+    if ((r.requireSniper || r.requireRangedWeapon) && !hasRangedWeapon) continue;
     const distance = r.distance * visMul * nightMul;
     out.push({ angleDeg: r.angleDeg, distance });
     maxDist = Math.max(maxDist, distance);

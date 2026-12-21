@@ -128,42 +128,58 @@ function updateExtraction(world, s, dt) {
     world.eventBus.emit('extractionUnlocked', s.extractionPoint);
   }
   if (!s.extractionUnlocked) return;
-  const zone = world.get(s.extractionZoneId);
-  if (!zone) return;
-  const zt = zone.get('transform');
-  const z = zone.get('zone');
-  let antiAirThreat = 0;
-  if (s.extractionAntiAir) {
-    for (const e of world.entities.values()) {
-      if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
-      const et = e.get('transform');
-      if (et && dist2(et.x, et.z, zt.x, zt.z) <= 500 * 500) antiAirThreat++;
-    }
-    if (antiAirThreat && (!s._antiAirWarnAt || world.time - s._antiAirWarnAt > 6)) {
-      s._antiAirWarnAt = world.time;
-      world.notify(`撤离点处于防空威胁：${antiAirThreat} 个敌军在 500 米内，撤离速度减半`, 'warn');
-    }
+  const zones = [];
+  const main = world.get(s.extractionZoneId);
+  if (main?.get('zone')?.active) zones.push({ key: 'main', zone: main, pod: null });
+  for (const pod of s.pods || []) {
+    if (!pod.active || pod.boarded >= pod.capacity) continue;
+    const zone = world.get(pod.zoneId);
+    if (zone?.get('zone')?.active) zones.push({ key: pod.id, zone, pod });
   }
-  const rate = antiAirThreat ? 0.5 : 1;
-  const inside = new Set();
-  for (const e of world.queryTeam('player')) {
-    const h = e.get('health');
-    if (h?.downed) continue;
-    const t = e.get('transform');
-    if (!t) continue;
-    if (dist2(t.x, t.z, zt.x, zt.z) > z.radius) {
-      s.extractionTimers.set(e.id, 0);
-      continue;
+  for (const entry of zones) {
+    const { key, zone, pod } = entry;
+    const zt = zone.get('transform');
+    const z = zone.get('zone');
+    let antiAirThreat = 0;
+    if (s.extractionAntiAir) {
+      for (const e of world.entities.values()) {
+        if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
+        const et = e.get('transform');
+        if (et && dist2(et.x, et.z, zt.x, zt.z) <= 500 * 500) antiAirThreat++;
+      }
+      if (antiAirThreat && (!s._antiAirWarnAt || world.time - s._antiAirWarnAt > 6)) {
+        s._antiAirWarnAt = world.time;
+        world.notify(`撤离点处于防空威胁：${antiAirThreat} 个敌军在 500 米内，撤离速度减半`, 'warn');
+      }
     }
-    inside.add(e.id);
-    const timer = (s.extractionTimers.get(e.id) || 0) + dt * rate;
-    s.extractionTimers.set(e.id, timer);
-    if (timer >= (s.extractionHold || 5)) extractUnit(world, s, e);
+    const rate = antiAirThreat ? 0.5 : 1;
+    const inside = new Set();
+    for (const e of world.queryTeam('player')) {
+      const h = e.get('health');
+      if (h?.downed) continue;
+      const t = e.get('transform');
+      if (!t) continue;
+      const timerKey = key === 'main' ? e.id : `${key}:${e.id}`;
+      if (dist2(t.x, t.z, zt.x, zt.z) > z.radius) {
+        s.extractionTimers.set(timerKey, 0);
+        continue;
+      }
+      inside.add(e.id);
+      const timer = (s.extractionTimers.get(timerKey) || 0) + dt * rate;
+      s.extractionTimers.set(timerKey, timer);
+      if (timer >= (s.extractionHold || 5)) {
+        extractUnit(world, s, e, pod);
+        if (pod && (!pod.active || pod.boarded >= pod.capacity)) break;
+      }
+    }
+    z.progress = inside.size ? Math.min(1, Math.max(...[...inside].map(id => {
+      const timerKey = key === 'main' ? id : `${key}:${id}`;
+      return (s.extractionTimers.get(timerKey) || 0) / (s.extractionHold || 5);
+    }))) : 0;
   }
-  z.progress = inside.size ? Math.min(1, Math.max(...[...inside].map(id => (s.extractionTimers.get(id) || 0) / (s.extractionHold || 5)))) : 0;
 }
 
-function extractUnit(world, s, e) {
+function extractUnit(world, s, e, pod = null) {
   if (s.extractedIds.has(e.id)) return;
   const ai = e.get('ai');
   const h = e.get('health');
@@ -181,10 +197,20 @@ function extractUnit(world, s, e) {
     id: e.id, rosterId: e.get('unit')?.rosterId, name: e.get('team')?.name,
     type: e.get('unit')?.type, xp: ai?.xp || 0, rank: ai?.rank || 0, hpRatio,
     lootMoney: inv?.lootMoney || 0, lootItems: inv?.lootItems || {},
-    ammo, items: { ...(inv?.items || {}) }
+    ammo, items: { ...(inv?.items || {}) },
+    pod: pod?.id || null
   });
   s.extractedIds.add(e.id);
   s.playerUnitIds.delete(e.id);
+  if (pod) {
+    pod.boarded++;
+    if (pod.boarded >= pod.capacity) {
+      pod.active = false;
+      const zone = world.get(pod.zoneId);
+      if (zone) zone.get('zone').active = false;
+      world.notify(`${pod.id} 已满员，正在离开`, 'info');
+    }
+  }
   e.alive = false;
   world.remove(e.id);
   world.notify(`${e.get('team')?.name || '单位'} 已撤离`, 'good');
@@ -242,7 +268,7 @@ function checkEnd(world, s) {
     if (s.reserve?.length) {
       if (!s._reserveNotified) {
         s._reserveNotified = true;
-        world.notify('地面小队全灭，预备队仍可用：按 N 呼叫增援', 'warn');
+        world.notify('地面小队全灭 · 预备队仍可空投（T）', 'warn');
       }
       return;
     }
@@ -279,10 +305,10 @@ export function finishMission(world, s, success, reason) {
     : (objectivesDone ? Math.round((s.mission.reward?.money || 0) * 0.1) : 0);
   const extractionBonus = (econ.extractionBonus || 0) * s.extracted.length;
   const podCapacity = Math.max(1, econ.returnPodCapacity || 10);
-  const returnPodCost = s.extracted.length
-    ? Math.ceil(s.extracted.length / podCapacity) * (econ.returnPodBase || 0)
-      + (econ.returnPodPerPerson || 0) * s.extracted.length
-    : 0;
+  const podExtracted = s.extracted.filter(u => u.pod).length;
+  const podsUsed = new Set(s.extracted.map(u => u.pod).filter(Boolean)).size;
+  const podsNeeded = podExtracted ? Math.max(podsUsed, Math.ceil(podExtracted / podCapacity)) : 0;
+  const returnPodCost = podsNeeded * (econ.returnPodBase || 0) + (econ.returnPodPerPerson || 0) * podExtracted;
   const money = Math.max(0, base + extractionBonus + lootMoney + lootValue - returnPodCost);
   // 未撤离的单位在任务结束时视为失踪/损失
   for (const e of world.queryTeam('player')) {
