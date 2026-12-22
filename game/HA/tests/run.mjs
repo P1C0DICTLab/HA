@@ -6,13 +6,15 @@ import { explosionDamage } from '../src/sim/systems/ExplosionSystem.js';
 import { protectionFor, DAMAGE_TYPES } from '../src/sim/Damage.js';
 import { bodyProfile } from '../src/sim/components/index.js';
 import { canSeeEntity } from '../src/sim/systems/PerceptionSystem.js';
-import { enemyTargetAllowed } from '../src/sim/ai/MemberAI.js';
+import { enemyTargetAllowed, memberAI, ammoState } from '../src/sim/ai/MemberAI.js';
+import { baseAccuracyFor } from '../src/sim/systems/CombatSystem.js';
+import { normalizeUnitType } from '../src/campaign/MissionBuilder.js';
 import { World } from '../src/core/World.js';
 import { exportSaveZip, importSaveZip } from '../src/campaign/SaveZip.js';
 import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS } from '../src/app/Keybinds.js';
 import { AudioManager } from '../src/audio/AudioManager.js';
 import { Campaign } from '../src/campaign/Campaign.js';
-import { zoneContains, nextObjectiveTarget } from '../src/sim/systems/MissionSystem.js';
+import { zoneContains, nextObjectiveTarget, extractionAvailable } from '../src/sim/systems/MissionSystem.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -240,5 +242,105 @@ const fakeSession = {
   crates: [], extractionUnlocked: false
 };
 assert.deepEqual(nextObjectiveTarget(fakeWorld, fakeSession), { x: 12, z: -8, label: '侦察', kind: 'recon', objective: fakeSession.objectives[0] });
+
+// 玩家克隆体使用各自的基础命中率，敌人仍使用全局基线。
+const playerShooter = { get: (k) => k === 'unit' ? { def: { accuracy: 0.9 } } : k === 'team' ? { faction: 'player' } : null };
+const enemyShooter = { get: (k) => k === 'unit' ? { def: { accuracy: 0.9 } } : k === 'team' ? { faction: 'enemy' } : null };
+assert.equal(baseAccuracyFor(playerShooter, { base: 0.6 }), 0.9);
+assert.equal(baseAccuracyFor(enemyShooter, { base: 0.6 }), 0.6);
+
+// 任务数据里的单位类型大小写不一致时（rebel / Rebel）必须能解析到真实单位。
+assert.equal(normalizeUnitType({ units }, 'rebel'), 'Rebel');
+assert.equal(normalizeUnitType({ units }, 'HVT'), 'HVT');
+assert.equal(normalizeUnitType({ units }, 'missing'), 'missing');
+
+// 任务物品已取得后，即使其他目标未完成，也应允许撤离。
+assert.equal(extractionAvailable({ objectives: [] }), true);
+assert.equal(extractionAvailable({ objectives: [{ requiresExtraction: true, holderId: 'P1' }] }), true);
+assert.equal(extractionAvailable({ objectives: [{ requiresExtraction: true }] }), false);
+assert.equal(extractionAvailable({ objectives: [{ requiresExtraction: true, holderId: 'P1' }, { type: 'recon' }] }), false);
+
+// HUD/地图指引：携带任务物品时直接指向撤离点。
+const heldWorld = {
+  queryTeam: () => [],
+  get: (id) => id === 'E1' ? { get: (k) => k === 'transform' ? { x: 5, z: 6 } : null } : null,
+  aliveEnemies: () => []
+};
+const heldSession = {
+  status: 'active', extractionZoneId: 'E1', extractionUnlocked: true, crates: [],
+  objectives: [{ type: 'loot', label: '芯片', requiresExtraction: true, holderId: 'P1' }]
+};
+const heldTarget = nextObjectiveTarget(heldWorld, heldSession);
+assert.equal(heldTarget.kind, 'extraction');
+assert.ok(heldTarget.label.includes('带回撤离点'));
+
+// 强制令优先于弹药状态：打光弹药也不能让单位停在原地。
+const forceWorld = {
+  time: 10, tick: 0, projectiles: [], entities: new Map(), session: null,
+  config: {
+    ai: {
+      suppression: { decay: 1, threshold: 40, panicThreshold: 90 },
+      morale: { breakThreshold: 20, rallyThreshold: 60, recover: 0.5, wounded: 0.2, leaderAura: 0.1, casualty: 5 }
+    },
+    sim: { loot: { pickupRadius: 2 } }
+  },
+  mapService: {
+    inBounds: () => true, isBlocked: () => false, isDeepWater: () => false,
+    losCached: () => true, getHeightAt: () => 0
+  },
+  pathService: {
+    lineWalkable: () => true,
+    findNearbyOpen: (x, z) => ({ x, z }),
+    findPath: () => [{ x: 100, z: 0 }]
+  },
+  squadOrders: new Map(),
+  squadHasLink: () => true,
+  squadCommander: () => null,
+  get: () => null,
+  queryTeam: () => [],
+  eventBus: { emit() {}, on() {} }
+};
+const forceTr = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0 };
+const forceAi = {
+  order: { type: 'force', x: 100, z: 0, arriveAt: 0 }, orderType: 'force',
+  morale: 70, suppression: 0, stance: 'stand', moveTarget: null, path: null,
+  targetId: null, lastBark: {}, nextRepathAt: 0
+};
+const forceEntity = {
+  alive: true,
+  get(key) {
+    if (key === 'transform') return forceTr;
+    if (key === 'ai') return forceAi;
+    if (key === 'unit') return { type: 'IRI-1', def: { role: 'line', size: 1, speed: 4, accuracy: 0.84 } };
+    if (key === 'health') return { downed: false, empStun: 0, maxTotal: 100, total: 100 };
+    if (key === 'team') return { faction: 'player', squadId: 'A' };
+    if (key === 'weapon') return { primary: { mag: 0, def: { builtin: false, ammo: '步枪弹', range: 300, preferredRange: 100 } }, sidearm: null, active: 'primary' };
+    if (key === 'inventory') return { ammo: {}, items: {} };
+    return null;
+  }
+};
+assert.equal(ammoState(forceEntity).any, false);
+memberAI(forceWorld, forceEntity, 0.1);
+assert.ok(forceAi.moveTarget, '强制令下没有弹药也必须继续移动');
+assert.equal(forceAi.moveTarget.x, 100);
+
+// 普通移动命令同样不能因为弹药耗尽而取消。
+forceAi.order = { type: 'move', x: 80, z: 0, arriveAt: 0 };
+forceAi.orderType = 'move';
+forceAi.moveTarget = null;
+forceAi.path = null;
+forceAi.pathGoal = null;
+forceAi.pathIndex = 0;
+forceAi.noAmmo = false;
+forceWorld.time += 1;
+memberAI(forceWorld, forceEntity, 0.1);
+assert.ok(forceAi.moveTarget, '普通移动命令下没有弹药也必须继续移动');
+assert.equal(forceAi.moveTarget.x, 80);
+
+// F/J 是固定小队操作键，不能被自定义键位覆盖；X 观察键存在。
+const fixedBinds = keybindsFor({ keybinds: { split: 'z', merge: 'y' } });
+assert.equal(fixedBinds.split, 'f');
+assert.equal(fixedBinds.merge, 'j');
+assert.equal(fixedBinds.look, 'x');
 
 console.log('ALL_TESTS_OK');

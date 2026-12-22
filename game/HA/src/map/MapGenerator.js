@@ -34,7 +34,7 @@ export class MapGenerator {
   generate(mission) {
     const cfg = this.data.mapgen;
     const mapCfg = mission.map || {};
-    const size = mapCfg.size || 1000;
+    const size = Math.max(600, Math.min(4000, mapCfg.size || 1000));
     const half = size / 2;
     const seed = mapCfg.seed || 1337;
     const rng = new Rng(seed);
@@ -394,7 +394,8 @@ export class MapGenerator {
       outposts, insertionZones, extractionZones, lootSpots, enemySpots,
       river, mission, mapgen: cfg
     });
-    mapService.pathService = new PathService(mapService);
+    // 超大沙盒地图用更粗的寻路网格，避免 1M 格 A* 与建图开销拖垮帧率。
+    mapService.pathService = new PathService(mapService, size > 2200 ? 8 : 4);
     return mapService;
   }
 }

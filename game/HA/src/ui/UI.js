@@ -233,7 +233,11 @@ export class UI {
             <div class="sandbox-form">
               <label class="row between"><span>地图生态</span><select id="sb-biome">${biomes}</select></label>
               <label class="row between"><span>地图尺寸</span>
-                <select id="sb-size">${[600, 800, 1000, 1200, 1400].map(n => `<option value="${n}" ${n === 1000 ? 'selected' : ''}>${n} m</option>`).join('')}</select>
+                <span class="row" style="gap:8px;align-items:center">
+                  <input type="range" id="sb-size" min="600" max="4000" step="200" value="1000" style="width:150px">
+                  <input type="number" id="sb-size-num" min="600" max="4000" step="200" value="1000" style="width:88px">
+                  <span class="tiny muted">m</span>
+                </span>
               </label>
               <label class="row between"><span>沙暴强度</span>
                 <select id="sb-storm">${[['0','无'],['0.3','轻度'],['0.6','中度'],['0.9','重度']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
@@ -259,7 +263,7 @@ export class UI {
                   <option value="survive">坚守阵地</option>
                 </select>
               </label>
-              <div class="tiny muted" style="line-height:1.8;margin-top:8px">沙盒会使用当前兵营中“就绪”的克隆体；伤员不会参战。</div>
+              <div class="tiny muted" style="line-height:1.8;margin-top:8px">地图尺寸 600–4000 m，按 200 m 精细度调整；超大地图会自动使用更粗的寻路网格。<br>沙盒会使用当前兵营中“就绪”的克隆体；伤员不会参战。</div>
             </div>
           </div>
         </div>
@@ -269,6 +273,15 @@ export class UI {
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(() => this.showMainMenu());
+      const range = root.querySelector('#sb-size');
+      const num = root.querySelector('#sb-size-num');
+      const syncSize = (value) => {
+        const n = clamp(Math.round((parseInt(value, 10) || 1000) / 200) * 200, 600, 4000);
+        range.value = String(n);
+        num.value = String(n);
+      };
+      range.oninput = () => { num.value = range.value; };
+      num.onchange = () => syncSize(num.value);
       root.querySelector('#sb-start').onclick = () => this.startSandbox(root);
     });
   }
@@ -276,7 +289,7 @@ export class UI {
   startSandbox(root) {
     const value = (id) => root.querySelector(id)?.value;
     const checked = (id) => !!root.querySelector(id)?.checked;
-    const size = parseInt(value('#sb-size'), 10) || 1000;
+    const size = clamp(Math.round((parseInt(value('#sb-size-num'), 10) || parseInt(value('#sb-size'), 10) || 1000) / 200) * 200, 600, 4000);
     const biome = value('#sb-biome') || 'temperate';
     const storm = parseFloat(value('#sb-storm')) || 0;
     const diff = clamp(parseInt(value('#sb-diff'), 10) || 2, 1, 5);

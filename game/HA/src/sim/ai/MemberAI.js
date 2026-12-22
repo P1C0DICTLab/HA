@@ -59,6 +59,8 @@ export function memberAI(world, entity, dt) {
   // 敌方单位不能靠数据链隔墙/越锥锁定：已丢失视野的目标必须重新搜索。
   // 玩家单位仍可依据 IRI-3 数据链保留概略目标，再由 LOS 决定能否开火。
   if (!isPlayer && target && !enemyTargetAllowed(world, entity, target)) {
+    const lost = posOf(target);
+    ai.investigate = { x: lost.x, z: lost.z, until: world.time + 12 };
     ai.targetId = null;
     ai.targetVisible = false;
     target = null;
@@ -81,10 +83,23 @@ export function memberAI(world, entity, dt) {
   }
 
   const ammo = ammoState(entity);
+  ai.noAmmo = !ammo.any;
+  // 强制令/撤退优先于弹药与士气；打光弹药时普通移动命令也必须继续执行。
+  const moveOrder = order && ['move', 'march', 'force', 'attackMove', 'retreat', 'extract'].includes(order.type);
+  const priorityMove = moveOrder && (!ammo.any || ['force', 'retreat', 'extract'].includes(order.type));
+  if (isPlayer && radioOK && priorityMove) {
+    const handled = handleOrder(world, entity, order, target, tt, dist, los, dt);
+    if (handled) return;
+  }
   if (!ammo.any) {
     ai.noAmmo = true;
     ai.trigger = false;
     barkIf(world, entity, 'noammo', 14);
+    // 防守命令下不要因为没弹就擅自离开阵地；仍然据守/找掩体。
+    if (isPlayer && radioOK && order && ['hold', 'cover'].includes(order.type)) {
+      handleOrder(world, entity, order, target, tt, dist, los, dt);
+      return;
+    }
     retreatFromCombat(world, entity, order, 25);
     return;
   }
@@ -151,7 +166,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
         ensureMove(world, entity, ai.holdPos.x, ai.holdPos.z);
       } else if (!target) stopMovement(entity);
       ai.stance = 'crouch';
-      if (target && los) {
+      if (target && los && !ai.noAmmo) {
         ai.trigger = true;
         ai.fireMode = fireModeFor(entity, dist);
       }
@@ -165,7 +180,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
         else ensureMove(world, entity, order.x, order.z);
       }
       ai.stance = 'crouch';
-      if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
+      if (target && los && !ai.noAmmo) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
       return false;
     }
     case 'suppress': {
@@ -209,7 +224,8 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
         return true;
       }
       // 移动 / 急行军：接敌后停下反击，目标消失后自动继续前往原目标。
-      if (target && los && dist <= range) {
+      // 没有弹药时不停下，继续执行移动命令。
+      if (!ai.noAmmo && target && los && dist <= range) {
         stopMovement(entity);
         ai.sprint = false;
         ai.stance = 'stand';
@@ -225,7 +241,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
     }
     case 'attackMove': {
       const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
-      if (target && los && dist <= (activeWeapon(entity)?.def.range || 300)) {
+      if (!ai.noAmmo && target && los && dist <= (activeWeapon(entity)?.def.range || 300)) {
         ai.trigger = true;
         ai.fireMode = fireModeFor(entity, dist);
         if (!near) return false;
@@ -240,11 +256,12 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
       }
       ai.stance = 'stand';
       ai.sprint = false;
-      if (target && !los) {
+      ai.trigger = false;
+      if (!ai.noAmmo && target && !los) {
         seekApproachCover(world, entity, target);
         return true;
       }
-      return false;
+      return ai.noAmmo;
     }
     default:
       return false;
@@ -302,6 +319,13 @@ function engage(world, entity, target, tt, dist, los, w, ammo, dt) {
     return;
   }
 
+  // 进入有效射程后先停下再射击，避免边跑边打导致命中率被移动惩罚吃掉。
+  if (ai.moveTarget || ai.path) {
+    stopMovement(entity);
+    ai.sprint = false;
+    if (ai.stance === 'run') ai.stance = 'stand';
+  }
+
   const underFire = ai.suppression > 20;
   if ((underFire || ai.coverQuality < 0.12) && !ai.coverPoint && (!ai.coverSearchAt || world.time - ai.coverSearchAt > 2)) {
     ai.coverSearchAt = world.time;
@@ -341,6 +365,14 @@ function acquireTarget(world, entity) {
   ai.acquireAt = world.time;
   const w = activeWeapon(entity);
   const maxRange = w ? Math.min(w.def.range, 1300) : 300;
+  // 目标粘滞：只要当前目标仍有效且没有远离武器射程，就不要每 0.25 秒改选目标。
+  const cur = ai.targetId ? world.get(ai.targetId) : null;
+  if (cur && cur.alive && cur !== entity) {
+    const ct = cur.get('team');
+    const ctr = cur.get('transform');
+    if (ct && ct.faction !== team.faction && ct.faction !== 'neutral' && ctr
+      && dist2(tr.x, tr.z, ctr.x, ctr.z) <= maxRange * 1.15) return cur;
+  }
   let best = null, bestScore = -Infinity;
   for (const e of world.entities.values()) {
     if (!e.alive || e === entity) continue;
@@ -635,7 +667,9 @@ function ensureMove(world, entity, x, z, opts = {}) {
   if (!changed) return;
   // 追击/侧翼点每帧都会微动；限制重新寻路频率，避免整队同时跑 A*。
   if (world.time < (ai.nextRepathAt || 0)) return;
-  const ok = setMoveTarget(world, entity, x, z, opts);
+  let ok = setMoveTarget(world, entity, x, z, opts);
+  // A* 在极窄地形可能失败；退化为直接目标，至少不要让单位停在原地。
+  if (!ok) ok = setMoveTarget(world, entity, x, z, { ...opts, maxNodes: 20000 });
   ai.nextRepathAt = world.time + (ok ? 0.9 : 1.8);
 }
 

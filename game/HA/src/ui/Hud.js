@@ -240,7 +240,8 @@ export class Hud {
     if (objs) {
       objs.innerHTML = s.objectives.map(o => {
         let meta = '';
-        if (o.type === 'loot') meta = ` ${o.progress}/${o.count}`;
+        if (o.type === 'loot' && o.requiresExtraction && o.holderId) meta = ' 已取得 · 带回撤离点';
+        else if (o.type === 'loot') meta = ` ${o.progress}/${o.count}`;
         else if (o.type === 'eliminate') meta = ` ${o.progress}/${o.count}`;
         else if (o.type === 'control') meta = ` ${Math.floor(o.progress)}/${o.seconds}s`;
         else if (o.type === 'survive') meta = ` ${Math.floor(o.progress)}/${o.seconds}s`;
@@ -391,6 +392,7 @@ export class Hud {
       <div class="stat-line"><span>士气 / 压制</span><b>${Math.round(ai?.morale || 0)} / ${Math.round(ai?.suppression || 0)}</b></div>
       <div class="stat-line"><span>姿态 / 掩体</span><b>${{ crouch: '下蹲', stand: '正常', run: '奔跑' }[ai?.stance] || '正常'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
       <div class="stat-line"><span>碰撞体</span><b>直径 ${bodyProfile(e).diameter.toFixed(1)}m · 高 ${bodyProfile(e).height.toFixed(1)}m</b></div>
+      <div class="stat-line"><span>基础命中</span><b>${def.accuracy ? Math.round(def.accuracy * 100) + '%' : '标准'}</b></div>
       <div class="stat-line"><span>目标</span><b>${target ? target.get('team').name : '无'}</b></div>
       <div class="stat-line"><span>负重</span><b>${(inv?.mass || 0).toFixed(1)} / ${(inv?.capacity || 0).toFixed(1)} kg</b></div>
       <div class="tiny muted" style="line-height:1.6;margin-top:4px">弹药：${ammoList}<br>物品：${itemList}<br>战利品：${lootItems}${inv?.lootMoney ? ' · ₡' + inv.lootMoney : ''}</div>
@@ -406,7 +408,9 @@ export class Hud {
       <div class="sep"></div>
       <div class="panel-title">目标</div>
       <div class="objective-list">${s.objectives.map(o => {
-        const meta = o.type === 'loot' ? `${o.progress}/${o.count}` : o.type === 'eliminate' ? `${o.progress}/${o.count}` : o.type === 'control' || o.type === 'survive' ? `${Math.floor(o.progress)}/${o.seconds}s` : '';
+        const meta = o.type === 'loot' && o.requiresExtraction && o.holderId
+          ? '已取得 · 带回撤离点'
+          : o.type === 'loot' ? `${o.progress}/${o.count}` : o.type === 'eliminate' ? `${o.progress}/${o.count}` : o.type === 'control' || o.type === 'survive' ? `${Math.floor(o.progress)}/${o.seconds}s` : '';
         return `<div class="obj ${o.done ? 'done' : ''}"><div class="label">${o.label}</div><div class="meta">${OBJ_TEXT[o.type] || o.type} ${meta}</div></div>`;
       }).join('')}</div>
       <div class="sep"></div>
@@ -605,7 +609,10 @@ export class Hud {
     const rows = (s.objectives || []).map(o => {
       let meta = '';
       let ratio = o.done ? 1 : 0;
-      if (o.type === 'loot' || o.type === 'eliminate') {
+      if (o.type === 'loot' && o.requiresExtraction && o.holderId) {
+        ratio = 1;
+        meta = '已取得 · 带回撤离点';
+      } else if (o.type === 'loot' || o.type === 'eliminate') {
         ratio = o.count ? Math.min(1, o.progress / o.count) : 0;
         meta = `${o.progress}/${o.count}`;
       } else if (o.type === 'control' || o.type === 'survive') {

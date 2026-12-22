@@ -15,7 +15,7 @@ import { spawnClone, spawnEnemy, spawnZone } from '../sim/EntityFactory.js';
 import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
-import { clamp } from '../core/math.js';
+import { clamp, normAngle, yawTo } from '../core/math.js';
 import { keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager } from '../audio/AudioManager.js';
 
@@ -49,7 +49,9 @@ export class App {
     this.hovered = null;
     this.directUnit = null;
     this.directFiring = false;
+    this.directFireLatchUntil = 0;
     this.directAiming = false;
+    this.mouse = null;
     this.directStance = 'stand';
     this.directPitch = 0.14;
     this.ending = false;
@@ -310,7 +312,7 @@ export class App {
         this.toggleDevConsole();
       }
       // F4 在任何界面都打开反馈表单。
-      if (ev.key === 'F4') {
+      if (ev.key === 'F4' && !ev.repeat) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
         this.openFeedback();
@@ -355,15 +357,14 @@ export class App {
       if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
       if (ev.button === 0 && this.directUnit) {
         const ai = this.directUnit.get('ai');
-        const canvas = document.getElementById('game-canvas');
-        const picked = this.view.pickEntity(canvas.clientWidth / 2, canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
-        const valid = picked && picked.get('health')
-          && picked.get('team')?.faction !== this.directUnit.get('team').faction
-          && canSeeEntity(this.world, this.directUnit, picked);
-        ai.targetId = valid ? picked.id : null;
-        ai.targetPos = valid ? { x: picked.get('transform').x, z: picked.get('transform').z } : null;
+        const picked = this.directTargetAtCrosshair();
+        ai.targetId = picked?.id || null;
+        ai.targetPos = picked ? { x: picked.get('transform').x, z: picked.get('transform').z } : null;
         this.directFiring = true;
+        // 点击可能短于 0.12s 链路延迟；用短暂锁存保证左键单击一定打出子弹。
+        this.directFireLatchUntil = this.world.time + 0.2;
         ai.forceFire = true;
+        ai.trigger = true;
       }
       if (ev.button === 2) { ev.preventDefault(); this.directAiming = true; if (this.view) this.view.directAiming = true; document.getElementById('crosshair')?.classList.add('aiming'); }
       return;
@@ -383,6 +384,7 @@ export class App {
   }
 
   onMouseMove(ev) {
+    this.mouse = { x: ev.clientX, y: ev.clientY };
     if (!this.session || !this.view) return;
     if (this.view.mode === 'direct') {
       // 指针锁不可用时，按住右键也能瞄准。
@@ -414,7 +416,7 @@ export class App {
     if (this.view?.mode === 'direct') {
       const canvasEl = document.getElementById('game-canvas');
       if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
-      if (ev.button === 0 && this.directUnit) { this.directFiring = false; this.directUnit.get('ai').forceFire = false; }
+      if (ev.button === 0) this.directFiring = false;
       if (ev.button === 2) { this.directAiming = false; if (this.view) this.view.directAiming = false; document.getElementById('crosshair')?.classList.remove('aiming'); }
       return;
     }
@@ -561,8 +563,15 @@ export class App {
       return;
     }
     if (k === binds.view) { this.toggleViewMode(); return; }
+    if (k === binds.look && !ev.repeat && !uiFocused) {
+      ev.preventDefault();
+      this.lookSelectedAtMouse();
+      return;
+    }
     if (this.view?.mode === '3d') {
-      if (ev.key !== 'F3' && !['tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(k)) {
+      // 3D 观察仍允许相机操作；只有点击类快捷键需要拦下，避免误触命令。
+      const cameraKeys = ['w', 'a', 's', 'd', 'shift', '[', ']'];
+      if (ev.key !== 'F3' && !['tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(k) && !cameraKeys.includes(k)) {
         if (!this._3dHintAt || performance.now() - this._3dHintAt > 1600) {
           this._3dHintAt = performance.now();
           this.ui.toast('3D 观察模式：只能观察，按 B 返回战术视角', 'warn');
@@ -588,6 +597,65 @@ export class App {
     if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
   }
 
+  lookSelectedAtMouse() {
+    if (!this.session || !this.view) return;
+    const units = this.selectedUnits();
+    if (!units.length) { this.ui.toast('先选择单位，再按 X 观察鼠标方向', 'warn'); return; }
+    const canvas = document.getElementById('game-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const mx = this.mouse?.x ?? (rect.left + canvas.clientWidth / 2);
+    const my = this.mouse?.y ?? (rect.top + canvas.clientHeight / 2);
+    const p = this.view.screenToGround(mx, my);
+    if (!p) { this.ui.toast('鼠标位置没有可观察的地面', 'warn'); return; }
+    let ordered = 0;
+    let maxDelay = 0;
+    for (const e of units) {
+      const sid = e.get('team')?.squadId;
+      if (!this.world.squadHasLink(sid)) continue;
+      const tr = e.get('transform');
+      const ai = e.get('ai');
+      if (!tr || !ai) continue;
+      const delay = Math.min(10, this.world.squadLinkDelay(sid) || 0.3);
+      ai.lookAtPending = {
+        yaw: yawTo(p.x - tr.x, p.z - tr.z),
+        at: this.world.time + delay
+      };
+      ordered++;
+      maxDelay = Math.max(maxDelay, delay);
+    }
+    if (!ordered) { this.ui.toast('通讯链路中断：无法下达观察指令', 'bad'); return; }
+    this.ui.toast(`观察指令已发送${maxDelay > 0.35 ? `（延迟 ${maxDelay.toFixed(1)} 秒）` : ''}`, 'info');
+  }
+
+  directTargetAtCrosshair() {
+    if (!this.directUnit || !this.view) return null;
+    const canvas = document.getElementById('game-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const cx = rect.left + canvas.clientWidth / 2;
+    const cy = rect.top + canvas.clientHeight / 2;
+    const picked = this.view.pickEntity(cx, cy, { includeEnemies: true, threshold: 150 });
+    if (picked && picked.get('health') && picked.get('team')?.faction !== this.directUnit.get('team').faction
+      && canSeeEntity(this.world, this.directUnit, picked)) return picked;
+    // 准星没有精确压在敌人身上时，在视线前方一个较窄的锥形内自动捕获目标。
+    const tr = this.directUnit.get('transform');
+    if (!tr) return null;
+    let best = null, bestScore = Infinity;
+    for (const e of this.world.entities.values()) {
+      if (!e.alive || e === this.directUnit || !e.get('unit') || !e.get('health')) continue;
+      if (e.get('team')?.faction === this.directUnit.get('team').faction) continue;
+      const et = e.get('transform');
+      if (!et) continue;
+      const d = Math.hypot(et.x - tr.x, et.z - tr.z);
+      if (d > 420) continue;
+      const angle = Math.abs(normAngle(yawTo(et.x - tr.x, et.z - tr.z) - tr.yaw));
+      if (angle > 0.22) continue;
+      if (!canSeeEntity(this.world, this.directUnit, e)) continue;
+      const score = angle * 120 + d * 0.02;
+      if (score < bestScore) { bestScore = score; best = e; }
+    }
+    return best;
+  }
+
   applyCameraKeys(dt) {
     if (!this.view) return;
     const ix = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
@@ -605,7 +673,8 @@ export class App {
         this.view.rts.pan((r.x * ix + f.x * iz) * speed, (r.z * ix + f.z * iz) * speed);
       }
     } else if (this.view.mode === '3d') {
-      if (zoomDir) this.view.orbit.zoom(zoomStep);
+      // 3D 观察：Space/Shift 调整相机高度轴，而不是改变轨道半径。
+      if (zoomDir) this.view.orbit.elevate(-zoomDir * dt * 1.2);
       if (ix || iz) {
         const c = this.view.orbit;
         const f = c.getForward(), r = c.getRight();
@@ -1159,6 +1228,7 @@ export class App {
     this.directPending = null;
     this.directDesiredSig = '';
     this.directStance = e.get('ai').stance || 'stand';
+    this.directFireLatchUntil = 0;
     this.directAiming = false;
     this.directPitch = 0.16;
     if (this.view) this.view.directPitch = 0.16;
@@ -1178,6 +1248,7 @@ export class App {
       const ai = this.directUnit.get('ai');
       if (ai) { ai.directControl = false; ai.input = { x: 0, z: 0, sprint: false }; ai.forceFire = false; ai.trigger = false; }
       this.directFiring = false;
+      this.directFireLatchUntil = 0;
       this.directAiming = false;
       this.directPending = null;
       this.directDesiredSig = '';
@@ -1203,18 +1274,15 @@ export class App {
     const fwd = ((this.keys.w || this.keys.arrowup) ? 1 : 0) - ((this.keys.s || this.keys.arrowdown) ? 1 : 0);
     // 第一人称相机朝 +Z 时，屏幕右侧是世界 -X；因此本地横移取反。
     const strafe = ((this.keys.a || this.keys.arrowleft) ? 1 : 0) - ((this.keys.d || this.keys.arrowright) ? 1 : 0);
-    const canvas = document.getElementById('game-canvas');
-    const rect = canvas.getBoundingClientRect();
-    const picked = this.view.pickEntity(rect.left + canvas.clientWidth / 2, rect.top + canvas.clientHeight / 2, { includeEnemies: true, threshold: 90 });
-    const tgt = picked && picked.get('health')
-      && picked.get('team')?.faction !== this.directUnit.get('team').faction
-      && canSeeEntity(this.world, this.directUnit, picked) ? picked : null;
+    const wantsFire = this.directFiring || this.world.time < this.directFireLatchUntil;
+    const current = ai.targetId ? this.world.get(ai.targetId) : null;
+    const tgt = (wantsFire || !current?.alive) ? this.directTargetAtCrosshair() : current;
     const desired = {
       x: strafe, z: fwd, sprint: this.directStance === 'run',
       stance: this.directStance,
       targetId: tgt?.id || null,
       targetPos: tgt ? { x: tgt.get('transform').x, z: tgt.get('transform').z } : null,
-      fire: !!tgt && !!this.directFiring
+      fire: !!tgt && wantsFire
     };
     const sig = `${desired.x},${desired.z},${desired.stance},${desired.targetId},${desired.fire}`;
     // 接管是近实时直连，不套用班组命令的 5–10s 延迟，否则瞄准和射击无法操作。
@@ -1475,8 +1543,8 @@ export class App {
         <div class="sep"></div>
         <div class="tiny muted" style="line-height:1.7">
           左键永久框选 · 右键执行当前指令 / 攻击敌人<br>
-          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>Space 缩小地图 / Shift 放大地图（接管时 Space 跳跃、Shift 切换姿态）<br>
-          F 拆分 / J 合并 · Q 全选 · , . / 减速 / 加速 / 复位<br>
+          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>Space 缩小地图 / Shift 放大地图（3D 观察时调整相机高度；接管时 Space 跳跃、Shift 切换姿态）<br>
+          F 拆分 / J 合并（固定） · X 观察鼠标方向 · Q 全选 · , . / 减速 / 加速 / 复位<br>
           F1 视野锥 · F4 反馈 · B 切换视角 · V 接管单位 · P 暂停 · F3 调试
         </div>
       </div>`, (root) => {
@@ -1490,9 +1558,9 @@ export class App {
             N 急行军：最短路线并冲刺，接敌后停下反击。<br>
             L 强制令：不计代价前进，只做必要还击，不追击。<br>
             底部状态栏显示当前右键指令；, 减速、. 加速、/ 恢复 ×1。<br>
-            中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角；Space 缩小地图，Shift 放大地图。<br>
+            中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角；Space 缩小地图，Shift 放大地图（3D 观察时调整相机高度）。<br>
             F1 开关视野锥；F4 打开反馈；B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位。<br>
-            Q 全选；F 拆分、J 合并小队。<br>
+            Q 全选；F 拆分、J 合并小队（固定键）；X 让选中单位短暂转向鼠标方向。<br>
             装填、医疗、换武器、投掷、找掩体、躲避炮火与目标选择由 AI 自主完成。<br>
             没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒；队长/接收者倒地会加重延迟或失联。
           </div>
@@ -1530,7 +1598,7 @@ export class App {
       return;
     }
     if (this.view?.mode === '3d') {
-      el.textContent = '3D 观察模式：左键拖动旋转 · 滚轮缩放 · 中键平移 · B 返回战术视角';
+      el.textContent = '3D 观察模式：左键拖动旋转 · 滚轮缩放 · Space 升高 / Shift 降低 · 中键平移 · B 返回战术视角';
       el.style.color = 'var(--amber)';
       return;
     }
@@ -1541,7 +1609,7 @@ export class App {
       force: '不计代价前进，只做必要还击'
     }[this.leftMode] || '';
     const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Space 缩小 / Shift 放大 · Q 全选 · F1 视野 · F4 反馈 · B 视角 · V 接管 · , . / 调速`;
+    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Space 缩小 / Shift 放大 · X 观察鼠标 · Q 全选 · F1 视野 · F4 反馈 · B 视角 · V 接管 · , . / 调速`;
     el.style.color = 'var(--cyan)';
   }
 
@@ -1554,13 +1622,18 @@ export class App {
       resolution: this.campaign?.state?.settings?.renderResolution || '1080p'
     };
     if (typeof window.Tally?.openPopup === 'function') {
-      window.Tally.openPopup(formId, { layout: 'modal', width: 700, hiddenFields });
-      return;
+      try {
+        window.Tally.openPopup(formId, { layout: 'modal', width: 700, hiddenFields });
+        return;
+      } catch (e) {
+        console.warn('Tally 弹窗打开失败，退化为新窗口', e);
+      }
     }
     // Tally 脚本被网络策略拦截时退化为新窗口打开，保证反馈入口始终可用。
     const url = `https://tally.so/r/${formId}`;
-    const win = window.open(url, '_blank', 'noopener');
-    if (!win) this.ui?.toast?.('反馈表单未能打开：请允许弹出窗口或访问 tally.so', 'warn');
+    const win = window.open(url, '_blank');
+    if (win) { try { win.opener = null; } catch {} }
+    else this.ui?.toast?.('反馈表单未能打开：请允许弹出窗口或访问 tally.so', 'warn');
   }
 
   toggleDebug() {
