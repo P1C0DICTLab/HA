@@ -1,0 +1,7 @@
+{
+  "_comment": "MIDI 风格序列占位。t/dur 单位为拍，freq 为 Hz。",
+  "bpm": 84,
+  "notes": [
+    { "t": 0, "freq": 520, "dur": 1.5 }
+  ]
+}

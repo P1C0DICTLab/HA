@@ -13,7 +13,8 @@
     "mission": "mission-ambient.mp3"
   },
   "midi": {
-    "menu": "menu-theme.json",
-    "mission": "mission-ambient.json"
+    "ui-click": "ui-click.json",
+    "ui-confirm": "ui-confirm.json",
+    "warning": "warning.json"
   }
 }
