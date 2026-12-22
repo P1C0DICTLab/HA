@@ -25,9 +25,10 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
   if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe' })) {
     return apply([{ x: goal.x, z: goal.z }]);
   }
+  const distance = Math.hypot(goal.x - tr.x, goal.z - tr.z);
   const path = world.pathService.findPath(tr, goal, {
     flight: !!def.flight,
-    maxNodes: opts.maxNodes || 3000,
+    maxNodes: opts.maxNodes || Math.min(24000, 5000 + Math.ceil(distance / 4) * 4),
     costMode: opts.costMode || 'safe'
   });
   if (path && path.length) return apply(path);
@@ -57,6 +58,7 @@ export function movementUpdate(world, dt) {
     const med = e.get('medical');
     if (!tr || !def) continue;
     const jumpY = updateJump(ai, dt);
+    const looking = applyLookAt(world, ai, tr, dt);
 
     if (!ai || health?.downed || health?.empStun > 0 || ai.treating) {
       tr.vx = 0; tr.vz = 0;
@@ -112,7 +114,7 @@ export function movementUpdate(world, dt) {
       tr.vx *= 0.6; tr.vz *= 0.6;
       tr.vx = Math.abs(tr.vx) < 0.02 ? 0 : tr.vx;
       tr.vz = Math.abs(tr.vz) < 0.02 ? 0 : tr.vz;
-      if (!ai.directControl && ai.targetId) {
+      if (!ai.directControl && !looking && ai.targetId) {
         const t = world.get(ai.targetId);
         const tt = t?.get('transform');
         if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 4);
@@ -233,7 +235,7 @@ export function movementUpdate(world, dt) {
     tr.vx = dirX * speed;
     tr.vz = dirZ * speed;
 
-    if (!ai.directControl) {
+    if (!ai.directControl && !looking) {
       if (ai.targetId) {
         const t = world.get(ai.targetId);
         const tt = t?.get('transform');
@@ -244,6 +246,24 @@ export function movementUpdate(world, dt) {
       }
     }
   }
+}
+
+/** X 键观察：短暂转向鼠标方向，随后回到命令/目标决定的朝向。 */
+function applyLookAt(world, ai, tr, dt) {
+  if (!ai || ai.directControl) return false;
+  if (ai.lookAtPending && world.time >= ai.lookAtPending.at) {
+    ai.lookAt = { yaw: ai.lookAtPending.yaw, returnYaw: tr.yaw, until: world.time + 1.2 };
+    ai.lookAtPending = null;
+  }
+  const look = ai.lookAt;
+  if (!look) return false;
+  if (world.time < look.until) {
+    tr.yaw = turnToward(tr.yaw, look.yaw, dt * 10);
+    return true;
+  }
+  tr.yaw = turnToward(tr.yaw, look.returnYaw, dt * 8);
+  if (Math.abs(normAngle(tr.yaw - look.returnYaw)) < 0.03) ai.lookAt = null;
+  return true;
 }
 
 function updateJump(ai, dt) {

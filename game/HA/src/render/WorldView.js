@@ -55,7 +55,7 @@ export class WorldView {
 
     const w = canvas.clientWidth || 1200, h = canvas.clientHeight || 800;
     this.rts = new RtsCamera(w, h);
-    this.orbitCamera = new THREE.PerspectiveCamera(55, w / h, 0.5, 4000);
+    this.orbitCamera = new THREE.PerspectiveCamera(55, w / h, 0.5, 9000);
     this.directCamera = new THREE.PerspectiveCamera(72, w / h, 0.1, 3000);
     this.orbit = new OrbitController(this.orbitCamera, canvas);
     this.orbit.enabled = false;
@@ -968,14 +968,15 @@ export class WorldView {
       const color = this.zoneColor(z);
       const baseY = z.baseY ?? tr.y;
       const topY = z.topY ?? tr.y;
-      // 圆环抬到圈内最高地形之上，避免山坡遮挡或整段埋进地下。
-      const displayY = topY + 0.8;
+      // 圆环抬到判定圆柱的上沿，柱体覆盖完整的竖直判定范围；平坦地形也能看出高度。
+      const gateTop = baseY + (z.verticalRange ?? 8);
+      const displayY = Math.max(topY + 0.8, gateTop);
       v.ring.material.color.set(color);
       v.disc.material.color.set(color);
       v.column.material.color.set(color);
       v.ring.material.opacity = z.active ? 0.72 : 0.28;
       v.disc.material.opacity = z.active ? 0.1 : 0.035;
-      v.column.material.opacity = z.active ? 0.09 : 0.04;
+      v.column.material.opacity = z.active ? 0.14 : 0.06;
       v.ring.position.set(tr.x, displayY + 0.14, tr.z);
       v.disc.position.set(tr.x, displayY + 0.08, tr.z);
       v.column.position.set(tr.x, (baseY + displayY) / 2, tr.z);

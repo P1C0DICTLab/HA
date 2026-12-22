@@ -5,6 +5,13 @@ import { spawnClone, spawnEnemy, spawnCrate, spawnZone } from '../sim/EntityFact
 import { pick, weightedPick } from '../core/math.js';
 import { awardXP } from '../sim/Damage.js';
 
+/** 任务数据里的目标类型可能大小写不一致；统一映射到单位档案中的键。 */
+export function normalizeUnitType(data, value) {
+  if (!value) return value;
+  const types = Object.keys(data?.units || {});
+  return types.find(t => t.toLowerCase() === String(value).toLowerCase()) || value;
+}
+
 export function buildMission(data, mission, deployment, campaign) {
   const map = new MapGenerator(data).generate(mission);
   const world = new World(data);
@@ -192,7 +199,7 @@ export function buildMission(data, mission, deployment, campaign) {
     }
     if (def.type === 'eliminate') {
       obj.count = def.count || 1;
-      obj.target = def.target || 'HVT';
+      obj.target = normalizeUnitType(data, def.target || 'HVT');
       if (hvtEntity && obj.target === 'HVT') obj.targetEntityId = hvtEntity.id;
     }
     if (def.type === 'loot') { obj.count = def.count || 3; obj.item = def.item || null; obj.requiresExtraction = !!def.item; }
@@ -228,6 +235,7 @@ export function buildMission(data, mission, deployment, campaign) {
       value: money + itemsValue(data, items)
     });
     session.crates.push(crate.id);
+    if (i === 0 && lootObjective) lootObjective.crateId = crate.id;
   }
 
   // ---- 撤离点 ----
@@ -245,6 +253,23 @@ export function buildMission(data, mission, deployment, campaign) {
       const rid = unit.rosterId;
       if (rid && !session.deadRosterIds.includes(rid)) session.deadRosterIds.push(rid);
       session.playerUnitIds.delete(entity.id);
+      // 携带任务物品的克隆体阵亡时把物品掉回战场，避免目标永久无法完成。
+      const tr = entity.get('transform');
+      if (rid && tr) {
+        for (const obj of session.objectives) {
+          if (obj.type !== 'loot' || !obj.requiresExtraction || obj.holderId !== rid) continue;
+          const p = map.pathService.findNearbyOpen(tr.x, tr.z, 8);
+          const crate = spawnCrate(world, p.x, p.z, {
+            money: 0, items: { [obj.item]: 1 }, kind: 'objective', value: 0
+          });
+          session.crates.push(crate.id);
+          obj.crateId = crate.id;
+          obj.holderId = null;
+          obj.holderName = '';
+          obj.progress = 0;
+          world.notify(`${obj.item} 遗落在战场上，需要重新回收`, 'warn');
+        }
+      }
     } else {
       session.kills++;
       session.killsByType[unit.type] = (session.killsByType[unit.type] || 0) + 1;
@@ -264,6 +289,7 @@ export function buildMission(data, mission, deployment, campaign) {
       if (obj.type === 'loot' && !obj.done) {
         if (obj.item && !(ev?.loot?.items?.[obj.item] > 0)) continue;
         obj.progress++;
+        obj.crateId = null;
         if (obj.requiresExtraction) {
           obj.holderId = ev?.entity?.get('unit')?.rosterId || null;
           obj.holderName = ev?.entity?.get('team')?.name || '';

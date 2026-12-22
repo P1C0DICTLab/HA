@@ -61,5 +61,10 @@ export class OrbitController {
   setTarget(x, z, y = this.target.y) { this.target.set(x, y, z); this.update(); }
   pan(dx, dz) { this.target.x += dx; this.target.z += dz; this.update(); }
   zoom(delta) { this.radius = Math.max(20, Math.min(800, this.radius * delta)); this.update(); }
+  /** 正值抬高相机（更俯视），负值降低相机（更接近地平线）。 */
+  elevate(delta) {
+    this.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.05, this.phi - delta));
+    this.update();
+  }
   setEnabled(v) { this.enabled = v; }
 }

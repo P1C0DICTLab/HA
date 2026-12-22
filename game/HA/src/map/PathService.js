@@ -27,6 +27,7 @@ export class PathService {
     this.cellSize = cellSize;
     this.n = Math.ceil(map.size / cellSize);
     this.grid = null;
+    this.costGrid = null;
     this.dirty = true;
     this.nodeBudget = Infinity;
     this.nodesUsed = 0;
@@ -40,20 +41,36 @@ export class PathService {
   build() {
     const n = this.n, cs = this.cellSize, half = this.map.half;
     const grid = new Uint8Array(n * n);
+    const cost = new Float32Array(n * n);
     for (let gz = 0; gz < n; gz++) {
       for (let gx = 0; gx < n; gx++) {
         const x = -half + (gx + 0.5) * cs;
         const z = -half + (gz + 0.5) * cs;
         let blocked = this.map.isBlocked(x, z) ? 1 : 0;
+        let slope = 0;
         if (!blocked) {
-          const slope = this.map.slopeAt(x, z);
+          slope = this.map.slopeAt(x, z);
           if (slope > 1.1) blocked = 1;
         }
-        grid[gz * n + gx] = blocked;
+        const i = gz * n + gx;
+        grid[i] = blocked;
+        cost[i] = blocked ? 1 : this.terrainCost(x, z, slope);
       }
     }
     this.grid = grid;
+    this.costGrid = cost;
     this.dirty = false;
+  }
+
+  /** 与移动系统一致的地形代价：道路快、沼泽/浅水/陡坡慢。 */
+  terrainCost(x, z, slope = this.map.slopeAt(x, z)) {
+    let cost = 1;
+    if (this.map.isRoad(x, z)) cost = 0.86;
+    else if (this.map.isSwamp(x, z)) cost = 1.55;
+    else if (this.map.isField(x, z)) cost = 1.12;
+    const depth = this.map.waterDepth ? this.map.waterDepth(x, z) : 0;
+    if (depth > 0.08) cost = Math.max(cost, 1.65 + Math.min(1.4, depth) * 0.9);
+    return cost * (1 + Math.min(1.5, slope) * 1.15);
   }
 
   invalidate() { this.dirty = true; }
@@ -70,8 +87,11 @@ export class PathService {
       for (let gx = gx0; gx <= gx1; gx++) {
         const p = this.worldOf(gx, gz);
         let blocked = this.map.isBlocked(p.x, p.z) ? 1 : 0;
-        if (!blocked && this.map.slopeAt(p.x, p.z) > 1.1) blocked = 1;
-        this.grid[gz * n + gx] = blocked;
+        const slope = blocked ? 0 : this.map.slopeAt(p.x, p.z);
+        if (!blocked && slope > 1.1) blocked = 1;
+        const i = gz * n + gx;
+        this.grid[i] = blocked;
+        if (this.costGrid) this.costGrid[i] = blocked ? 1 : this.terrainCost(p.x, p.z, slope);
       }
     }
   }
@@ -140,7 +160,8 @@ export class PathService {
     const came = new Map();
     const closed = new Set();
     open.push({ k: startKey, gx: s.gx, gz: s.gz, f: 0 });
-    const maxNodes = opts.maxNodes || 3000;
+    // 大地图长距离路径需要更多展开节点；仍保留上限避免单次寻路阻塞。
+    const maxNodes = opts.maxNodes || Math.min(30000, 4000 + n * 4);
     let nodes = 0;
     const dirs = [
       [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
@@ -169,19 +190,13 @@ export class PathService {
         if (dx && dz && (this.blocked(cur.gx + dx, cur.gz) || this.blocked(cur.gx, cur.gz + dz))) continue;
         const k = gz * n + gx;
         if (closed.has(k)) continue;
-        const p = this.worldOf(gx, gz);
-        const slope = Math.abs(this.map.getHeightAt(p.x, p.z) -
-          this.map.getHeightAt(this.worldOf(cur.gx, cur.gz).x, this.worldOf(cur.gx, cur.gz).z));
-        const terrain = this.map.isRoad(p.x, p.z) ? 0.82
-          : (this.map.isSwamp(p.x, p.z) ? 1.45 : (this.map.isField(p.x, p.z) ? 1.08 : 1));
-        const cost = opts.costMode === 'shortest'
-          ? baseCost
-          : baseCost * terrain * (1 + slope * 1.2) * (this.map.isWater(p.x, p.z) ? 1.7 : 1);
+        const terrain = this.costGrid ? this.costGrid[k] : 1;
+        const cost = opts.costMode === 'shortest' ? baseCost : baseCost * terrain;
         const ng = (gScore.get(cur.k) || 0) + cost;
         if (ng < (gScore.get(k) ?? Infinity)) {
           gScore.set(k, ng);
           came.set(k, cur.k);
-          const h = Math.hypot(gx - g.gx, gz - g.gz);
+          const h = Math.hypot(gx - g.gx, gz - g.gz) * 0.8;
           open.push({ k, gx, gz, f: ng + h });
         }
       }

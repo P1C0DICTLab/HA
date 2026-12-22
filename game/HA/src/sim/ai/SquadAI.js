@@ -150,19 +150,29 @@ function updateEnemySquad(world, squadId, members, dt) {
       }
     }
   }
-  // 简易目标分配：优先可见、距离近的玩家
+  // 目标分配：可见优先，其次距离、指挥/医疗高价值目标与已受伤目标。
   if (world.tick % 25 === 0) {
     const players = world.queryTeam('player');
     for (const m of alive) {
       const ai = m.get('ai');
-      if (ai.targetId && world.get(ai.targetId)?.alive) continue;
-      let best = null, bestD = Infinity;
+      const current = ai.targetId ? world.get(ai.targetId) : null;
+      if (current?.alive && canSeeEntity(world, m, current)) continue;
+      let best = null, bestScore = -Infinity;
       const tr = m.get('transform');
       for (const p of players) {
         const pt = p.get('transform');
         if (!pt) continue;
         const d = dist2(tr.x, tr.z, pt.x, pt.z);
-        if (d < bestD && d < 900 && canSeeEntity(world, m, p)) { bestD = d; best = p; }
+        if (d > 900 || !canSeeEntity(world, m, p)) continue;
+        const h = p.get('health');
+        const role = p.get('unit')?.def?.role;
+        let score = 1200 - d;
+        if (role === 'commander' || role === 'radio') score += 180;
+        if (role === 'medic') score += 90;
+        if (h?.downed) score -= 320;
+        else if (h && h.maxTotal > 0 && h.total / h.maxTotal < 0.45) score += 120;
+        if (ai.targetId === p.id) score += 60;
+        if (score > bestScore) { bestScore = score; best = p; }
       }
       if (best) { ai.targetId = best.id; ai.targetPos = { x: best.get('transform').x, z: best.get('transform').z }; }
     }

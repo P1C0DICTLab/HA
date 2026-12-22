@@ -15,6 +15,13 @@ export function zoneContains(zoneEntity, tr) {
   return tr.y >= base - 2 && tr.y <= base + range;
 }
 
+/** 目标物品已取得时，即使其他目标尚未完成，也应允许携带者前往撤离点。 */
+export function extractionAvailable(s) {
+  const pending = (s?.objectives || []).filter(o => !o.done);
+  if (!pending.length) return true;
+  return pending.every(o => o.requiresExtraction && o.holderId);
+}
+
 /** 当前最应该立刻处理的目标，供 HUD 指引与地图信标使用。 */
 export function nextObjectiveTarget(world, s) {
   if (!s || s.status !== 'active') return null;
@@ -25,12 +32,20 @@ export function nextObjectiveTarget(world, s) {
         z: players.reduce((a, e) => a + (e.get('transform')?.z || 0), 0) / players.length
       }
     : { x: 0, z: 0 };
-  const obj = (s.objectives || []).find(o => !o.done);
+  const pending = (s.objectives || []).filter(o => !o.done);
+  // 携带任务物品的目标不再需要地图信标；优先指引仍在地面上的目标。
+  const actionable = pending.filter(o => !(o.requiresExtraction && o.holderId));
+  const obj = actionable[0] || pending[0];
   if (!obj) {
     if (!s.extractionUnlocked) return null;
     const zone = world.get(s.extractionZoneId);
     const t = zone?.get('transform');
     return t ? { x: t.x, z: t.z, label: '撤离', kind: 'extraction' } : null;
+  }
+  if (obj.requiresExtraction && obj.holderId) {
+    const zone = world.get(s.extractionZoneId);
+    const t = zone?.get('transform');
+    return t ? { x: t.x, z: t.z, label: `${obj.label} · 带回撤离点`, kind: 'extraction', objective: obj } : null;
   }
   if (obj.zoneId) {
     const zone = world.get(obj.zoneId);
@@ -40,14 +55,20 @@ export function nextObjectiveTarget(world, s) {
   if (obj.type === 'eliminate') {
     let target = obj.targetEntityId ? world.get(obj.targetEntityId) : null;
     if (!target || !target.alive) {
-      target = world.aliveEnemies().find(e => e.get('unit')?.type === obj.target) || null;
+      const matches = world.aliveEnemies().filter(e => e.get('unit')?.type === obj.target);
+      target = matches.sort((a, b) => {
+        const at = a.get('transform'), bt = b.get('transform');
+        return dist2(at.x, at.z, centroid.x, centroid.z) - dist2(bt.x, bt.z, centroid.x, centroid.z);
+      })[0] || null;
     }
     const t = target?.get('transform');
     if (t) return { x: t.x, z: t.z, label: obj.label, kind: 'eliminate', objective: obj };
   }
   if (obj.type === 'loot') {
     let best = null, bestD = Infinity;
-    for (const id of s.crates || []) {
+    const preferred = obj.crateId ? world.get(obj.crateId) : null;
+    const ids = preferred ? [obj.crateId] : (s.crates || []);
+    for (const id of ids) {
       const crate = world.get(id);
       const loot = crate?.get('loot');
       const t = crate?.get('transform');
@@ -178,11 +199,12 @@ function updateLoot(world, s, dt) {
 
 function updateExtraction(world, s, dt) {
   const allDone = s.objectives.every(o => o.done);
-  if (allDone && !s.extractionUnlocked) {
+  const carryReady = extractionAvailable(s);
+  if ((allDone || carryReady) && !s.extractionUnlocked) {
     s.extractionUnlocked = true;
     const z = world.get(s.extractionZoneId);
     if (z) z.get('zone').active = true;
-    world.notify('所有目标完成：撤离点已激活', 'good');
+    world.notify(allDone ? '所有目标完成：撤离点已激活' : '任务物品已取得：撤离点已激活，带回后完成目标', 'good');
     world.eventBus.emit('extractionUnlocked', s.extractionPoint);
   }
   if (!s.extractionUnlocked) return;

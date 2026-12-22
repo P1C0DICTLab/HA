@@ -10,7 +10,8 @@ export const DEFAULT_KEYBINDS = {
   merge: 'j',
   reload: 'r',
   cycle: 'tab',
-  grenade: 'g'
+  grenade: 'g',
+  look: 'x'
 };
 
 export const KEYBIND_LABELS = {
@@ -21,14 +22,16 @@ export const KEYBIND_LABELS = {
   modeMove: '右键：移动',
   modeMarch: '右键：急行军',
   modeForce: '右键：强制令',
-  split: '拆分小队',
-  merge: '合并小队',
+  split: '拆分小队（固定 F）',
+  merge: '合并小队（固定 J）',
   reload: '装填（接管时）',
   cycle: '循环选择单位',
-  grenade: '投掷（接管时）'
+  grenade: '投掷（接管时）',
+  look: '观察鼠标方向（X）'
 };
 
-export const KEYBIND_ORDER = ['pause', 'view', 'direct', 'stop', 'modeMove', 'modeMarch', 'modeForce', 'split', 'merge', 'reload', 'cycle', 'grenade'];
+export const KEYBIND_ORDER = ['pause', 'view', 'direct', 'stop', 'modeMove', 'modeMarch', 'modeForce', 'reload', 'cycle', 'grenade', 'look'];
+export const FIXED_KEYBINDS = { split: 'f', merge: 'j' };
 
 export function normalizeKey(key) {
   if (!key) return '';
@@ -39,7 +42,7 @@ export function normalizeKey(key) {
 }
 
 export function keybindsFor(settings) {
-  return { ...DEFAULT_KEYBINDS, ...(settings?.keybinds || {}) };
+  return { ...DEFAULT_KEYBINDS, ...(settings?.keybinds || {}), ...FIXED_KEYBINDS };
 }
 
 export function keyLabel(key) {

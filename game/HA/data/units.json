@@ -27,6 +27,7 @@
     "label": "普通",
     "kind": "clone",
     "role": "line",
+    "accuracy": 0.84,
     "multiplier": 1.0,
     "stability": 0.9,
     "protection": [
@@ -66,6 +67,7 @@
     "label": "萤火",
     "kind": "clone",
     "role": "medic",
+    "accuracy": 0.82,
     "multiplier": 1.25,
     "stability": 0.8,
     "protection": [
@@ -110,6 +112,7 @@
     "label": "精英",
     "kind": "clone",
     "role": "commander",
+    "accuracy": 0.9,
     "multiplier": 1.5,
     "stability": 0.8,
     "protection": [
@@ -151,6 +154,7 @@
     "label": "腐化",
     "kind": "clone",
     "role": "radio",
+    "accuracy": 0.86,
     "multiplier": 1.25,
     "stability": 0.8,
     "protection": [
@@ -192,6 +196,7 @@
     "label": "天翼",
     "kind": "clone",
     "role": "scout",
+    "accuracy": 0.87,
     "multiplier": 1.0,
     "stability": 0.9,
     "protection": [
@@ -230,6 +235,7 @@
     "label": "蜘蛛",
     "kind": "clone",
     "role": "heavy",
+    "accuracy": 0.83,
     "multiplier": 2.0,
     "stability": 0.95,
     "protection": [
@@ -270,6 +276,7 @@
     "label": "幻星",
     "kind": "clone",
     "role": "marksman",
+    "accuracy": 0.93,
     "multiplier": 2.5,
     "stability": 0.95,
     "protection": [
@@ -310,6 +317,7 @@
     "label": "溶解",
     "kind": "clone",
     "role": "laser",
+    "accuracy": 0.89,
     "multiplier": 2.0,
     "stability": 0.95,
     "protection": [

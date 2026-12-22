@@ -30,45 +30,45 @@
   },
   "treatments": {
     "绷带": {
-      "name": "绷带", "mass": 0.12, "useTime": 2.5, "price": 18,
+      "name": "绷带", "mass": 0.12, "useTime": 2.5, "price": 14,
       "stopAdd": 0.16, "lossMul": 0.75, "heal": 0.10, "applies": ["small", "large"],
       "desc": "增加止血速度并降低失血；对大创口也有效。"
     },
     "缝合线": {
-      "name": "缝合线", "mass": 0.06, "useTime": 4.0, "price": 32,
+      "name": "缝合线", "mass": 0.06, "useTime": 4.0, "price": 26,
       "stopAdd": 0.30, "lossMul": 0.90, "heal": 0.30, "applies": ["small"],
       "desc": "缝合小创口，显著增加止血速度；断肢无效。"
     },
     "504胶": {
-      "name": "504胶", "mass": 0.10, "useTime": 3.0, "price": 26,
+      "name": "504胶", "mass": 0.10, "useTime": 3.0, "price": 21,
       "lossFlat": 0.22, "heal": 0.12, "applies": ["small"],
       "desc": "直接降低失血速度；断肢无效。"
     },
     "止血剂": {
-      "name": "止血剂", "mass": 0.08, "useTime": 1.0, "price": 45,
+      "name": "止血剂", "mass": 0.08, "useTime": 1.0, "price": 36,
       "stopMul": 2.0, "duration": 20, "cooldown": 60, "applies": ["small", "large"],
       "desc": "短时间内使止血速度翻倍。一次一支，冷却后可再用。"
     },
     "促凝剂": {
-      "name": "促凝剂", "mass": 0.08, "useTime": 1.0, "price": 65,
+      "name": "促凝剂", "mass": 0.08, "useTime": 1.0, "price": 52,
       "stopAdd": 0.55, "duration": 15, "cooldown": 90, "applies": ["small", "large"],
       "desc": "大幅加快凝血。一次一支，冷却后可再用。"
     },
     "MaFly": {
-      "name": "MaFly", "mass": 0.05, "useTime": 1.0, "price": 80,
+      "name": "MaFly", "mass": 0.05, "useTime": 1.0, "price": 64,
       "pain": -70, "ap": 40, "cooldown": 120, "maxAp": 50,
       "desc": "大幅镇痛，但会提高 AP 因子。AP 高时不可使用，且 AP 本身有负面效果。"
     },
     "生理盐水": {
-      "name": "生理盐水", "mass": 0.55, "useTime": 3.0, "price": 22,
+      "name": "生理盐水", "mass": 0.55, "useTime": 3.0, "price": 18,
       "inject": 0.5, "npbc": 0.0, "desc": "补充血容，但稀释血细胞浓度。"
     },
     "血浆": {
-      "name": "血浆", "mass": 0.60, "useTime": 3.0, "price": 55,
+      "name": "血浆", "mass": 0.60, "useTime": 3.0, "price": 44,
       "inject": 0.5, "npbc": 1.0, "desc": "补充血容且维持血细胞浓度。"
     },
     "肾上腺素": {
-      "name": "肾上腺素", "mass": 0.05, "useTime": 1.0, "price": 50,
+      "name": "肾上腺素", "mass": 0.05, "useTime": 1.0, "price": 40,
       "pain": -25, "ap": 22, "stamina": 1.0,
       "desc": "短时提升体能并镇痛，同样提高 AP。"
     }

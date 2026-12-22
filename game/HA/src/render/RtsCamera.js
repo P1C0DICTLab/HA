@@ -9,7 +9,7 @@ export class RtsCamera {
     this.target = new THREE.Vector3(0, 0, 0);
     this.pitch = Math.asin(1 / Math.sqrt(3));
     this.yaw = 0;
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
+    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 9000);
     this.update();
   }
   setZoom(z) { this.zoom = clamp(z, 8, 600); this.update(); }

@@ -151,13 +151,20 @@ function aimTimeFor(w, entity, dist) {
   return base;
 }
 
+/** 玩家克隆体使用各自的基础命中参数；敌人仍使用全局基准值。 */
+export function baseAccuracyFor(shooter, acc) {
+  const def = shooter.get('unit')?.def || {};
+  const isPlayer = shooter.get('team')?.faction === 'player';
+  return isPlayer && Number.isFinite(def.accuracy) ? def.accuracy : acc.base;
+}
+
 export function hitChance(world, shooter, target, w, dist) {
   const ai = shooter.get('ai') || {};
   const def = shooter.get('unit')?.def || {};
   const acc = world.config.sim.accuracy;
   const med = shooter.get('medical');
   // 技能只影响瞄准/装填等操作速度，不直接提高基础命中率。
-  let chance = acc.base;
+  let chance = baseAccuracyFor(shooter, acc);
   chance *= (w.def.stability || 1) * (def.stability || 1);
 
   const pref = w.def.preferredRange || 100;
