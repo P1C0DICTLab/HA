@@ -3,6 +3,7 @@ import { RtsCamera } from './RtsCamera.js';
 import { OrbitController } from './OrbitController.js';
 import { clamp } from '../core/math.js';
 import { activeWeapon, bodyProfile } from '../sim/components/index.js';
+import { nextObjectiveTarget } from '../sim/systems/MissionSystem.js';
 
 /**
  * 统一世界渲染：2.5D RTS 正交视角、3D 轨道视角、单兵第三人称视角。
@@ -35,14 +36,22 @@ export class WorldView {
     this._lastFeatureSync = -1;
     this.showVision = false;
     this.visionViews = new Map();
+    this.renderResolution = '1080p';
+    this.renderSize = { w: 1920, h: 1080 };
+    this._terrainPatches = [];
+    this._terrainPatchAt = 0;
+    this.guidance = null;
 
-    this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.webgl.setPixelRatio(Math.min(1.1, window.devicePixelRatio || 1));
+    // 离屏固定分辨率渲染：显示尺寸变化不会改变可视范围与构图。
+    this.renderCanvas = document.createElement('canvas');
+    this.webgl = new THREE.WebGLRenderer({ canvas: this.renderCanvas, antialias: true, powerPreference: 'high-performance' });
+    this.webgl.setPixelRatio(1);
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
     this.webgl.shadowMap.enabled = true;
     this.webgl.shadowMap.type = THREE.PCFShadowMap;
     this.quality = 'medium';
     this.scene = new THREE.Scene();
+    this.ctx = canvas.getContext('2d');
 
     const w = canvas.clientWidth || 1200, h = canvas.clientHeight || 800;
     this.rts = new RtsCamera(w, h);
@@ -61,8 +70,17 @@ export class WorldView {
     this.initLights();
     this.buildMap();
     this.bindEvents();
+    this.setRenderResolution('1080p');
     this.resize(w, h);
     this.rts.setTarget(world.session?.insertionPoint?.x || 0, world.session?.insertionPoint?.z || 0);
+  }
+
+  setRenderResolution(resolution) {
+    this.renderResolution = resolution === '720p' ? '720p' : '1080p';
+    this.renderSize = this.renderResolution === '720p' ? { w: 1280, h: 720 } : { w: 1920, h: 1080 };
+    this.webgl.setPixelRatio(1);
+    this.webgl.setSize(this.renderSize.w, this.renderSize.h, false);
+    this.resize(this.canvas.clientWidth || window.innerWidth, this.canvas.clientHeight || window.innerHeight);
   }
 
   initLights() {
@@ -95,6 +113,9 @@ export class WorldView {
     this.world.eventBus.on('screenShake', (e) => {
       this.shake = Math.min(1.6, this.shake + (e.power || 0.3));
     });
+    this.world.eventBus.on('explosion', (e) => {
+      if ((e.blast?.damage || 0) >= 1000) this._terrainPatches.push({ x: e.x, z: e.z, r: (e.radius || 8) * 0.8 + 3 });
+    });
   }
 
   clearGroup(group) {
@@ -110,7 +131,7 @@ export class WorldView {
   }
 
   buildMap() {
-    for (const g of ['terrainGroup', 'featureGroup', 'unitGroup', 'effectGroup', 'markerGroup', 'zoneGroup', 'crateGroup', 'projectileGroup', 'ghostGroup']) {
+    for (const g of ['terrainGroup', 'featureGroup', 'unitGroup', 'effectGroup', 'markerGroup', 'zoneGroup', 'crateGroup', 'projectileGroup', 'ghostGroup', 'guidanceGroup']) {
       if (this[g]) this.clearGroup(this[g]);
     }
     this.terrainGroup = new THREE.Group();
@@ -122,9 +143,10 @@ export class WorldView {
     this.crateGroup = new THREE.Group();
     this.projectileGroup = new THREE.Group();
     this.ghostGroup = new THREE.Group();
+    this.guidanceGroup = new THREE.Group();
     this.visionGroup = new THREE.Group();
     this.visionGroup.visible = false;
-    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup, this.visionGroup);
+    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup, this.guidanceGroup, this.visionGroup);
 
     this.unitViews.clear();
     this.ghosts.clear();
@@ -164,6 +186,8 @@ export class WorldView {
     mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
     this.terrain = new THREE.Mesh(geo, mat);
     this.terrain.receiveShadow = true;
+    this.terrainGeo = geo;
+    this.terrainSegs = segs;
     this.terrainGroup.add(this.terrain);
     this.buildGroundGrid(size);
 
@@ -313,15 +337,16 @@ export class WorldView {
   }
 
   setQuality(level = 'medium') {
-    const dpr = window.devicePixelRatio || 1;
     const presets = {
-      high: { ratio: Math.min(1.75, dpr), shadows: true, shadowSize: 2048, shadowType: THREE.PCFSoftShadowMap },
-      medium: { ratio: Math.min(1.1, dpr), shadows: true, shadowSize: 1024, shadowType: THREE.PCFShadowMap },
-      low: { ratio: 0.65, shadows: false, shadowSize: 512, shadowType: THREE.BasicShadowMap }
+      high: { shadows: true, shadowSize: 2048, shadowType: THREE.PCFSoftShadowMap },
+      medium: { shadows: true, shadowSize: 1024, shadowType: THREE.PCFShadowMap },
+      low: { shadows: false, shadowSize: 512, shadowType: THREE.BasicShadowMap }
     };
     const q = presets[level] || presets.medium;
     this.quality = level;
-    this.webgl.setPixelRatio(q.ratio);
+    // 分辨率由离屏目标固定，画质档位只影响阴影与采样，不改变画面构图。
+    this.webgl.setPixelRatio(1);
+    this.webgl.setSize(this.renderSize.w, this.renderSize.h, false);
     this.webgl.shadowMap.enabled = q.shadows;
     this.webgl.shadowMap.type = q.shadowType;
     if (this.sun) {
@@ -358,12 +383,58 @@ export class WorldView {
   }
 
   resize(w, h) {
-    this.webgl.setSize(w, h, false);
-    this.rts.resize(w, h);
-    this.orbitCamera.aspect = w / h;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.max(1, Math.round((w || window.innerWidth) * dpr));
+    const ch = Math.max(1, Math.round((h || window.innerHeight) * dpr));
+    this.canvas.width = cw;
+    this.canvas.height = ch;
+    const rw = this.renderSize.w, rh = this.renderSize.h;
+    const scale = Math.min(cw / rw, ch / rh);
+    this.layout = {
+      scale,
+      dx: (cw - rw * scale) / 2,
+      dy: (ch - rh * scale) / 2,
+      cssScaleX: this.canvas.getBoundingClientRect().width / cw,
+      cssScaleY: this.canvas.getBoundingClientRect().height / ch
+    };
+    this.rts.resize(rw, rh);
+    this.orbitCamera.aspect = rw / rh;
     this.orbitCamera.updateProjectionMatrix();
-    this.directCamera.aspect = w / h;
+    this.directCamera.aspect = rw / rh;
     this.directCamera.updateProjectionMatrix();
+  }
+
+  /** 客户端坐标 → 离屏渲染像素坐标（含黑边偏移）。 */
+  clientToRender(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = (clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
+    const py = (clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
+    const l = this.layout || { scale: 1, dx: 0, dy: 0 };
+    return { x: (px - l.dx) / l.scale, y: (py - l.dy) / l.scale };
+  }
+
+  projectToRender(x, y, z) {
+    const cam = this.getCamera();
+    cam.updateMatrixWorld();
+    const v = new THREE.Vector3(x, y, z).project(cam);
+    return {
+      x: (v.x + 1) / 2 * this.renderSize.w,
+      y: (-v.y + 1) / 2 * this.renderSize.h,
+      visible: v.z > -1 && v.z < 1
+    };
+  }
+
+  blit() {
+    if (!this.ctx) return;
+    const l = this.layout;
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.fillStyle = '#05080c';
+    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(
+      this.renderCanvas, 0, 0, this.renderSize.w, this.renderSize.h,
+      l.dx, l.dy, this.renderSize.w * l.scale, this.renderSize.h * l.scale
+    );
   }
 
   getCamera() {
@@ -401,11 +472,81 @@ export class WorldView {
     this.syncEffects();
     this.syncRays();
     this.syncProjectiles();
+    this.syncGuidance();
     this.syncAtmosphere(dt);
+    this.refreshTerrainPatches();
     if (this.mode === 'direct') this.updateDirectCamera(dt);
     this.followShadowFocus();
     this.applyShake();
     this.webgl.render(this.scene, this.getCamera());
+    this.blit();
+  }
+
+  refreshTerrainPatches() {
+    if (!this._terrainPatches.length || !this.terrainGeo) return;
+    const now = performance.now();
+    if (now - this._terrainPatchAt < 350) return;
+    this._terrainPatchAt = now;
+    const patches = this._terrainPatches.splice(0, 8);
+    const pos = this.terrainGeo.attributes.position;
+    let touched = false;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (!patches.some(p => Math.hypot(x - p.x, z - p.z) <= p.r)) continue;
+      const y = this.map.getHeightAt(x, z);
+      if (Math.abs(pos.getY(i) - y) > 0.01) { pos.setY(i, y); touched = true; }
+    }
+    if (touched) {
+      pos.needsUpdate = true;
+      this.terrainGeo.computeVertexNormals();
+      this.terrainGeo.attributes.normal.needsUpdate = true;
+    }
+  }
+
+  syncGuidance() {
+    const s = this.world.session;
+    const target = s ? nextObjectiveTarget(this.world, s) : null;
+    if (!target) {
+      if (this.guidance) this.guidance.group.visible = false;
+      return;
+    }
+    if (!this.guidance) {
+      const group = new THREE.Group();
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xffc46a, transparent: true, opacity: 0.14,
+        side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+      });
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 1, 12, 1, true), beamMat);
+      const ringGeo = new THREE.RingGeometry(3.2, 4.0, 32);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffc46a, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3.2, 8), new THREE.MeshBasicMaterial({ color: 0xffe0a0 }));
+      arrow.rotation.x = Math.PI;
+      const label = this.createTextSprite('下一步', '#ffe0a0', 0.9);
+      group.add(beam, ring, arrow, label);
+      this.guidanceGroup.add(group);
+      this.guidance = { group, beam, ring, arrow, label, lastText: '' };
+    }
+    const g = this.guidance;
+    g.group.visible = true;
+    const baseY = this.map.getHeightAt(target.x, target.z);
+    const topY = baseY + 26;
+    g.beam.position.set(target.x, (baseY + topY) / 2, target.z);
+    g.beam.scale.y = topY - baseY;
+    g.ring.position.set(target.x, baseY + 0.35, target.z);
+    g.arrow.position.set(target.x, topY - 1.5 + Math.sin(this.time * 2.4) * 0.5, target.z);
+    g.label.position.set(target.x, topY + 2, target.z);
+    const pulse = 1 + Math.sin(this.time * 2.6) * 0.08;
+    g.ring.scale.setScalar(pulse);
+    const text = `下一步：${target.label}`;
+    if (text !== g.lastText) {
+      g.lastText = text;
+      const sprite = this.createTextSprite(text, '#ffe0a0', 0.9);
+      g.group.remove(g.label);
+      this.disposeObject(g.label);
+      g.label = sprite;
+      g.group.add(sprite);
+    }
   }
 
   followShadowFocus() {
@@ -644,12 +785,8 @@ export class WorldView {
       if (!unit || !tr) continue;
       const team = e.get('team');
       const isPlayer = team?.faction === 'player';
-      const observed = this.isObserved(e);
-      if (!isPlayer && !observed) {
-        this.hideUnitView(e);
-        this.updateGhost(e);
-        continue;
-      }
+      // 玩家是规划者：即使小队没有发现敌人，玩家也能直接看到战场上的敌人。
+      // AI 单位是否发现敌人仍由 PerceptionSystem 独立判定。
       alive.add(e.id);
       this.removeGhost(e.id);
 
@@ -697,7 +834,7 @@ export class WorldView {
 
       const direct = this.mode === 'direct' && this.directUnit === e;
       this.updateHealthBar(ud.bar, e);
-      ud.bar.visible = !direct && (isPlayer || observed);
+      ud.bar.visible = !direct;
       ud.ring.visible = this.selection.has(e) && !direct;
       ud.hover.visible = this.hovered === e && !direct;
       if (ud.squadMarker) ud.squadMarker.visible = isPlayer && !direct;
@@ -829,15 +966,23 @@ export class WorldView {
         this.zoneViews.set(e.id, v);
       }
       const color = this.zoneColor(z);
+      const baseY = z.baseY ?? tr.y;
+      const topY = z.topY ?? tr.y;
+      // 圆环抬到圈内最高地形之上，避免山坡遮挡或整段埋进地下。
+      const displayY = topY + 0.8;
       v.ring.material.color.set(color);
       v.disc.material.color.set(color);
+      v.column.material.color.set(color);
       v.ring.material.opacity = z.active ? 0.72 : 0.28;
       v.disc.material.opacity = z.active ? 0.1 : 0.035;
-      v.ring.position.set(tr.x, tr.y + 0.14, tr.z);
-      v.disc.position.set(tr.x, tr.y + 0.08, tr.z);
+      v.column.material.opacity = z.active ? 0.09 : 0.04;
+      v.ring.position.set(tr.x, displayY + 0.14, tr.z);
+      v.disc.position.set(tr.x, displayY + 0.08, tr.z);
+      v.column.position.set(tr.x, (baseY + displayY) / 2, tr.z);
+      v.column.scale.y = Math.max(0.6, displayY - baseY);
       const pulse = z.active ? 1 + Math.sin(this.time * 2.2) * 0.015 : 1;
       v.ring.scale.setScalar(pulse);
-      v.label.position.set(tr.x, tr.y + 7.5, tr.z);
+      v.label.position.set(tr.x, displayY + 8, tr.z);
       this.updateZoneLabel(v, z);
     }
     for (const [id, v] of this.zoneViews) {
@@ -858,9 +1003,13 @@ export class WorldView {
     const discGeo = new THREE.CircleGeometry(z.radius, 48);
     discGeo.rotateX(-Math.PI / 2);
     const disc = new THREE.Mesh(discGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(z.radius, z.radius, 1, 32, 1, true),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
     const label = this.createTextSprite(z.label, '#ffffff', 0.9);
-    group.add(ring, disc, label);
-    return { group, ring, disc, label, lastText: '' };
+    group.add(ring, disc, column, label);
+    return { group, ring, disc, column, label, lastText: '' };
   }
 
   zoneColor(z) {
@@ -1055,20 +1204,23 @@ export class WorldView {
   }
 
   worldToScreen(x, y, z) {
-    const cam = this.getCamera();
-    cam.updateMatrixWorld();
-    const v = new THREE.Vector3(x, y, z).project(cam);
+    const p = this.projectToRender(x, y, z);
+    const l = this.layout || { scale: 1, dx: 0, dy: 0 };
+    const rect = this.canvas.getBoundingClientRect();
+    const px = l.dx + p.x * l.scale;
+    const py = l.dy + p.y * l.scale;
     return {
-      x: (v.x + 1) / 2 * this.canvas.clientWidth,
-      y: (-v.y + 1) / 2 * this.canvas.clientHeight,
-      visible: v.z > -1 && v.z < 1
+      x: px * (rect.width / Math.max(1, this.canvas.width)),
+      y: py * (rect.height / Math.max(1, this.canvas.height)),
+      visible: p.visible
     };
   }
 
   screenToGround(clientX, clientY) {
-    const rect = this.canvas.getBoundingClientRect();
-    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const r = this.clientToRender(clientX, clientY);
+    if (r.x < 0 || r.y < 0 || r.x > this.renderSize.w || r.y > this.renderSize.h) return null;
+    const nx = (r.x / this.renderSize.w) * 2 - 1;
+    const ny = -(r.y / this.renderSize.h) * 2 + 1;
     const ray = new THREE.Raycaster();
     ray.setFromCamera({ x: nx, y: ny }, this.getCamera());
     if (this.terrain) {
@@ -1085,9 +1237,14 @@ export class WorldView {
   }
 
   pickEntity(clientX, clientY, opts = {}) {
+    const r = this.clientToRender(clientX, clientY);
+    if (r.x < 0 || r.y < 0 || r.x > this.renderSize.w || r.y > this.renderSize.h) return null;
+    const sx = r.x, sy = r.y;
     const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left, sy = clientY - rect.top;
-    let best = null, bestD = opts.threshold || 34;
+    const dpr = this.canvas.width / Math.max(1, rect.width);
+    const scale = this.layout?.scale || 1;
+    // 阈值按 CSS 像素配置，换算到离屏渲染像素。
+    let best = null, bestD = (opts.threshold || 34) * dpr / Math.max(0.0001, scale);
     for (const e of this.world.entities.values()) {
       if (!e.alive) {
         this.hideUnitView(e);
@@ -1099,8 +1256,7 @@ export class WorldView {
       if (!unit || !tr) continue;
       const isPlayer = e.get('team')?.faction === 'player';
       if (!isPlayer && !opts.includeEnemies) continue;
-      if (!isPlayer && !this.world.know(e, this.world.time, 4)) continue;
-      const s = this.worldToScreen(tr.x, tr.y + 1.1, tr.z);
+      const s = this.projectToRender(tr.x, tr.y + 1.1, tr.z);
       const d = Math.hypot(s.x - sx, s.y - sy);
       if (d < bestD) { bestD = d; best = e; }
     }

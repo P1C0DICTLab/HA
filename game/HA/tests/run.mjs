@@ -12,6 +12,7 @@ import { exportSaveZip, importSaveZip } from '../src/campaign/SaveZip.js';
 import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS } from '../src/app/Keybinds.js';
 import { AudioManager } from '../src/audio/AudioManager.js';
 import { Campaign } from '../src/campaign/Campaign.js';
+import { zoneContains, nextObjectiveTarget } from '../src/sim/systems/MissionSystem.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -139,6 +140,7 @@ const memory = new Map();
 const fakeStorage = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
 const campaign = new Campaign({ economy: { startingMoney: 0, startingRoster: [] }, units: {} }, fakeStorage);
 assert.equal(campaign.hasSave(), false);
+assert.equal(campaign.state.settings.renderResolution, '1080p');
 campaign.save();
 assert.equal(campaign.hasSave(), true);
 
@@ -160,5 +162,83 @@ for (const f of fs.readdirSync(path.join(root, 'src'), { recursive: true })) {
   const key = './src/' + f.split(path.sep).join('/');
   assert.ok(imports[key]?.includes('?v='), `模块 ${key} 未加入版本映射`);
 }
+
+// 任务开始自动补给的弹药/物品，撤离后未消耗的部分必须回到共享仓库。
+const kitMemory = new Map();
+const kitStorage = { getItem: (k) => kitMemory.get(k) ?? null, setItem: (k, v) => kitMemory.set(k, v) };
+const kitData = {
+  economy: { startingMoney: 0, startingRoster: [], rosterLimit: 10 },
+  units: {}, medical: { treatments: {} }, explosives: {}, kits: {}
+};
+const kitCampaign = new Campaign(kitData, kitStorage);
+kitCampaign.state.warehouse = { weapons: {}, armor: {}, ammo: { '步枪弹': 10 }, items: { '绷带': 3 } };
+kitCampaign.state.roster = [{
+  id: 'C1', name: '测试', type: 'IRI-1', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0,
+  kit: 'standard', equipment: { primary: '制式步枪', sidearm: null, armor: '标准护甲', ammo: { '步枪弹': 20 }, items: { '绷带': 2 } }, wounds: {}
+}];
+const kitResult = {
+  success: false, money: 0, extracted: [{ rosterId: 'C1', hpRatio: 1, ammo: { '步枪弹': 7 }, items: { '绷带': 2 } }],
+  deadRosterIds: [], missionId: 'proc-test'
+};
+kitCampaign.applyResult(kitResult);
+kitCampaign.returnMissionKits(kitResult);
+assert.equal(kitCampaign.state.warehouse.ammo['步枪弹'], 17);
+assert.equal(kitCampaign.state.warehouse.items['绷带'], 5);
+assert.equal(kitCampaign.state.roster[0].equipment.ammo['步枪弹'], 20, '克隆体应保留部署配装模板');
+assert.equal(kitCampaign.state.roster[0].equipment.items['绷带'], 2, '克隆体应保留部署物品模板');
+
+// 自动购买 → 部署扣除 → 撤离回收：缺失物资不能在结算后凭空消失。
+const flowMemory = new Map();
+const flowStorage = { getItem: (k) => flowMemory.get(k) ?? null, setItem: (k, v) => flowMemory.set(k, v) };
+const flowData = {
+  economy: { startingMoney: 100, startingRoster: [], rosterLimit: 10, items: { '绷带': { price: 1 } } },
+  units: {}, medical: { treatments: {} }, explosives: {}, ammo: { '步枪弹': { price: 1 } },
+  kits: { kits: { standard: { loadout: { primary: null, sidearm: null, armor: null, ammo: { '步枪弹': 20 }, items: { '绷带': 2 } } } } }
+};
+const flowCampaign = new Campaign(flowData, flowStorage);
+flowCampaign.state.money = 100;
+flowCampaign.state.roster = [{
+  id: 'C1', name: '测试', type: 'IRI-1', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0,
+  kit: 'standard', equipment: { primary: null, sidearm: null, armor: null, ammo: { '步枪弹': 25 }, items: { '绷带': 3 } }, wounds: {}
+}];
+flowCampaign.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} };
+const flowSquads = [{ units: [{ rosterId: 'C1' }] }];
+const flowShortages = flowCampaign.kitShortages(flowSquads[0].units);
+assert.equal(flowShortages.length, 2);
+assert.equal(flowCampaign.purchaseShortages(flowShortages).ok, true);
+assert.equal(flowCampaign.state.warehouse.ammo['步枪弹'], 25);
+assert.equal(flowCampaign.state.warehouse.items['绷带'], 3);
+assert.equal(flowCampaign.reserveDeploymentKits(flowSquads).ok, true);
+assert.equal(flowCampaign.state.warehouse.ammo['步枪弹'], undefined);
+assert.equal(flowCampaign.state.warehouse.items['绷带'], undefined);
+assert.equal(flowCampaign.state.roster[0].equipment.ammo['步枪弹'], 25, '部署不应覆盖高级配装');
+flowCampaign.returnMissionKits({
+  extracted: [{ rosterId: 'C1', ammo: { '步枪弹': 7 }, items: { '绷带': 1 } }],
+  deadRosterIds: [], missionId: 'flow-test'
+});
+assert.equal(flowCampaign.state.warehouse.ammo['步枪弹'], 7);
+assert.equal(flowCampaign.state.warehouse.items['绷带'], 1);
+
+// 判定圈必须考虑高度，避免单位在山坡下方也被算作“在圈内”。
+const zoneEntity = {
+  get: (k) => k === 'zone'
+    ? { radius: 10, baseY: 2, topY: 6, verticalRange: 10 }
+    : k === 'transform' ? { x: 0, y: 2, z: 0 } : null
+};
+assert.equal(zoneContains(zoneEntity, { x: 0, y: 5, z: 0 }), true);
+assert.equal(zoneContains(zoneEntity, { x: 0, y: 30, z: 0 }), false);
+assert.equal(zoneContains(zoneEntity, { x: 0, y: -20, z: 0 }), false);
+assert.equal(zoneContains(zoneEntity, { x: 11, y: 5, z: 0 }), false);
+
+const fakeWorld = {
+  queryTeam: () => [],
+  get: (id) => id === 'Z1' ? { get: (k) => k === 'transform' ? { x: 12, z: -8 } : null } : null,
+  aliveEnemies: () => []
+};
+const fakeSession = {
+  status: 'active', objectives: [{ type: 'recon', label: '侦察', zoneId: 'Z1', done: false }],
+  crates: [], extractionUnlocked: false
+};
+assert.deepEqual(nextObjectiveTarget(fakeWorld, fakeSession), { x: 12, z: -8, label: '侦察', kind: 'recon', objective: fakeSession.objectives[0] });
 
 console.log('ALL_TESTS_OK');

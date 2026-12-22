@@ -101,12 +101,24 @@ export function spawnCrate(world, x, z, opts = {}) {
 
 export function spawnZone(world, kind, x, z, radius, opts = {}) {
   const e = new Entity(opts.id || ('Z-' + kind + '-' + Math.floor(world.rng.next() * 1e6)), world);
-  const y = world.mapService ? world.mapService.getHeightAt(x, z) : 0;
+  const map = world.mapService;
+  const y = map ? map.getHeightAt(x, z) : 0;
+  // 判定区域是带高度的圆柱：记录圈内地形起伏，供渲染抬升与高度判定使用。
+  let minY = y, maxY = y;
+  if (map) {
+    for (let i = 0; i < 12; i++) {
+      const ang = i / 12 * Math.PI * 2;
+      const h = map.getHeightAt(x + Math.cos(ang) * radius * 0.7, z + Math.sin(ang) * radius * 0.7);
+      if (h < minY) minY = h;
+      if (h > maxY) maxY = h;
+    }
+  }
   e.add('transform', createTransform(x, y, z, 0));
   e.add('team', createTeam(opts.faction || 'neutral', 'zone', kind, opts.label || kind));
   e.add('zone', {
     kind, radius, label: opts.label || kind, active: opts.active ?? true,
-    hold: opts.hold || 0, progress: 0, owner: null, objectId: opts.objectId || null
+    hold: opts.hold || 0, progress: 0, owner: null, objectId: opts.objectId || null,
+    baseY: minY, topY: maxY, verticalRange: Math.max(8, maxY - minY + 6)
   });
   world.spawn(e);
   return e;

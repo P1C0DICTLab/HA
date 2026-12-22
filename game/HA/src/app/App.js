@@ -16,7 +16,7 @@ import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp } from '../core/math.js';
-import { keybindsFor, keyLabel } from './Keybinds.js';
+import { keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager } from '../audio/AudioManager.js';
 
 const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
@@ -151,6 +151,7 @@ export class App {
     this.world.session.deploymentCost = cost;
     this.selected = new Set(this.world.queryTeam('player'));
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
+    this.view.setRenderResolution(this.campaign.state.settings?.renderResolution || '1080p');
     this.applyQualityPreference();
     this.view.showVision = this.campaign.state.settings?.showVision === true;
     this.view.setSelection(this.selected);
@@ -292,12 +293,27 @@ export class App {
     window.addEventListener('mouseup', () => { this._panStart = null; });
     canvas.addEventListener('contextmenu', (ev) => this.onContextMenu(ev));
     canvas.addEventListener('wheel', (ev) => this.onWheel(ev), { passive: false });
+    // 屏蔽浏览器原生右键菜单、拖拽与复制，避免玩家误操作离开战术界面。
+    document.addEventListener('contextmenu', (ev) => ev.preventDefault(), true);
+    document.addEventListener('dragstart', (ev) => ev.preventDefault(), true);
+    document.addEventListener('selectstart', (ev) => {
+      if (!ev.target?.closest?.('input, textarea')) ev.preventDefault();
+    }, true);
+    document.addEventListener('copy', (ev) => {
+      if (!ev.target?.closest?.('input, textarea')) ev.preventDefault();
+    }, true);
     window.addEventListener('keydown', (ev) => this.onKeyDown(ev));
     window.addEventListener('keydown', (ev) => {
       if (ev.key === '`' || ev.key === '~') {
         ev.preventDefault();
         ev.stopImmediatePropagation();
         this.toggleDevConsole();
+      }
+      // F4 在任何界面都打开反馈表单。
+      if (ev.key === 'F4') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.openFeedback();
       }
       // F1 视野锥在任何界面都可切换；任务内即时生效。
       if (ev.key === 'F1') {
@@ -312,7 +328,10 @@ export class App {
         this.toggleDebug();
       }
     }, true);
-    window.addEventListener('keyup', (ev) => { this.keys[ev.key.toLowerCase()] = false; });
+    window.addEventListener('keyup', (ev) => {
+      this.keys[ev.key.toLowerCase()] = false;
+      this.keys[normalizeKey(ev.key)] = false;
+    });
     window.addEventListener('pointerdown', (ev) => {
       this.audio?.unlock();
       if (ev.target?.closest?.('button, .btn')) this.audio?.playSfx('ui-click');
@@ -508,13 +527,23 @@ export class App {
       this.selectAll();
       return;
     }
-    if (!(ev.ctrlKey || ev.metaKey) && ['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
+    const uiFocused = ev.target?.closest?.('input, textarea, select, button');
+    if (!uiFocused && !(ev.ctrlKey || ev.metaKey) && ['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
+    if (ev.key === ' ' && !ev.ctrlKey && !ev.metaKey && this.view && !uiFocused) {
+      ev.preventDefault();
+      if (this.view.mode === 'direct') {
+        if (!ev.repeat) this.directJump();
+      } else {
+        this.keys.space = true;
+      }
+      return;
+    }
     if (this.view?.mode === 'direct' && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       ev.preventDefault();
       this.keys[k] = true;
       return;
     }
-    if (k === 'shift' && this.view?.mode === 'direct' && !ev.repeat) {
+    if (k === 'shift' && this.view?.mode === 'direct' && !ev.repeat && !uiFocused) {
       ev.preventDefault();
       this.cycleDirectStance();
       return;
@@ -563,15 +592,20 @@ export class App {
     if (!this.view) return;
     const ix = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
     const iz = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
+    // Shift 拉近 / Space 拉远；接管模式下 Space 是跳跃、Shift 是姿态切换。
+    const zoomDir = (this.keys.shift ? 1 : 0) - (this.keys.space ? 1 : 0);
+    const zoomStep = Math.exp(-zoomDir * dt * 1.8);
     if (this.view.mode === 'rts') {
       if (this.keys['[']) this.view.rts.rotate(-dt * 1.2);
       if (this.keys[']']) this.view.rts.rotate(dt * 1.2);
+      if (zoomDir) this.view.rts.setZoom(this.view.rts.zoom * zoomStep);
       if (ix || iz) {
         const speed = this.view.rts.zoom * 1.35 * dt;
         const f = this.view.rts.forward(), r = this.view.rts.right();
         this.view.rts.pan((r.x * ix + f.x * iz) * speed, (r.z * ix + f.z * iz) * speed);
       }
     } else if (this.view.mode === '3d') {
+      if (zoomDir) this.view.orbit.zoom(zoomStep);
       if (ix || iz) {
         const c = this.view.orbit;
         const f = c.getForward(), r = c.getRight();
@@ -1136,7 +1170,7 @@ export class App {
     const c = document.getElementById('crosshair');
     if (c) c.classList.remove('hidden');
     try { document.getElementById('game-canvas').requestPointerLock(); } catch {}
-    this.ui.toast(`已接管 ${e.get('team').name} · 直接链路就绪 · WASD/方向键移动 · 左键射击 · 右键瞄准 · Shift 姿态 · G 投掷 · V/Esc 退出`, 'good');
+    this.ui.toast(`已接管 ${e.get('team').name} · 直接链路就绪 · WASD/方向键移动 · Space 跳跃 · 左键射击 · 右键瞄准 · Shift 姿态 · G 投掷 · V/Esc 退出`, 'good');
   }
 
   exitDirectControl(silent = false) {
@@ -1199,6 +1233,14 @@ export class App {
       ai.forceFire = d.fire;
       this.directPending = null;
     }
+  }
+
+  directJump() {
+    if (!this.directUnit || !this.directUnit.alive) return;
+    const ai = this.directUnit.get('ai');
+    if (!ai || (ai.jumpY || 0) > 0.02) return;
+    ai.jumpVel = 5.4;
+    ai.jumpY = 0.001;
   }
 
   cycleDirectStance() {
@@ -1433,9 +1475,9 @@ export class App {
         <div class="sep"></div>
         <div class="tiny muted" style="line-height:1.7">
           左键永久框选 · 右键执行当前指令 / 攻击敌人<br>
-          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>
+          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>Space 缩小地图 / Shift 放大地图（接管时 Space 跳跃、Shift 切换姿态）<br>
           F 拆分 / J 合并 · Q 全选 · , . / 减速 / 加速 / 复位<br>
-          F1 视野锥 · B 切换视角 · V 接管单位 · P 暂停 · F3 调试
+          F1 视野锥 · F4 反馈 · B 切换视角 · V 接管单位 · P 暂停 · F3 调试
         </div>
       </div>`, (root) => {
       root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
@@ -1448,8 +1490,8 @@ export class App {
             N 急行军：最短路线并冲刺，接敌后停下反击。<br>
             L 强制令：不计代价前进，只做必要还击，不追击。<br>
             底部状态栏显示当前右键指令；, 减速、. 加速、/ 恢复 ×1。<br>
-            中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角。<br>
-            F1 开关视野锥；B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位。<br>
+            中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角；Space 缩小地图，Shift 放大地图。<br>
+            F1 开关视野锥；F4 打开反馈；B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位。<br>
             Q 全选；F 拆分、J 合并小队。<br>
             装填、医疗、换武器、投掷、找掩体、躲避炮火与目标选择由 AI 自主完成。<br>
             没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒；队长/接收者倒地会加重延迟或失联。
@@ -1473,7 +1515,7 @@ export class App {
     if (!el) return;
     if (this.view?.mode === 'direct') {
       const stance = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance] || '正常';
-      el.textContent = `第一人称接管 · ${stance} · WASD 移动 · 右键瞄准 · 左键射击 · Shift 姿态 · R 装填 · G 投掷 · V/Esc 退出`;
+      el.textContent = `第一人称接管 · ${stance} · WASD 移动 · Space 跳跃 · 右键瞄准 · 左键射击 · Shift 姿态 · R 装填 · G 投掷 · V/Esc 退出`;
       el.style.color = '';
       return;
     }
@@ -1499,8 +1541,26 @@ export class App {
       force: '不计代价前进，只做必要还击'
     }[this.leftMode] || '';
     const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Q 全选 · F1 视野 · B 视角 · V 接管 · , . / 调速`;
+    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Space 缩小 / Shift 放大 · Q 全选 · F1 视野 · F4 反馈 · B 视角 · V 接管 · , . / 调速`;
     el.style.color = 'var(--cyan)';
+  }
+
+  openFeedback() {
+    const formId = 'OQ0DEY';
+    const hiddenFields = {
+      version: this.data?.about?.version || '',
+      mission: this.session?.mission?.id || '',
+      mode: this.session ? 'mission' : 'menu',
+      resolution: this.campaign?.state?.settings?.renderResolution || '1080p'
+    };
+    if (typeof window.Tally?.openPopup === 'function') {
+      window.Tally.openPopup(formId, { layout: 'modal', width: 700, hiddenFields });
+      return;
+    }
+    // Tally 脚本被网络策略拦截时退化为新窗口打开，保证反馈入口始终可用。
+    const url = `https://tally.so/r/${formId}`;
+    const win = window.open(url, '_blank', 'noopener');
+    if (!win) this.ui?.toast?.('反馈表单未能打开：请允许弹出窗口或访问 tally.so', 'warn');
   }
 
   toggleDebug() {

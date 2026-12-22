@@ -56,6 +56,7 @@ export function movementUpdate(world, dt) {
     const health = e.get('health');
     const med = e.get('medical');
     if (!tr || !def) continue;
+    const jumpY = updateJump(ai, dt);
 
     if (!ai || health?.downed || health?.empStun > 0 || ai.treating) {
       tr.vx = 0; tr.vz = 0;
@@ -116,7 +117,7 @@ export function movementUpdate(world, dt) {
         const tt = t?.get('transform');
         if (tt) tr.yaw = turnToward(tr.yaw, yawTo(tt.x - tr.x, tt.z - tr.z), dt * 4);
       }
-      tr.y = world.mapService.getHeightAt(tr.x, tr.z) + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0);
+      tr.y = world.mapService.getHeightAt(tr.x, tr.z) + jumpY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0.05);
       regenStamina(e, med, dt, sim);
       continue;
     }
@@ -179,6 +180,8 @@ export function movementUpdate(world, dt) {
       if (!world.mapService.inBounds(x, z)) return true;
       if (def.flight) return false;
       if (world.mapService.isDeepWater(x, z)) return true;
+      // 陡坡会让单位贴着地形网格下陷并卡死，直接拒绝跨过。
+      if (world.mapService.slopeAt(x, z) > 1.35) return true;
       const top = world.mapService.blocks.topAt(x, z);
       const ground = world.mapService.getHeightAt(x, z);
       return top !== null && top > ground + 0.85;
@@ -207,7 +210,15 @@ export function movementUpdate(world, dt) {
           ai.stuck = 0;
           const side = (e.id.charCodeAt(e.id.length - 1) % 2) ? 1 : -1;
           const p = world.pathService.findNearbyOpen(tr.x - dirZ * side * 2.5, tr.z + dirX * side * 2.5, 4);
-          if (ai.moveTarget) setMoveTarget(world, e, p.x, p.z, { direct: true });
+          // 先尝试重新规划到原目标，失败再退化为侧移，避免在凹地/建筑角落永久卡住。
+          const goal = ai.moveTarget || ai.pathGoal;
+          if (goal) {
+            if (!setMoveTarget(world, e, goal.x, goal.z, { costMode: 'safe' })) {
+              setMoveTarget(world, e, p.x, p.z, { direct: true });
+            }
+          } else {
+            setMoveTarget(world, e, p.x, p.z, { direct: true });
+          }
         }
       }
     } else {
@@ -217,8 +228,9 @@ export function movementUpdate(world, dt) {
     tr.x = clamp(nx, -world.mapService.half + 1, world.mapService.half - 1);
     tr.z = clamp(nz, -world.mapService.half + 1, world.mapService.half - 1);
     const groundY = world.mapService.getHeightAt(tr.x, tr.z);
-    tr.y = groundY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0);
-    tr.vx = (tr.x - nx) / Math.max(0.001, dt) * 0 + dirX * speed;
+    // 轻微抬高，抵消低分辨率地形网格插值带来的“陷进地面”观感。
+    tr.y = groundY + jumpY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0.05);
+    tr.vx = dirX * speed;
     tr.vz = dirZ * speed;
 
     if (!ai.directControl) {
@@ -232,6 +244,15 @@ export function movementUpdate(world, dt) {
       }
     }
   }
+}
+
+function updateJump(ai, dt) {
+  if (!ai) return 0;
+  if (!ai.jumpY && !ai.jumpVel) return 0;
+  ai.jumpVel = (ai.jumpVel || 0) - 18 * dt;
+  ai.jumpY = (ai.jumpY || 0) + ai.jumpVel * dt;
+  if (ai.jumpY <= 0) { ai.jumpY = 0; ai.jumpVel = 0; }
+  return ai.jumpY;
 }
 
 function regenStamina(e, med, dt, sim) {

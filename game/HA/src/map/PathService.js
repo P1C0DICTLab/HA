@@ -58,6 +58,24 @@ export class PathService {
 
   invalidate() { this.dirty = true; }
 
+  /** 弹坑等地形变化后只刷新受影响格子，避免整张网格重建。 */
+  refreshArea(x, z, radius = 12) {
+    if (!this.grid) return;
+    const n = this.n, cs = this.cellSize, half = this.map.half;
+    const gx0 = Math.max(0, Math.floor((x - radius + half) / cs));
+    const gx1 = Math.min(n - 1, Math.floor((x + radius + half) / cs));
+    const gz0 = Math.max(0, Math.floor((z - radius + half) / cs));
+    const gz1 = Math.min(n - 1, Math.floor((z + radius + half) / cs));
+    for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const p = this.worldOf(gx, gz);
+        let blocked = this.map.isBlocked(p.x, p.z) ? 1 : 0;
+        if (!blocked && this.map.slopeAt(p.x, p.z) > 1.1) blocked = 1;
+        this.grid[gz * n + gx] = blocked;
+      }
+    }
+  }
+
   /** 建筑被毁后只清理对应格子，避免整张网格重建。 */
   removeFeature(feature) {
     if (!this.grid) return;
@@ -181,6 +199,7 @@ export class PathService {
       const x = x1 + (x2 - x1) * t, z = z1 + (z2 - z1) * t;
       const c = this.cellOf(x, z);
       if (this.blocked(c.gx, c.gz)) return false;
+      if (this.map.slopeAt(x, z) > (opts.slopeLimit ?? 1.2)) return false;
       if (opts.avoidWater && this.map.isWater(x, z)) return false;
     }
     return true;

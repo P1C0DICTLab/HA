@@ -46,6 +46,8 @@ export function explode(world, x, y, z, blast, owner = null) {
   if (world.mapService?.offsets && (blast.damage || 0) >= 1000) {
     const depth = clamp((blast.damage || 1000) / 4000, 0.25, 3.2);
     world.mapService.offsets.addCrater(x, z, radius * 0.55, depth);
+    // 弹坑改变坡度后同步刷新局部寻路网格，避免单位继续沿旧路线走进坑壁。
+    world.pathService?.refreshArea?.(x, z, radius * 0.7 + 4);
   }
 
   world.addEffect({
