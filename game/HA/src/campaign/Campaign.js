@@ -32,7 +32,7 @@ export class Campaign {
       totalExtracted: 0,
       armory: { ammo: {}, items: {} },
       warehouse: { weapons: {}, armor: {}, ammo: {}, items: {} },
-      settings: { showVision: false, showBarks: true, difficulty: 1, keybinds: {}, audio: { master: 0.7, sfx: 0.8, music: 0.5 } },
+      settings: { showVision: false, showBarks: true, difficulty: 1, renderResolution: '1080p', keybinds: {}, audio: { master: 0.7, sfx: 0.8, music: 0.5 } },
       nextCloneId: id,
       nextContractId: 1
     };
@@ -71,6 +71,7 @@ export class Campaign {
       const s = JSON.parse(raw);
       if (!s || s.version !== 1) return null;
       s.settings = s.settings || { showVision: false, showBarks: true, difficulty: 1 };
+      s.settings.renderResolution = s.settings.renderResolution || '1080p';
       s.settings.keybinds = s.settings.keybinds || {};
       s.armory = s.armory || { ammo: {}, items: {} };
       s.warehouse = s.warehouse || { weapons: {}, armor: {}, ammo: {}, items: {} };
@@ -262,9 +263,10 @@ export class Campaign {
     for (const u of units || []) {
       const clone = this.getClone(u.rosterId || u.id);
       if (!clone) continue;
-      const kit = this.kitDef(clone.kit || this.defaultKitForType(clone.type));
-      if (!kit) continue;
-      this._warehouseAdd(req, kit.loadout, 1);
+      // 以克隆体当前配装为准，确保自动购买与结算回收的是同一批物资。
+      const loadout = clone.equipment || u.loadout || this.kitDef(clone.kit || this.defaultKitForType(clone.type))?.loadout;
+      if (!loadout) continue;
+      this._warehouseAdd(req, loadout, 1);
     }
     return req;
   }
@@ -319,12 +321,11 @@ export class Campaign {
         if (wh[kind][name] <= 0) delete wh[kind][name];
       }
     }
+    // 不覆盖克隆体的实际配装：高级配置与套装微调必须在部署后保持生效。
     for (const sq of squads || []) {
       for (const u of sq.units || []) {
         const clone = this.getClone(u.rosterId);
-        if (!clone) continue;
-        this.applyKit(clone, clone.kit || this.defaultKitForType(clone.type));
-        u.loadout = clone.equipment;
+        if (clone) u.loadout = clone.equipment;
       }
     }
     this.save();
@@ -334,12 +335,20 @@ export class Campaign {
   returnMissionKits(result) {
     if (!result?.extracted?.length) return;
     const wh = this.state.warehouse || (this.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} });
+    for (const kind of ['weapons', 'armor', 'ammo', 'items']) wh[kind] = wh[kind] || {};
     for (const u of result.extracted) {
       const clone = this.getClone(u.rosterId);
       if (!clone) continue;
       const e = clone.equipment || {};
       for (const slot of ['primary', 'sidearm']) if (e[slot]) wh.weapons[e[slot]] = (wh.weapons[e[slot]] || 0) + 1;
       if (e.armor) wh.armor[e.armor] = (wh.armor[e.armor] || 0) + 1;
+      // 撤离时未消耗的弹药与物品必须回到共享仓库，否则自动补给只在对局内生效。
+      for (const [name, n] of Object.entries(u.ammo || {})) {
+        if (n > 0) wh.ammo[name] = (wh.ammo[name] || 0) + n;
+      }
+      for (const [name, n] of Object.entries(u.items || {})) {
+        if (n > 0) wh.items[name] = (wh.items[name] || 0) + n;
+      }
     }
     this.save();
   }
@@ -461,9 +470,7 @@ export class Campaign {
         c.status = 'ready';
         c.recoveryMissions = 0;
       }
-      if (u.ammo) c.equipment.ammo = { ...u.ammo };
-      if (u.items) c.equipment.items = { ...u.items };
-      // 带回的装备保持不变
+      // 剩余弹药/物品由 returnMissionKits 回收到共享仓库，克隆体保留部署模板。
     }
     result.deadNames = (result.deadRosterIds || []).map(id => this.getClone(id)?.name || id);
     for (const id of result.deadRosterIds || []) {

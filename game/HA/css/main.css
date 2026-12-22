@@ -8,7 +8,7 @@
 }
 @font-face {
   font-family: 'HA Noto';
-  src: url('../assets/fonts/NotoSansSC-subset.woff2?v=3') format('woff2');
+  src: url('../assets/fonts/NotoSansSC-subset.woff2?v=4') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -35,7 +35,12 @@
   --cursor-crosshair: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Ccircle cx='13' cy='13' r='7' fill='none' stroke='%23ffc46a' stroke-width='1.2'/%3E%3Cpath d='M13 1v7M13 18v7M1 13h7M18 13h7' stroke='%237fe3ff' stroke-width='1.2'/%3E%3Ccircle cx='13' cy='13' r='1' fill='%23ffc46a'/%3E%3C/svg%3E") 13 13, crosshair;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--mono); cursor: var(--cursor-default); }
+html, body {
+  width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--mono);
+  cursor: var(--cursor-default);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+input, textarea { user-select: text; -webkit-user-select: text; }
 #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #05080c; cursor: var(--cursor-default); }
 #game-canvas.cursor-pointer { cursor: var(--cursor-pointer); }
 #game-canvas.cursor-crosshair { cursor: var(--cursor-crosshair); }
@@ -127,6 +132,8 @@ button.active { border-color: var(--cyan); color: var(--cyan); box-shadow: inset
 .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .row { display: flex; align-items: center; gap: 10px; }
 .row.between { justify-content: space-between; }
+.panel label.row > span { white-space: nowrap; }
+.panel label.row select { width: auto; min-width: 150px; flex: 0 0 auto; }
 .row.wrap { flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .spacer { flex: 1; }

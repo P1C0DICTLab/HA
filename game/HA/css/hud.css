@@ -138,6 +138,15 @@
 .minimap-wrap .mm-label { display: flex; justify-content: space-between; font-size: 9px; color: var(--muted); padding: 3px 2px 0; }
 
 .hud-hint { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-size: 9px; color: var(--muted); letter-spacing: 1px; background: rgba(8,14,20,.6); padding: 3px 10px; white-space: nowrap; }
+.hud-next {
+  position: absolute; left: 50%; top: 74px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; padding: 7px 16px;
+  background: rgba(20, 15, 6, .88); border: 1px solid rgba(255, 196, 106, .6);
+  color: var(--amber); font-size: 12px; letter-spacing: 1px; white-space: nowrap;
+  box-shadow: 0 0 24px rgba(255, 196, 106, .16);
+}
+.hud-next .hn-arrow { display: inline-block; color: var(--amber); font-size: 13px; transform-origin: 50% 50%; }
+.hud-next .hn-dist { color: var(--text); font-size: 10px; opacity: .8; }
 .hud-loot { position: absolute; left: 10px; bottom: 10px; background: rgba(8, 14, 20, .8); border: 1px solid var(--line); padding: 7px 10px; font-size: 10px; color: var(--muted); line-height: 1.7; max-width: 230px; }
 .hud-loot b { color: var(--amber); font-weight: normal; }
 

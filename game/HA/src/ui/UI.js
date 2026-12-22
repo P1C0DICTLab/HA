@@ -1207,8 +1207,14 @@ export class UI {
                   <option value="low" ${s.quality === 'low' ? 'selected' : ''}>低</option>
                 </select>
               </label>
+              <label class="row between" style="padding:8px 0"><span>渲染分辨率</span>
+                <select id="set-resolution">
+                  <option value="1080p" ${!s.renderResolution || s.renderResolution === '1080p' ? 'selected' : ''}>1080p（默认）</option>
+                  <option value="720p" ${s.renderResolution === '720p' ? 'selected' : ''}>720p</option>
+                </select>
+              </label>
               <div class="sep"></div>
-              <div class="small muted" style="line-height:1.8">视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（仅狙击武器）<br>沙暴会降低能见度与命中率。</div>
+              <div class="small muted" style="line-height:1.8">画面使用离屏固定分辨率渲染，再按窗口等比缩放；不同屏幕尺寸下可视范围与构图一致。<br>视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（仅狙击武器）<br>沙暴会降低能见度与命中率。</div>
             </div>
             <div class="panel">
               <div class="panel-title">音频</div>
@@ -1223,8 +1229,8 @@ export class UI {
                 左键永久点选 / 框选 · Shift 追加 · 右键执行当前指令或攻击<br>
                 M 移动 · N 急行军 · L 强制令；底部显示当前右键指令<br>
                 Q 全选 · F1 视野锥 · V 接管 · F/J 拆分 / 合并<br>
-                中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转<br>
-                B 切换 2.5D / 3D（3D 仅观察） · P 暂停 · F3 调试<br>
+                中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转 · Space 缩小 / Shift 放大<br>
+                B 切换 2.5D / 3D（3D 仅观察） · P 暂停 · F3 调试 · F4 反馈<br>
                 , 减速 · . 加速 · / 恢复 ×1<br>
                 投掷、装填、医疗、换武器、找掩体、躲避炮火与目标选择由 AI 自主决策。
               </div>
@@ -1255,6 +1261,7 @@ export class UI {
         s.showBarks = root.querySelector('#set-barks').checked;
         s.showVision = root.querySelector('#set-vision').checked;
         s.quality = root.querySelector('#set-quality')?.value || 'auto';
+        s.renderResolution = root.querySelector('#set-resolution')?.value || '1080p';
         s.audio = {
           master: Number(root.querySelector('#set-vol-master')?.value ?? 0.7),
           sfx: Number(root.querySelector('#set-vol-sfx')?.value ?? 0.8),
@@ -1265,11 +1272,13 @@ export class UI {
         this.app.audio?.setVolumes(s.audio);
         this.app.refreshKeybinds();
         if (this.app.view) this.app.view.showVision = s.showVision;
+        if (this.app.view) this.app.view.setRenderResolution(s.renderResolution);
         if (applyQuality) this.app.applyQualityPreference();
       };
       root.querySelector('#set-barks').onchange = () => save();
       root.querySelector('#set-vision').onchange = () => save();
       root.querySelector('#set-quality').onchange = () => save(true);
+      root.querySelector('#set-resolution').onchange = () => save();
       for (const id of ['set-vol-master', 'set-vol-sfx', 'set-vol-music']) {
         const el = root.querySelector('#' + id);
         if (el) el.oninput = () => save();

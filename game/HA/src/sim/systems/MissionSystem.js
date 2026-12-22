@@ -3,6 +3,64 @@ import { awardXP } from '../Damage.js';
 import { spawnEnemy } from '../EntityFactory.js';
 import { completeObjective } from '../../campaign/MissionBuilder.js';
 
+/** 判定圈是带高度的圆柱：水平在半径内，且垂直处于圈内地形高度范围。 */
+export function zoneContains(zoneEntity, tr) {
+  if (!zoneEntity || !tr) return false;
+  const z = zoneEntity.get('zone');
+  const zt = zoneEntity.get('transform');
+  if (!z || !zt) return false;
+  if (dist2(tr.x, tr.z, zt.x, zt.z) > z.radius) return false;
+  const base = z.baseY ?? zt.y;
+  const range = z.verticalRange ?? 12;
+  return tr.y >= base - 2 && tr.y <= base + range;
+}
+
+/** 当前最应该立刻处理的目标，供 HUD 指引与地图信标使用。 */
+export function nextObjectiveTarget(world, s) {
+  if (!s || s.status !== 'active') return null;
+  const players = world.queryTeam('player');
+  const centroid = players.length
+    ? {
+        x: players.reduce((a, e) => a + (e.get('transform')?.x || 0), 0) / players.length,
+        z: players.reduce((a, e) => a + (e.get('transform')?.z || 0), 0) / players.length
+      }
+    : { x: 0, z: 0 };
+  const obj = (s.objectives || []).find(o => !o.done);
+  if (!obj) {
+    if (!s.extractionUnlocked) return null;
+    const zone = world.get(s.extractionZoneId);
+    const t = zone?.get('transform');
+    return t ? { x: t.x, z: t.z, label: '撤离', kind: 'extraction' } : null;
+  }
+  if (obj.zoneId) {
+    const zone = world.get(obj.zoneId);
+    const t = zone?.get('transform');
+    if (t) return { x: t.x, z: t.z, label: obj.label, kind: obj.type, objective: obj };
+  }
+  if (obj.type === 'eliminate') {
+    let target = obj.targetEntityId ? world.get(obj.targetEntityId) : null;
+    if (!target || !target.alive) {
+      target = world.aliveEnemies().find(e => e.get('unit')?.type === obj.target) || null;
+    }
+    const t = target?.get('transform');
+    if (t) return { x: t.x, z: t.z, label: obj.label, kind: 'eliminate', objective: obj };
+  }
+  if (obj.type === 'loot') {
+    let best = null, bestD = Infinity;
+    for (const id of s.crates || []) {
+      const crate = world.get(id);
+      const loot = crate?.get('loot');
+      const t = crate?.get('transform');
+      if (!loot || loot.picked || !t) continue;
+      const d = dist2(t.x, t.z, centroid.x, centroid.z);
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    if (best) return { x: best.x, z: best.z, label: obj.label, kind: 'loot', objective: obj };
+  }
+  if (obj.type === 'survive') return { x: centroid.x, z: centroid.z, label: obj.label, kind: 'survive', objective: obj };
+  return null;
+}
+
 export function missionUpdate(world, dt) {
   const s = world.session;
   if (!s || s.status !== 'active') return;
@@ -49,7 +107,7 @@ function updateObjectives(world, s, dt) {
         const h = e.get('health');
         if (h?.downed) continue;
         const t = e.get('transform');
-        if (t && dist2(t.x, t.z, zone.get('transform').x, zone.get('transform').z) <= z.radius) inside++;
+        if (zoneContains(zone, t)) inside++;
       }
       if (inside > 0) {
         obj.progress = 1;
@@ -68,7 +126,7 @@ function updateObjectives(world, s, dt) {
         const t = e.get('transform');
         const team = e.get('team');
         if (!t || !team || team.squadId === 'zone' || team.squadId === 'loot') continue;
-        if (dist2(t.x, t.z, zone.get('transform').x, zone.get('transform').z) > z.radius) continue;
+        if (!zoneContains(zone, t)) continue;
         if (team.faction === 'player') players++;
         else if (team.faction !== 'neutral') enemies++;
       }
@@ -160,7 +218,7 @@ function updateExtraction(world, s, dt) {
       const t = e.get('transform');
       if (!t) continue;
       const timerKey = key === 'main' ? e.id : `${key}:${e.id}`;
-      if (dist2(t.x, t.z, zt.x, zt.z) > z.radius) {
+      if (!zoneContains(zone, t)) {
         s.extractionTimers.set(timerKey, 0);
         continue;
       }

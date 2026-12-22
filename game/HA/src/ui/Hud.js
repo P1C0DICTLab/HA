@@ -2,6 +2,7 @@ import { Minimap } from './Minimap.js';
 import { activeWeapon, bodyProfile } from '../sim/components/index.js';
 import { ammoState } from '../sim/ai/MemberAI.js';
 import { weaponAmmoSummary } from '../sim/systems/CombatSystem.js';
+import { nextObjectiveTarget } from '../sim/systems/MissionSystem.js';
 import { keyLabel } from '../app/Keybinds.js';
 
 const PART_ORDER = ['head', 'chest', 'abdomen', 'handL', 'handR', 'legL', 'legR', 'wingL', 'wingR'];
@@ -71,9 +72,12 @@ export class Hud {
       </div>
       <div class="unit-panel" id="unit-panel"></div>
       <div class="hud-loot" id="hud-loot"></div>
+      <div class="hud-next" id="hud-next"></div>
       <div class="mode-bar" id="mode-bar">
         <span class="mode-label">右键指令</span>
-        <span class="mode-current" id="mode-current">移动 <b>${keyLabel(binds.modeMove || 'm')}</b></span>
+        <button data-mode="move">移动 <b>${keyLabel(binds.modeMove || 'm')}</b></button>
+        <button data-mode="march">急行军 <b>${keyLabel(binds.modeMarch || 'n')}</b></button>
+        <button data-mode="force">强制令 <b>${keyLabel(binds.modeForce || 'l')}</b></button>
         <span class="mode-status" id="mode-status">低成本路线</span>
         <span class="speed-readout" id="speed-readout">速度 ×1 <small>, . /</small></span>
       </div>
@@ -149,8 +153,11 @@ export class Hud {
     const binds = this.app.keybinds || {};
     const keys = { move: binds.modeMove, march: binds.modeMarch, force: binds.modeForce };
     const names = { move: '移动', march: '急行军', force: '强制令' };
-    const current = this.root.querySelector('#mode-current');
-    if (current) current.innerHTML = `${names[mode] || '移动'} <b>${keyLabel(keys[mode] || mode[0])}</b>`;
+    this.root.querySelectorAll('[data-mode]').forEach(btn => {
+      const m = btn.dataset.mode;
+      btn.classList.toggle('active', m === mode);
+      btn.innerHTML = `${names[m] || m} <b>${keyLabel(keys[m] || m[0])}</b>`;
+    });
     const status = this.root.querySelector('#mode-status');
     if (status) {
       status.textContent = {
@@ -201,6 +208,7 @@ export class Hud {
       this.updateUnitPanel();
       this.updateLoot();
       this.updateMissionOverview();
+      this.updateNextObjective();
       this.refreshModes();
       this.refreshSpeed();
       this.minimap.render(true);
@@ -408,7 +416,7 @@ export class Hud {
       <div class="stat-line"><span>环境</span><b>氧 ${Math.round(env.oxygen * 100)}% · 沙暴 ${Math.round((env.sandstorm || 0) * 100)}%</b></div>
       <div class="sep"></div>
       <div class="tiny muted" style="line-height:1.8">
-        左键永久点选 / 框选；右键执行当前指令或攻击敌人。<br>
+        左键永久点选 / 框选；右键执行当前指令或攻击敌人。Space 缩小地图，Shift 放大地图。<br>
         M 移动 / N 急行军 / L 强制令，底部显示当前右键指令。<br>
         选择单位后可查看部位损伤与医疗物品。<br>
         任务目标完成后，把单位移动到撤离点并停留数秒。
@@ -559,6 +567,35 @@ export class Hud {
     });
   }
 
+  updateNextObjective() {
+    const el = this.root.querySelector('#hud-next');
+    if (!el) return;
+    const target = nextObjectiveTarget(this.world, this.session);
+    const players = this.world.queryTeam('player');
+    if (!target || !players.length) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const cx = players.reduce((a, e) => a + (e.get('transform')?.x || 0), 0) / players.length;
+    const cz = players.reduce((a, e) => a + (e.get('transform')?.z || 0), 0) / players.length;
+    const dx = target.x - cx, dz = target.z - cz;
+    const dist = Math.hypot(dx, dz);
+    let forward, right;
+    if (this.app.view?.mode === 'direct' && this.app.directUnit) {
+      const yaw = this.app.directUnit.get('transform')?.yaw || 0;
+      forward = { x: Math.sin(yaw), z: Math.cos(yaw) };
+      right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+    } else if (this.app.view?.mode === '3d') {
+      forward = this.app.view.orbit.getForward();
+      right = this.app.view.orbit.getRight();
+    } else {
+      forward = this.app.view?.rts?.forward() || { x: 0, z: -1 };
+      right = this.app.view?.rts?.right() || { x: 1, z: 0 };
+    }
+    const angle = Math.atan2(dx * right.x + dz * right.z, dx * forward.x + dz * forward.z);
+    el.innerHTML = `<span class="hn-arrow" style="transform:rotate(${angle}rad)">▲</span>
+      <span class="hn-text">下一步 · ${escAttr(target.label)}</span>
+      <span class="hn-dist">${Math.round(dist)}m</span>`;
+  }
+
   updateMissionOverview() {
     const body = this.root.querySelector('#mission-overview-body');
     if (!body) return;
@@ -596,7 +633,7 @@ export class Hud {
       <div class="tiny muted" style="margin-bottom:4px">目标进度</div>
       ${rows || '<div class="tiny muted">无目标</div>'}
       <div class="mo-sep"></div>
-      <div class="tiny muted">左键框选 · 右键指令 · Q 全选 · F1 视野 · V 接管 · B 视角 · , . / 调速</div>`;
+      <div class="tiny muted">左键框选 · 右键指令 · Space 缩小 / Shift 放大 · F4 反馈 · Q 全选 · F1 视野 · V 接管 · B 视角</div>`;
   }
 
   destroy() {
