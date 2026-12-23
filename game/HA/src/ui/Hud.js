@@ -77,15 +77,15 @@ export class Hud {
         <span class="mode-label">右键指令</span>
         <button data-mode="move">移动 <b>${keyLabel(binds.modeMove || 'm')}</b></button>
         <button data-mode="march">急行军 <b>${keyLabel(binds.modeMarch || 'n')}</b></button>
-        <button data-mode="force">强制令 <b>${keyLabel(binds.modeForce || 'l')}</b></button>
+        <button data-mode="force">强制令 <b>${keyLabel(binds.modeForce || 'b')}</b></button>
         <span class="mode-status" id="mode-status">低成本路线</span>
         <span class="speed-readout" id="speed-readout">速度 ×1 <small>, . /</small></span>
       </div>
       <div class="command-bar">
         <div class="group">
           <button data-cmd="pause">暂停 <b>${keyLabel(binds.pause || 'p')}</b></button>
-          <button data-cmd="view">视角 <b>${keyLabel(binds.view || 'b')}</b></button>
-          <button data-cmd="direct">接管 <b>${keyLabel(binds.direct || 'v')}</b></button>
+          <button data-cmd="view">视角 <b>${keyLabel(binds.view || 'v')}</b></button>
+          <button data-cmd="direct">接管 <b>${keyLabel(binds.direct || 'c')}</b></button>
           <button data-cmd="stop">停止 <b>${keyLabel(binds.stop || 'delete')}</b></button>
         </div>
       </div>
@@ -93,7 +93,7 @@ export class Hud {
         <img id="minimap" alt="战术地图" draggable="false">
         <div class="mm-label"><span>战术地图</span><span id="mm-count"></span></div>
       </div>
-      <div class="hud-hint" id="hud-hint">左键框选 · 右键按当前指令行动 · M/N/L 切换 · Q 全选 · F1 视野 · V 接管</div>
+      <div class="hud-hint" id="hud-hint">左键框选 · 右键按当前指令行动 · ${keyLabel(binds.modeMove || 'm')}/${keyLabel(binds.modeMarch || 'n')}/${keyLabel(binds.modeForce || 'b')} 切换 · ${keyLabel(binds.selectAll || 'q')} 全选 · ${keyLabel(binds.vision || 'f1')} 视野 · ${keyLabel(binds.direct || 'c')} 接管</div>
     `;
   }
 
@@ -166,12 +166,25 @@ export class Hud {
         force: '不计代价前进'
       }[mode] || '低成本路线';
     }
+    this.refreshKeyLabels();
+  }
+
+  refreshKeyLabels() {
+    const binds = this.app.keybinds || {};
+    this.root.querySelectorAll('[data-cmd]').forEach(btn => {
+      const b = btn.querySelector('b');
+      const key = binds[btn.dataset.cmd];
+      if (b && key) b.textContent = keyLabel(key);
+    });
   }
 
   refreshSpeed() {
     const speed = this.app.loop?.timeScale || 1;
     const el = this.root.querySelector('#speed-readout');
-    if (el) el.innerHTML = `速度 ×${speed} <small>, . /</small>`;
+    if (el) {
+      const b = this.app.keybinds || {};
+      el.innerHTML = `速度 ×${speed} <small>${keyLabel(b.speedDown || ',')} ${keyLabel(b.speedUp || '.')} ${keyLabel(b.speedReset || '/')}</small>`;
+    }
   }
 
   refreshUnitPanel() { this._panelDirty = true; }
@@ -334,7 +347,7 @@ export class Hud {
           return `<div class="row between small"><span>${e.get('team').name} <span class="muted">${ROLE_TEXT[e.get('unit').def.role] || ''}</span></span><span class="${st.cls}">${st.text} ${(hp * 100).toFixed(0)}%</span></div>`;
         }).join('')}</div>
         <div class="sep"></div>
-        <div class="tiny muted">左键框选 · 右键按当前指令行动 · M/N/L 切换</div>`;
+        <div class="tiny muted">左键框选 · 右键按当前指令行动 · ${['modeMove', 'modeMarch', 'modeForce'].map(a => keyLabel(this.app.keybinds?.[a] || 'm')).join('/')} 切换</div>`;
       return;
     }
     const e = sel[0];
@@ -420,8 +433,8 @@ export class Hud {
       <div class="stat-line"><span>环境</span><b>氧 ${Math.round(env.oxygen * 100)}% · 沙暴 ${Math.round((env.sandstorm || 0) * 100)}%</b></div>
       <div class="sep"></div>
       <div class="tiny muted" style="line-height:1.8">
-        左键永久点选 / 框选；右键执行当前指令或攻击敌人。Space 缩小地图，Shift 放大地图。<br>
-        M 移动 / N 急行军 / L 强制令，底部显示当前右键指令。<br>
+        左键永久点选 / 框选；右键执行当前指令或攻击敌人。${keyLabel(this.app.keybinds?.zoomOut || 'space')} 缩小地图，${keyLabel(this.app.keybinds?.zoomIn || 'shift')} 放大地图。<br>
+        ${keyLabel(this.app.keybinds?.modeMove || 'm')} 移动 / ${keyLabel(this.app.keybinds?.modeMarch || 'n')} 急行军 / ${keyLabel(this.app.keybinds?.modeForce || 'b')} 强制令，底部显示当前右键指令。<br>
         选择单位后可查看部位损伤与医疗物品。<br>
         任务目标完成后，把单位移动到撤离点并停留数秒。
       </div>`;
@@ -640,7 +653,7 @@ export class Hud {
       <div class="tiny muted" style="margin-bottom:4px">目标进度</div>
       ${rows || '<div class="tiny muted">无目标</div>'}
       <div class="mo-sep"></div>
-      <div class="tiny muted">左键框选 · 右键指令 · Space 缩小 / Shift 放大 · F4 反馈 · Q 全选 · F1 视野 · V 接管 · B 视角</div>`;
+      <div class="tiny muted">左键框选 · 右键指令 · ${keyLabel(this.app.keybinds?.zoomOut || 'space')} 缩小 / ${keyLabel(this.app.keybinds?.zoomIn || 'shift')} 放大 · ${keyLabel(this.app.keybinds?.feedback || 'f4')} 反馈 · ${keyLabel(this.app.keybinds?.selectAll || 'q')} 全选 · ${keyLabel(this.app.keybinds?.vision || 'f1')} 视野 · ${keyLabel(this.app.keybinds?.direct || 'c')} 接管 · ${keyLabel(this.app.keybinds?.view || 'v')} 视角</div>`;
   }
 
   destroy() {
