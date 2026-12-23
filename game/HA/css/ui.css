@@ -14,15 +14,48 @@
 .empty-note { color: var(--muted); font-size: 12px; padding: 18px 4px; }
 
 /* settings / keybindings / save */
-.settings-grid { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); gap: 16px; align-items: start; }
-.keybind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
-.keybind-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(120,190,220,.12); font-size: 11px; color: var(--muted); }
-.keybind-row button { min-width: 74px; }
+.settings-screen .settings-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.keybind-panel { margin-top: 16px; }
+.settings-help-panel { margin-top: 16px; }
+.keybind-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.keybind-head-title { display: flex; flex-direction: column; gap: 4px; }
+.keybind-head-title .panel-title { margin-bottom: 0; }
+.keybind-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.kb-search { min-width: 200px; padding: 7px 10px; background: rgba(6,14,20,.85); border: 1px solid var(--line); color: var(--text); font-family: var(--mono); font-size: 11px; }
+.kb-search:focus { outline: none; border-color: var(--line-strong); }
+.keybind-groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.kb-card { border: 1px solid rgba(120,190,220,.2); background: rgba(9,18,26,.55); padding: 10px 12px; clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); }
+.kb-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; letter-spacing: 1px; color: var(--cyan); }
+.kb-count { font-size: 10px; color: var(--muted); border: 1px solid var(--line); padding: 1px 6px; }
+.kb-card-desc { margin: 4px 0 8px; line-height: 1.5; }
+.kb-rows { display: flex; flex-direction: column; }
+.kb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(120,190,220,.1); font-size: 11px; color: var(--muted); }
+.kb-row:last-child { border-bottom: none; }
+.kb-row.fixed { opacity: .62; }
+.kb-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.kb-alt { color: var(--cyan2); font-size: 10px; }
+.kb-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.kb-key { min-width: 62px; padding: 4px 8px !important; font-size: 11px !important; }
+.kb-key.capturing { border-color: var(--amber) !important; color: var(--amber) !important; }
+.kb-key.fixed, .kb-key:disabled { color: var(--muted); border-color: rgba(120,190,220,.18); cursor: default; }
+.kb-reset { background: transparent; border: 1px solid transparent; color: var(--cyan2); padding: 2px 5px; font-size: 12px; line-height: 1; }
+.kb-reset:disabled { opacity: .22; color: var(--muted); cursor: default; }
+.kb-reset:not(:disabled):hover { color: var(--cyan); border-color: var(--line); }
+.kb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 6px var(--amber); display: inline-block; }
+.kb-fixed { font-size: 9px; letter-spacing: 1px; color: var(--muted); border: 1px solid rgba(120,190,220,.2); padding: 1px 4px; }
+.kb-badge { font-size: 10px; color: var(--text); border: 1px solid var(--line); padding: 2px 7px; }
+.kb-mouse-card { grid-column: 1 / -1; }
+.kb-mouse-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
 label.btn { font-family: var(--mono); font-size: 12px; letter-spacing: 1px; background: linear-gradient(180deg, rgba(30,48,62,.85), rgba(12,20,28,.9)); color: var(--text); border: 1px solid var(--line); padding: 9px 16px; clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); }
 label.btn:hover { border-color: var(--line-strong); color: var(--cyan); }
+@media (max-width: 1200px) {
+  .keybind-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
-  .settings-grid { grid-template-columns: 1fr; }
-  .keybind-grid { grid-template-columns: 1fr; }
+  .settings-screen .settings-top { grid-template-columns: 1fr; }
+  .keybind-groups { grid-template-columns: 1fr; }
+  .kb-mouse-grid { grid-template-columns: 1fr; }
+  .keybind-head { align-items: flex-start; }
   .deploy-layout { grid-template-columns: 1fr !important; }
   .aa-grid { grid-template-columns: 1fr !important; }
 }

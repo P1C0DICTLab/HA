@@ -11,7 +11,7 @@ import { baseAccuracyFor } from '../src/sim/systems/CombatSystem.js';
 import { normalizeUnitType } from '../src/campaign/MissionBuilder.js';
 import { World } from '../src/core/World.js';
 import { exportSaveZip, importSaveZip } from '../src/campaign/SaveZip.js';
-import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS } from '../src/app/Keybinds.js';
+import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS, KEYBIND_ORDER, MOUSE_BINDINGS, bindConflict } from '../src/app/Keybinds.js';
 import { AudioManager } from '../src/audio/AudioManager.js';
 import { Campaign } from '../src/campaign/Campaign.js';
 import { zoneContains, nextObjectiveTarget, extractionAvailable } from '../src/sim/systems/MissionSystem.js';
@@ -25,13 +25,12 @@ const economy = read('economy.json');
 const missions = read('missions.json');
 const medical = read('medical.json');
 const audioManifest = read('audio/manifest.json');
-const menuSequence = read('audio/menu-theme.json');
-const missionSequence = read('audio/mission-ambient.json');
-assert.equal(audioManifest.midi.menu, 'menu-theme.json');
-assert.equal(audioManifest.midi.mission, 'mission-ambient.json');
-for (const seq of [menuSequence, missionSequence]) {
-  assert.ok(seq.bpm > 0 && seq.notes.length > 0, '音频序列为空');
-  for (const n of seq.notes) assert.ok(n.freq > 0 && n.dur > 0, '音频序列音符参数无效');
+// 音乐 MIDI 占位序列（menu / mission）已移除，后续由真实音乐文件补全；只校验仍然保留的音效序列。
+assert.equal(audioManifest.midi['ui-click'], 'ui-click.json');
+for (const name of Object.keys(audioManifest.midi)) {
+  const seq = read('audio/' + audioManifest.midi[name]);
+  assert.ok(seq.bpm > 0 && seq.notes.length > 0, `音频序列 ${name} 为空`);
+  for (const n of seq.notes) assert.ok(n.freq > 0 && n.dur > 0, `音频序列 ${name} 音符参数无效`);
 }
 
 for (const [name, w] of Object.entries(weapons)) {
@@ -131,11 +130,21 @@ assert.equal(keybindsFor({ keybinds: { pause: 'k' } }).pause, 'k');
 assert.equal(keybindsFor(null).view, DEFAULT_KEYBINDS.view);
 assert.equal(DEFAULT_KEYBINDS.modeMove, 'm');
 assert.equal(DEFAULT_KEYBINDS.modeMarch, 'n');
-assert.equal(DEFAULT_KEYBINDS.modeForce, 'l');
-assert.equal(DEFAULT_KEYBINDS.selectAll, undefined);
+assert.equal(DEFAULT_KEYBINDS.modeForce, 'b');
+assert.equal(DEFAULT_KEYBINDS.selectAll, 'q');
+assert.equal(DEFAULT_KEYBINDS.split, ';');
+assert.equal(DEFAULT_KEYBINDS.merge, "'");
+assert.equal(DEFAULT_KEYBINDS.direct, 'c');
+assert.equal(DEFAULT_KEYBINDS.view, 'v');
+assert.equal(KEYBIND_ORDER.length, 45);
+assert.equal(MOUSE_BINDINGS.length, 7);
 assert.equal(normalizeKey(' '), 'space');
 assert.equal(normalizeKey(','), ',');
 assert.equal(keyLabel('delete'), 'Del');
+// 冲突检测区分作用域：镜头与接管可共用 W；同作用域重复与保留键会被拒绝。
+assert.equal(bindConflict(keybindsFor({}), 'directForward', 'w'), null);
+assert.equal(bindConflict(keybindsFor({}), 'pause', 'q').action, 'selectAll');
+assert.equal(bindConflict(keybindsFor({}), 'pause', 'f1').kind, 'reserved');
 
 // 首次进入新战役时，没有存档就不应触发“清除进度”确认。
 const memory = new Map();
@@ -337,10 +346,11 @@ memberAI(forceWorld, forceEntity, 0.1);
 assert.ok(forceAi.moveTarget, '普通移动命令下没有弹药也必须继续移动');
 assert.equal(forceAi.moveTarget.x, 80);
 
-// F/J 是固定小队操作键，不能被自定义键位覆盖；X 观察键存在。
-const fixedBinds = keybindsFor({ keybinds: { split: 'z', merge: 'y' } });
-assert.equal(fixedBinds.split, 'f');
-assert.equal(fixedBinds.merge, 'j');
-assert.equal(fixedBinds.look, 'x');
+// 拆分 / 合并现在可自定义；固定系统键仍不可被存档中的自定义值覆盖。
+const customBinds = keybindsFor({ keybinds: { split: 'z', merge: 'y', devConsole: 'x' } });
+assert.equal(customBinds.split, 'z');
+assert.equal(customBinds.merge, 'y');
+assert.equal(customBinds.devConsole, '`');
+assert.equal(customBinds.look, 'x');
 
 console.log('ALL_TESTS_OK');

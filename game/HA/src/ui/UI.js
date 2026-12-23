@@ -1,6 +1,6 @@
 import { MapGenerator } from '../map/MapGenerator.js';
 import { clamp } from '../core/math.js';
-import { KEYBIND_LABELS, KEYBIND_ORDER, keybindsFor, keyLabel, normalizeKey } from '../app/Keybinds.js';
+import { KEYBIND_DEFS, KEYBIND_GROUPS, KEYBIND_ORDER, DEFAULT_KEYBINDS, MOUSE_BINDINGS, keybindsFor, keyLabel, normalizeKey, isModifiedKey, bindConflict } from '../app/Keybinds.js';
 import { exportSaveZip, importSaveZip } from '../campaign/SaveZip.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,6 +9,47 @@ const fmtTime = (s) => {
   const m = Math.floor(s / 60), ss = Math.floor(s % 60);
   return `${m}:${String(ss).padStart(2, '0')}`;
 };
+
+function keybindGroupsHtml(binds, settings) {
+  const cards = KEYBIND_GROUPS.map(group => {
+    const ids = KEYBIND_ORDER.filter(id => KEYBIND_DEFS[id].group === group.id);
+    if (!ids.length) return '';
+    const rows = ids.map(id => {
+      const def = KEYBIND_DEFS[id];
+      const fixed = !!def.fixed;
+      const modified = isModifiedKey(id, settings);
+      const alt = (def.altKeys || []).map(keyLabel).join(' / ');
+      const search = [def.label, keyLabel(binds[id]), alt, group.title].join(' ').toLowerCase();
+      return `<div class="kb-row${modified ? ' modified' : ''}${fixed ? ' fixed' : ''}" data-search="${esc(search)}">
+        <span class="kb-name">${modified ? '<i class="kb-dot" title="已修改"></i>' : ''}${esc(def.label)}${alt ? ` <span class="kb-alt">${esc(alt)}</span>` : ''}</span>
+        <span class="kb-actions">
+          <button class="small-btn kb-key${fixed ? ' fixed' : ''}" data-bind="${id}"${fixed ? ' disabled' : ''}>${esc(keyLabel(binds[id]))}</button>
+          ${fixed ? '<span class="kb-fixed">固定</span>' : `<button class="kb-reset" data-reset="${id}" title="恢复默认"${modified ? '' : ' disabled'}>↺</button>`}
+        </span>
+      </div>`;
+    }).join('');
+    return `<div class="kb-card" data-group="${group.id}">
+      <div class="kb-card-head"><span>${esc(group.title)}</span><span class="kb-count">${ids.length}</span></div>
+      <div class="kb-card-desc tiny muted">${esc(group.desc)}</div>
+      <div class="kb-rows">${rows}</div>
+    </div>`;
+  }).join('');
+
+  const mouseRows = MOUSE_BINDINGS.map(m => {
+    const search = [m.label, m.binding, '鼠标'].join(' ').toLowerCase();
+    return `<div class="kb-row kb-mouse-row" data-search="${esc(search)}">
+      <span class="kb-name">${esc(m.label)}</span>
+      <span class="kb-actions"><span class="kb-badge">${esc(m.binding)}</span><span class="kb-fixed">固定</span></span>
+    </div>`;
+  }).join('');
+  const mouseCard = `<div class="kb-card kb-mouse-card" data-group="mouse">
+    <div class="kb-card-head"><span>鼠标</span><span class="kb-count">${MOUSE_BINDINGS.length}</span></div>
+    <div class="kb-card-desc tiny muted">鼠标操作固定绑定，不可修改</div>
+    <div class="kb-mouse-grid">${mouseRows}</div>
+  </div>`;
+
+  return cards + mouseCard;
+}
 
 export class UI {
   constructor(app) {
@@ -26,6 +67,7 @@ export class UI {
   }
 
   clear() {
+    if (this._screenCleanup) { this._screenCleanup(); this._screenCleanup = null; }
     this.root.innerHTML = '';
     this.current = null;
     this.closeModal();
@@ -99,6 +141,7 @@ export class UI {
   }
 
   showTutorial() {
+    const kb = keybindsFor(this.campaign.state.settings);
     const sections = [
       {
         title: '01 · 部署与套装',
@@ -114,28 +157,28 @@ export class UI {
       },
       {
         title: '03 · 指挥与接管',
-        text: '左键永久用于点选/框选，右键按当前指令行动。M 移动、N 急行军、L 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。Q 全选，V 接管单个单位，F/J 拆分或合并小队。',
+        text: `左键永久用于点选/框选，右键按当前指令行动。${keyLabel(kb.modeMove)} 移动、${keyLabel(kb.modeMarch)} 急行军、${keyLabel(kb.modeForce)} 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。${keyLabel(kb.selectAll)} 全选，${keyLabel(kb.direct)} 接管单个单位，${keyLabel(kb.split)}/${keyLabel(kb.merge)} 拆分或合并小队。全部按键都可以在「设置 → 按键绑定」中查看和修改。`,
         img: null,
         alt: '指挥与接管示意图',
         html: `<div class="tutorial-diagram">
           <div class="td-box"><div class="td-title">RTS 指挥</div>
             <div class="td-row"><b>左键</b> 点选 / 框选</div>
-            <div class="td-row"><b>M</b> 移动 · 低成本路线</div>
-            <div class="td-row"><b>N</b> 急行军 · 最短路线</div>
-            <div class="td-row"><b>L</b> 强制令 · 不计代价</div>
+            <div class="td-row"><b>${keyLabel(kb.modeMove)}</b> 移动 · 低成本路线</div>
+            <div class="td-row"><b>${keyLabel(kb.modeMarch)}</b> 急行军 · 最短路线</div>
+            <div class="td-row"><b>${keyLabel(kb.modeForce)}</b> 强制令 · 不计代价</div>
             <div class="td-row"><b>右键</b> 执行当前指令 / 攻击</div>
-            <div class="td-row"><b>Q</b> 全选 · <b>V</b> 接管</div>
-            <div class="td-row"><b>F/J</b> 拆分 / 合并小队</div>
-            <div class="td-row"><b>, . /</b> 减速 / 加速 / 复位</div>
-            <div class="td-row"><b>F1</b> 视野锥 · <b>B</b> 视角</div>
+            <div class="td-row"><b>${keyLabel(kb.selectAll)}</b> 全选 · <b>${keyLabel(kb.direct)}</b> 接管</div>
+            <div class="td-row"><b>${keyLabel(kb.split)}/${keyLabel(kb.merge)}</b> 拆分 / 合并小队</div>
+            <div class="td-row"><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 减速 / 加速 / 复位</div>
+            <div class="td-row"><b>${keyLabel(kb.vision)}</b> 视野锥 · <b>${keyLabel(kb.view)}</b> 视角</div>
           </div>
           <div class="td-box"><div class="td-title">直接接管</div>
-            <div class="td-row"><b>WASD</b> 移动</div>
+            <div class="td-row"><b>${keyLabel(kb.directForward)}${keyLabel(kb.directLeft)}${keyLabel(kb.directBack)}${keyLabel(kb.directRight)}</b> 移动</div>
             <div class="td-row"><b>鼠标</b> 观察 / 左键射击</div>
             <div class="td-row"><b>右键</b> 瞄准</div>
-            <div class="td-row"><b>Shift</b> 冲刺</div>
-            <div class="td-row"><b>R</b> 装填 · <b>G</b> 投掷</div>
-            <div class="td-row"><b>V / E</b> 退出接管</div>
+            <div class="td-row"><b>${keyLabel(kb.stance)}</b> 切换姿态</div>
+            <div class="td-row"><b>${keyLabel(kb.reload)}</b> 装填 · <b>${keyLabel(kb.grenade)}</b> 投掷</div>
+            <div class="td-row"><b>${keyLabel(kb.direct)} / ${keyLabel(kb.cancel)}</b> 退出接管</div>
             <div class="td-row muted">接管单位仍受通讯链路限制</div>
           </div>
         </div>`
@@ -180,7 +223,7 @@ export class UI {
             点击任意教学图片可放大查看。
           </div>
           <div class="tutorial-quick">
-            <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>M/N/L</b> 指令类型</span><span><b>Q</b> 全选</span><span><b>F1</b> 视野锥</span><span><b>V</b> 接管</span><span><b>B</b> 视角</span><span><b>P</b> 暂停</span><span><b>, . /</b> 调速</span>
+            <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>${keyLabel(kb.modeMove)}/${keyLabel(kb.modeMarch)}/${keyLabel(kb.modeForce)}</b> 指令类型</span><span><b>${keyLabel(kb.selectAll)}</b> 全选</span><span><b>${keyLabel(kb.vision)}</b> 视野锥</span><span><b>${keyLabel(kb.direct)}</b> 接管</span><span><b>${keyLabel(kb.view)}</b> 视角</span><span><b>${keyLabel(kb.pause)}</b> 暂停</span><span><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 调速</span>
           </div>
         </div>
         <div class="tutorial-grid">
@@ -1194,78 +1237,87 @@ export class UI {
   }
 
   // ----------------------------------------------------------------- settings
-  showSettings() {
+  showSettings(opts = {}) {
     const s = this.campaign.state.settings || (this.campaign.state.settings = {});
     s.keybinds = s.keybinds || {};
-    const binds = keybindsFor(s);
-    const bindRows = KEYBIND_ORDER.map(action => `
-      <div class="keybind-row">
-        <span>${esc(KEYBIND_LABELS[action] || action)}</span>
-        <button class="small-btn" data-bind="${action}">${esc(keyLabel(binds[action]))}</button>
-      </div>`).join('');
+    const returnTo = opts.returnTo || null;
+    const back = () => {
+      if (returnTo === 'pause' && this.app.session) this.app.openPauseMenu();
+      else this.showMainMenu();
+    };
+    const b = keybindsFor(s);
+    const kbCount = KEYBIND_ORDER.length;
+    const mouseCount = MOUSE_BINDINGS.length;
     const html = `
-      <div class="screen"><div class="screen-inner">
+      <div class="screen"><div class="screen-inner settings-screen">
         <div class="screen-head"><h1>设置<small>SETTINGS</small></h1><div class="head-actions">${this.backButton()}</div></div>
-        <div class="settings-grid">
-          <div class="stack">
-            <div class="panel">
-              <div class="panel-title">显示</div>
-              <label class="row between" style="padding:8px 0"><span>显示语音气泡</span><input type="checkbox" id="set-barks" ${s.showBarks !== false ? 'checked' : ''}></label>
-              <label class="row between" style="padding:8px 0"><span>显示视野锥（调试）</span><input type="checkbox" id="set-vision" ${s.showVision ? 'checked' : ''}></label>
-              <label class="row between" style="padding:8px 0"><span>画质</span>
-                <select id="set-quality">
-                  <option value="auto" ${!s.quality || s.quality === 'auto' ? 'selected' : ''}>自动</option>
-                  <option value="high" ${s.quality === 'high' ? 'selected' : ''}>高</option>
-                  <option value="medium" ${s.quality === 'medium' ? 'selected' : ''}>中</option>
-                  <option value="low" ${s.quality === 'low' ? 'selected' : ''}>低</option>
-                </select>
-              </label>
-              <label class="row between" style="padding:8px 0"><span>渲染分辨率</span>
-                <select id="set-resolution">
-                  <option value="1080p" ${!s.renderResolution || s.renderResolution === '1080p' ? 'selected' : ''}>1080p（默认）</option>
-                  <option value="720p" ${s.renderResolution === '720p' ? 'selected' : ''}>720p</option>
-                </select>
-              </label>
-              <div class="sep"></div>
-              <div class="small muted" style="line-height:1.8">画面使用离屏固定分辨率渲染，再按窗口等比缩放；不同屏幕尺寸下可视范围与构图一致。<br>视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（仅狙击武器）<br>沙暴会降低能见度与命中率。</div>
-            </div>
-            <div class="panel">
-              <div class="panel-title">音频</div>
-              <label class="row between" style="padding:6px 0"><span>主音量</span><input type="range" min="0" max="1" step="0.05" id="set-vol-master" value="${s.audio?.master ?? 0.7}"></label>
-              <label class="row between" style="padding:6px 0"><span>音效</span><input type="range" min="0" max="1" step="0.05" id="set-vol-sfx" value="${s.audio?.sfx ?? 0.8}"></label>
-              <label class="row between" style="padding:6px 0"><span>音乐</span><input type="range" min="0" max="1" step="0.05" id="set-vol-music" value="${s.audio?.music ?? 0.5}"></label>
-              <div class="tiny muted" style="margin-top:4px">缺失音频会自动使用程序化音效与序列；替换 data/audio/ 下的空文件后优先播放真实音频。</div>
-            </div>
-            <div class="panel">
-              <div class="panel-title">操作提示</div>
-              <div class="small muted" style="line-height:1.9">
-                左键永久点选 / 框选 · Shift 追加 · 右键执行当前指令或攻击<br>
-                M 移动 · N 急行军 · L 强制令；底部显示当前右键指令<br>
-                Q 全选 · F1 视野锥 · V 接管 · F/J 拆分 / 合并<br>
-                中键拖拽 / WASD 平移 · 滚轮缩放 · [ / ] 旋转 · Space 缩小 / Shift 放大<br>
-                B 切换 2.5D / 3D（3D 仅观察） · P 暂停 · F3 调试 · F4 反馈<br>
-                , 减速 · . 加速 · / 恢复 ×1<br>
-                投掷、装填、医疗、换武器、找掩体、躲避炮火与目标选择由 AI 自主决策。
-              </div>
-              <div class="sep"></div>
-              <button class="danger" id="reset-campaign">清除战役存档</button>
-            </div>
-            <div class="panel">
-              <div class="panel-title">存档</div>
-              <div class="small muted" style="line-height:1.8">导出包含战役进度、兵营、装备与按键设置的 ZIP。导入会覆盖当前战役。</div>
-              <div class="row wrap" style="margin-top:10px">
-                <button class="primary" id="export-save">导出 ZIP 存档</button>
-                <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">导入 ZIP<input type="file" id="import-save" accept=".zip,application/zip,application/json" style="display:none"></label>
-              </div>
-              <div class="tiny muted" id="save-status" style="margin-top:8px"></div>
-            </div>
+        <div class="settings-top">
+          <div class="panel">
+            <div class="panel-title">显示</div>
+            <label class="row between" style="padding:8px 0"><span>显示语音气泡</span><input type="checkbox" id="set-barks" ${s.showBarks !== false ? 'checked' : ''}></label>
+            <label class="row between" style="padding:8px 0"><span>显示视野锥（调试）</span><input type="checkbox" id="set-vision" ${s.showVision ? 'checked' : ''}></label>
+            <label class="row between" style="padding:8px 0"><span>画质</span>
+              <select id="set-quality">
+                <option value="auto" ${!s.quality || s.quality === 'auto' ? 'selected' : ''}>自动</option>
+                <option value="high" ${s.quality === 'high' ? 'selected' : ''}>高</option>
+                <option value="medium" ${s.quality === 'medium' ? 'selected' : ''}>中</option>
+                <option value="low" ${s.quality === 'low' ? 'selected' : ''}>低</option>
+              </select>
+            </label>
+            <label class="row between" style="padding:8px 0"><span>渲染分辨率</span>
+              <select id="set-resolution">
+                <option value="1080p" ${!s.renderResolution || s.renderResolution === '1080p' ? 'selected' : ''}>1080p（默认）</option>
+                <option value="720p" ${s.renderResolution === '720p' ? 'selected' : ''}>720p</option>
+              </select>
+            </label>
+            <div class="sep"></div>
+            <div class="small muted" style="line-height:1.8">画面使用离屏固定分辨率渲染，再按窗口等比缩放；不同屏幕尺寸下可视范围与构图一致。<br>视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（仅狙击武器）<br>沙暴会降低能见度与命中率。</div>
           </div>
           <div class="panel">
-            <div class="panel-title">按键绑定</div>
-            <div class="keybind-grid">${bindRows}</div>
-            <div class="sep"></div>
-            <div class="tiny muted">点击右侧按键后按下新键。Esc 取消。~ 开发者控制台、F3 调试、F1 视野锥与 Q 全选为固定键，不可修改。<br>左键永久框选；M/N/L 为可修改的右键指令类型；速度固定为 , 减速 / . 加速 / / 复位 ×1。</div>
+            <div class="panel-title">音频</div>
+            <label class="row between" style="padding:6px 0"><span>主音量</span><input type="range" min="0" max="1" step="0.05" id="set-vol-master" value="${s.audio?.master ?? 0.7}"></label>
+            <label class="row between" style="padding:6px 0"><span>音效</span><input type="range" min="0" max="1" step="0.05" id="set-vol-sfx" value="${s.audio?.sfx ?? 0.8}"></label>
+            <label class="row between" style="padding:6px 0"><span>音乐</span><input type="range" min="0" max="1" step="0.05" id="set-vol-music" value="${s.audio?.music ?? 0.5}"></label>
+            <div class="tiny muted" style="margin-top:4px">缺失音频会自动使用程序化音效与序列；替换 data/audio/ 下的空文件后优先播放真实音频。</div>
           </div>
+          <div class="panel">
+            <div class="panel-title">存档</div>
+            <div class="small muted" style="line-height:1.8">导出包含战役进度、兵营、装备与按键设置的 ZIP。导入会覆盖当前战役。</div>
+            <div class="row wrap" style="margin-top:10px">
+              <button class="primary" id="export-save">导出 ZIP 存档</button>
+              <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">导入 ZIP<input type="file" id="import-save" accept=".zip,application/zip,application/json" style="display:none"></label>
+            </div>
+            <div class="tiny muted" id="save-status" style="margin-top:8px"></div>
+          </div>
+        </div>
+        <div class="panel keybind-panel">
+          <div class="keybind-head">
+            <div class="keybind-head-title">
+              <div class="panel-title">按键绑定</div>
+              <div class="tiny muted">${kbCount} 个键盘动作 + ${mouseCount} 个鼠标操作 · 点击按键后按下新键，Esc 取消 · 修改后立即生效</div>
+            </div>
+            <div class="keybind-tools">
+              <input id="kb-search" class="kb-search" type="search" placeholder="搜索功能或按键" autocomplete="off" spellcheck="false">
+              <button id="kb-reset-all" class="small-btn">恢复全部默认</button>
+            </div>
+          </div>
+          <div class="keybind-groups" id="keybind-groups"></div>
+          <div class="sep"></div>
+          <div class="tiny muted">镜头键与接管键可共用 ${keyLabel(DEFAULT_KEYBINDS.panForward)}/${keyLabel(DEFAULT_KEYBINDS.panLeft)}/${keyLabel(DEFAULT_KEYBINDS.panBack)}/${keyLabel(DEFAULT_KEYBINDS.panRight)}/${keyLabel(DEFAULT_KEYBINDS.zoomOut)}/${keyLabel(DEFAULT_KEYBINDS.zoomIn)}；同一作用域内重复绑定会被拒绝。开发者 / 系统键为固定键，不可修改。</div>
+        </div>
+        <div class="panel settings-help-panel">
+          <div class="panel-title">操作提示</div>
+          <div class="small muted" style="line-height:1.9">
+            左键永久点选 / 框选 · Shift 追加 · 右键执行当前指令或攻击<br>
+            ${keyLabel(b.modeMove)} 移动 · ${keyLabel(b.modeMarch)} 急行军 · ${keyLabel(b.modeForce)} 强制令 · ${keyLabel(b.selectAll)} 全选 · ${keyLabel(b.cycle)} 循环选择<br>
+            镜头 ${keyLabel(b.panForward)}${keyLabel(b.panLeft)}${keyLabel(b.panBack)}${keyLabel(b.panRight)} 平移 · ${keyLabel(b.rotateLeft)} ${keyLabel(b.rotateRight)} 旋转 · ${keyLabel(b.zoomIn)} / ${keyLabel(b.zoomOut)} 拉近 / 拉远 · 滚轮缩放 · 中键拖拽平移<br>
+            ${keyLabel(b.split)} 拆分 · ${keyLabel(b.merge)} 合并 · ${keyLabel(b.look)} 观察鼠标 · ${keyLabel(b.direct)} 接管 · ${keyLabel(b.stop)} 停止<br>
+            ${keyLabel(b.speedDown)} 减速 · ${keyLabel(b.speedUp)} 加速 · ${keyLabel(b.speedReset)} 恢复 ×1 · ${keyLabel(b.vision)} 视野锥 · ${keyLabel(b.debug)} 调试 · ${keyLabel(b.feedback)} 反馈<br>
+            接管后：${keyLabel(b.directForward)}${keyLabel(b.directLeft)}${keyLabel(b.directBack)}${keyLabel(b.directRight)} 移动 · ${keyLabel(b.jump)} 跳跃 · ${keyLabel(b.stance)} 姿态 · ${keyLabel(b.reload)} 装填 · ${keyLabel(b.grenade)} 投掷<br>
+            投掷、装填、医疗、换武器、找掩体、躲避炮火与目标选择由 AI 自主决策。
+          </div>
+          <div class="sep"></div>
+          <button class="danger" id="reset-campaign">清除战役存档</button>
         </div>
         <div class="screen-footer"><button class="primary" data-back="1">保存并返回</button></div>
       </div></div>`;
@@ -1297,43 +1349,114 @@ export class UI {
         if (el) el.oninput = () => save();
       }
       root.querySelector('#reset-campaign').onclick = () => this.confirmNewCampaign();
-      root.querySelectorAll('[data-bind]').forEach(btn => {
-        btn.onclick = () => {
-          const action = btn.dataset.bind;
-          btn.textContent = '按下按键…';
-          btn.classList.add('active');
-          const onKey = (ev) => {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            if (ev.key === 'Escape') { cleanup(); this.showSettings(); return; }
-            if (['Shift', 'Control', 'Alt', 'Meta'].includes(ev.key)) return;
-            const key = normalizeKey(ev.key);
-            if (['q', ',', '.', '/', 'f1', 'f3', '`', '~'].includes(key)) {
-              this.toast('该键为固定功能键，不能重新绑定', 'warn');
-              cleanup();
-              this.showSettings();
-              return;
-            }
-            const dup = Object.entries(binds).find(([a, v]) => a !== action && v === key);
-            if (dup) {
-              this.toast(`按键已被「${KEYBIND_LABELS[dup[0]] || dup[0]}」占用`, 'warn');
-              cleanup();
-              this.showSettings();
-              return;
-            }
-            s.keybinds[action] = key;
-            this.campaign.state.settings = s;
-            this.campaign.save();
-            this.app.refreshKeybinds();
-            cleanup();
-            this.showSettings();
+
+      // ---------------------------------------------------------- keybinds
+      const groupsEl = root.querySelector('#keybind-groups');
+      const searchEl = root.querySelector('#kb-search');
+      let capturing = null;
+
+      const persist = () => {
+        this.campaign.state.settings = s;
+        this.campaign.save();
+        this.app.refreshKeybinds();
+      };
+
+      const applyFilter = () => {
+        const q = (searchEl.value || '').trim().toLowerCase();
+        groupsEl.querySelectorAll('.kb-card').forEach(card => {
+          let visible = 0;
+          card.querySelectorAll('.kb-row').forEach(row => {
+            const show = !q || (row.dataset.search || '').includes(q);
+            row.style.display = show ? '' : 'none';
+            if (show) visible++;
+          });
+          card.style.display = visible ? '' : 'none';
+        });
+      };
+
+      const bindRowActions = () => {
+        groupsEl.querySelectorAll('[data-bind]').forEach(btn => {
+          if (btn.disabled) return;
+          btn.onclick = (ev) => { ev.stopPropagation(); startCapture(btn, btn.dataset.bind); };
+        });
+        groupsEl.querySelectorAll('[data-reset]').forEach(btn => {
+          btn.onclick = (ev) => {
+            ev.stopPropagation();
+            const action = btn.dataset.reset;
+            if (!s.keybinds[action]) return;
+            delete s.keybinds[action];
+            persist();
+            renderGroups();
+            this.toast(`已恢复「${KEYBIND_DEFS[action].label}」默认按键`, 'info');
           };
-          const cleanup = () => {
-            window.removeEventListener('keydown', onKey, true);
-            btn.classList.remove('active');
-          };
-          window.addEventListener('keydown', onKey, true);
-        };
+        });
+      };
+
+      const renderGroups = () => {
+        groupsEl.innerHTML = keybindGroupsHtml(keybindsFor(s), s);
+        bindRowActions();
+        applyFilter();
+      };
+
+      const leave = () => {
+        this.app.endKeyCapture();
+        document.removeEventListener('pointerdown', onOutside, true);
+        capturing = null;
+      };
+      this._screenCleanup = leave;
+
+      const stopCapture = () => {
+        if (!capturing) return;
+        const btn = capturing.btn;
+        leave();
+        btn.classList.remove('capturing');
+        renderGroups();
+      };
+
+      function onOutside(ev) {
+        if (capturing && !capturing.btn.contains(ev.target)) stopCapture();
+      }
+
+      const startCapture = (btn, action) => {
+        if (capturing) stopCapture();
+        capturing = { btn, action };
+        btn.classList.add('capturing');
+        btn.textContent = '按下按键…';
+        document.addEventListener('pointerdown', onOutside, true);
+        this.app.beginKeyCapture((ev) => {
+          const raw = ev.key;
+          if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'OS', 'Dead'].includes(raw)) return;
+          const key = normalizeKey(raw);
+          if (key === 'escape') { stopCapture(); return; }
+          const conflict = bindConflict(keybindsFor(s), action, key);
+          if (conflict) {
+            const msg = conflict.kind === 'reserved'
+              ? `「${keyLabel(key)}」是固定功能键，不能绑定`
+              : conflict.kind === 'conflict'
+                ? `「${keyLabel(key)}」已被同作用域的「${conflict.label}」占用`
+                : '该按键为固定键，不能修改';
+            this.toast(msg, 'warn');
+            stopCapture();
+            return;
+          }
+          s.keybinds[action] = key;
+          persist();
+          stopCapture();
+          this.toast(`「${KEYBIND_DEFS[action].label}」已绑定为 ${keyLabel(key)}`, 'good');
+        });
+      };
+
+      searchEl.oninput = applyFilter;
+      root.querySelector('#kb-reset-all').onclick = () => {
+        s.keybinds = {};
+        persist();
+        renderGroups();
+        this.toast('已恢复全部默认按键', 'info');
+      };
+      renderGroups();
+
+      root.querySelectorAll('[data-back]').forEach(el => {
+        el.onclick = () => { leave(); back(); };
       });
       root.querySelector('#export-save').onclick = async () => {
         try {
@@ -1356,13 +1479,13 @@ export class UI {
           this.campaign.state = payload.state;
           this.campaign.save();
           this.app.refreshKeybinds();
+          leave();
           this.toast('存档已导入', 'good');
           this.showMainMenu();
         } catch (e) {
           this.toast(`导入失败：${e.message}`, 'bad');
         }
       };
-      this.bindBack(() => this.showMainMenu());
     });
   }
 

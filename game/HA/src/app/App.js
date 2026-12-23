@@ -16,7 +16,7 @@ import { finishMission } from '../sim/systems/MissionSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp, normAngle, yawTo } from '../core/math.js';
-import { keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
+import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager } from '../audio/AudioManager.js';
 
 const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
@@ -61,6 +61,7 @@ export class App {
     this._qualityAt = 0;
     this._qualityCooldown = 0;
     this._handlersBound = false;
+    this.keyCapture = null;
   }
 
   async boot() {
@@ -281,6 +282,37 @@ export class App {
 
   refreshKeybinds() {
     this.keybinds = keybindsFor(this.campaign.state.settings);
+    this.hud?.refreshModes?.();
+    this.hud?.refreshKeyLabels?.();
+    if (this.session) this.updateHint();
+  }
+
+  beginKeyCapture(callback) {
+    this.keyCapture = callback;
+  }
+
+  endKeyCapture() {
+    this.keyCapture = null;
+  }
+
+  /** 松开按键时清除所有匹配的动作状态（含方向键别名）。 */
+  releaseKey(ev) {
+    const nk = normalizeKey(ev.key);
+    this.keys[ev.key.toLowerCase()] = false;
+    const binds = this.keybinds || {};
+    for (const id of Object.keys(KEYBIND_DEFS)) {
+      const def = KEYBIND_DEFS[id];
+      if (normalizeKey(binds[id]) === nk || (def.altKeys || []).map(normalizeKey).includes(nk)) {
+        this.keys[id] = false;
+      }
+    }
+  }
+
+  /** 是否有全屏界面或模态窗口占据输入焦点；此时战场快捷键不应响应。 */
+  isUiBlocking() {
+    if (this.ui?.root?.children?.length) return true;
+    if (this.ui?.modalRoot?.children?.length) return true;
+    return false;
   }
 
   // ------------------------------------------------------------------ input
@@ -306,6 +338,13 @@ export class App {
     }, true);
     window.addEventListener('keydown', (ev) => this.onKeyDown(ev));
     window.addEventListener('keydown', (ev) => {
+      // 设置页面捕获新按键时，所有全局快捷键都必须让路。
+      if (this.keyCapture) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        this.keyCapture(ev);
+        return;
+      }
       if (ev.key === '`' || ev.key === '~') {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -330,10 +369,7 @@ export class App {
         this.toggleDebug();
       }
     }, true);
-    window.addEventListener('keyup', (ev) => {
-      this.keys[ev.key.toLowerCase()] = false;
-      this.keys[normalizeKey(ev.key)] = false;
-    });
+    window.addEventListener('keyup', (ev) => this.releaseKey(ev));
     window.addEventListener('pointerdown', (ev) => {
       this.audio?.unlock();
       if (ev.target?.closest?.('button, .btn')) this.audio?.playSfx('ui-click');
@@ -514,93 +550,125 @@ export class App {
 
   onKeyDown(ev) {
     if (!this.session) return;
+    if (this.keyCapture) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      this.keyCapture(ev);
+      return;
+    }
     const tag = ev.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    const k = ev.key.toLowerCase();
     const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    if (!ev.ctrlKey && !ev.metaKey && (ev.key === ',' || ev.key === '.' || ev.key === '/')) {
-      ev.preventDefault();
-      if (ev.key === '/') this.setSpeed(1);
-      else this.adjustSpeed(ev.key === '.' ? 1 : -1);
-      return;
-    }
-    if (k === 'q' && !ev.ctrlKey && !ev.metaKey) {
-      ev.preventDefault();
-      this.selectAll();
-      return;
-    }
-    const uiFocused = ev.target?.closest?.('input, textarea, select, button');
-    if (!uiFocused && !(ev.ctrlKey || ev.metaKey) && ['w', 'a', 's', 'd', '[', ']', 'shift'].includes(k)) this.keys[k] = true;
-    if (ev.key === ' ' && !ev.ctrlKey && !ev.metaKey && this.view && !uiFocused) {
-      ev.preventDefault();
-      if (this.view.mode === 'direct') {
-        if (!ev.repeat) this.directJump();
-      } else {
-        this.keys.space = true;
+    if (this.isUiBlocking()) {
+      // 只有暂停菜单（模态窗口）允许用暂停键 / Esc 恢复；全屏设置页不响应战场快捷键。
+      const modalOnly = this.ui?.modalRoot?.children?.length && !this.ui?.root?.children?.length;
+      if (modalOnly && this.paused) {
+        const nk = normalizeKey(ev.key);
+        if (nk === normalizeKey(binds.pause) || nk === normalizeKey(binds.cancel)) {
+          ev.preventDefault();
+          this.togglePause();
+        }
       }
       return;
     }
-    if (this.view?.mode === 'direct' && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
-      ev.preventDefault();
-      this.keys[k] = true;
-      return;
+    const nk = normalizeKey(ev.key);
+    const uiFocused = ev.target?.closest?.('input, textarea, select, button');
+    const direct = this.view?.mode === 'direct';
+    const observe3d = this.view?.mode === '3d';
+
+    if (!ev.ctrlKey && !ev.metaKey) {
+      if (nk === normalizeKey(binds.speedReset)) { ev.preventDefault(); this.setSpeed(1); return; }
+      if (nk === normalizeKey(binds.speedUp)) { ev.preventDefault(); this.adjustSpeed(1); return; }
+      if (nk === normalizeKey(binds.speedDown)) { ev.preventDefault(); this.adjustSpeed(-1); return; }
+      if (nk === normalizeKey(binds.selectAll)) { ev.preventDefault(); this.selectAll(); return; }
     }
-    if (k === 'shift' && this.view?.mode === 'direct' && !ev.repeat && !uiFocused) {
-      ev.preventDefault();
-      this.cycleDirectStance();
-      return;
+
+    // 镜头键：在 2.5D / 3D 视角按住生效。
+    if (!direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
+      const cameraHeld = ['panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut'];
+      const hit = cameraHeld.find(a => normalizeKey(binds[a]) === nk);
+      if (hit) {
+        this.keys[hit] = true;
+        if (hit === 'zoomIn' || hit === 'zoomOut') ev.preventDefault();
+        return;
+      }
     }
-    if (this.view?.mode !== 'direct' && !ev.repeat) {
-      if (k === binds.modeMove) { ev.preventDefault(); this.setLeftMode('move'); return; }
-      if (k === binds.modeMarch) { ev.preventDefault(); this.setLeftMode('march'); return; }
-      if (k === binds.modeForce) { ev.preventDefault(); this.setLeftMode('force'); return; }
+
+    // 接管键：按住移动，方向键作为别名。
+    if (direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
+      const moveHeld = ['directForward', 'directBack', 'directLeft', 'directRight'];
+      const hit = moveHeld.find(a => normalizeKey(binds[a]) === nk || (KEYBIND_DEFS[a].altKeys || []).map(normalizeKey).includes(nk));
+      if (hit) {
+        ev.preventDefault();
+        this.keys[hit] = true;
+        return;
+      }
+      if (nk === normalizeKey(binds.jump)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.directJump();
+        return;
+      }
+      if (nk === normalizeKey(binds.stance)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.cycleDirectStance();
+        return;
+      }
     }
-    if (k === binds.pause) { ev.preventDefault(); this.togglePause(); return; }
-    if (ev.key === 'Escape') {
+
+    if (!direct && !ev.repeat) {
+      if (nk === normalizeKey(binds.modeMove)) { ev.preventDefault(); this.setLeftMode('move'); return; }
+      if (nk === normalizeKey(binds.modeMarch)) { ev.preventDefault(); this.setLeftMode('march'); return; }
+      if (nk === normalizeKey(binds.modeForce)) { ev.preventDefault(); this.setLeftMode('force'); return; }
+    }
+    if (nk === normalizeKey(binds.pause)) { ev.preventDefault(); this.togglePause(); return; }
+    if (nk === normalizeKey(binds.cancel)) {
       ev.preventDefault();
-      if (this.view?.mode === 'direct') this.exitDirectControl();
+      if (direct) this.exitDirectControl();
       else this.togglePause();
       return;
     }
-    if (k === binds.view) { this.toggleViewMode(); return; }
-    if (k === binds.look && !ev.repeat && !uiFocused) {
+    if (nk === normalizeKey(binds.view)) { this.toggleViewMode(); return; }
+    if (nk === normalizeKey(binds.look) && !ev.repeat && !uiFocused) {
       ev.preventDefault();
       this.lookSelectedAtMouse();
       return;
     }
-    if (this.view?.mode === '3d') {
-      // 3D 观察仍允许相机操作；只有点击类快捷键需要拦下，避免误触命令。
-      const cameraKeys = ['w', 'a', 's', 'd', 'shift', '[', ']'];
-      if (ev.key !== 'F3' && !['tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(k) && !cameraKeys.includes(k)) {
+    if (observe3d) {
+      // 3D 观察仍允许相机操作与选择小队；其它指令拦截，避免误触。
+      const allowed = [normalizeKey(binds.cycle)];
+      for (let i = 1; i <= 9; i++) allowed.push(normalizeKey(binds[`squad${i}`]));
+      if (!allowed.includes(nk)) {
         if (!this._3dHintAt || performance.now() - this._3dHintAt > 1600) {
           this._3dHintAt = performance.now();
-          this.ui.toast('3D 观察模式：只能观察，按 B 返回战术视角', 'warn');
+          this.ui.toast(`3D 观察模式：只能观察，按 ${keyLabel(binds.view)} 返回战术视角`, 'warn');
         }
         return;
       }
     }
-    if (k === binds.direct) {
-      if (this.view?.mode === 'direct') this.exitDirectControl();
+    if (nk === normalizeKey(binds.direct)) {
+      if (direct) this.exitDirectControl();
       else this.enterDirectControl();
       return;
     }
-    if (k === binds.stop) { ev.preventDefault(); this.stopSelected(); return; }
-    if (k === binds.split) { this.splitSquad(); return; }
-    if (k === binds.merge) { this.mergeSquads(); return; }
-    if (k === binds.reload) { this.reloadSelected(); return; }
-    if (k === binds.grenade) {
-      if (this.view?.mode === 'direct' && this.directUnit) this.directGrenade();
+    if (nk === normalizeKey(binds.stop)) { ev.preventDefault(); this.stopSelected(); return; }
+    if (nk === normalizeKey(binds.split)) { this.splitSquad(); return; }
+    if (nk === normalizeKey(binds.merge)) { this.mergeSquads(); return; }
+    if (nk === normalizeKey(binds.reload)) { this.reloadSelected(); return; }
+    if (nk === normalizeKey(binds.grenade)) {
+      if (direct && this.directUnit) this.directGrenade();
       else this.ui.toast('投掷由 AI 自动决策；接管单位后可手动投掷', 'warn');
       return;
     }
-    if (k === binds.cycle) { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
-    if (k >= '1' && k <= '9') { this.selectSquadIndex(parseInt(k, 10)); return; }
+    if (nk === normalizeKey(binds.cycle)) { ev.preventDefault(); this.cycleUnit(ev.shiftKey ? -1 : 1); return; }
+    for (let i = 1; i <= 9; i++) {
+      if (nk === normalizeKey(binds[`squad${i}`])) { this.selectSquadIndex(i); return; }
+    }
   }
 
   lookSelectedAtMouse() {
     if (!this.session || !this.view) return;
     const units = this.selectedUnits();
-    if (!units.length) { this.ui.toast('先选择单位，再按 X 观察鼠标方向', 'warn'); return; }
+    if (!units.length) { this.ui.toast(`先选择单位，再按 ${keyLabel(this.keybinds?.look || 'x')} 观察鼠标方向`, 'warn'); return; }
     const canvas = document.getElementById('game-canvas');
     const rect = canvas.getBoundingClientRect();
     const mx = this.mouse?.x ?? (rect.left + canvas.clientWidth / 2);
@@ -658,14 +726,14 @@ export class App {
 
   applyCameraKeys(dt) {
     if (!this.view) return;
-    const ix = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
-    const iz = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
-    // Shift 拉近 / Space 拉远；接管模式下 Space 是跳跃、Shift 是姿态切换。
-    const zoomDir = (this.keys.shift ? 1 : 0) - (this.keys.space ? 1 : 0);
+    const ix = (this.keys.panRight ? 1 : 0) - (this.keys.panLeft ? 1 : 0);
+    const iz = (this.keys.panForward ? 1 : 0) - (this.keys.panBack ? 1 : 0);
+    // 拉近 / 拉远；接管模式下这些键由 direct 作用域接管，不会触发镜头。
+    const zoomDir = (this.keys.zoomIn ? 1 : 0) - (this.keys.zoomOut ? 1 : 0);
     const zoomStep = Math.exp(-zoomDir * dt * 1.8);
     if (this.view.mode === 'rts') {
-      if (this.keys['[']) this.view.rts.rotate(-dt * 1.2);
-      if (this.keys[']']) this.view.rts.rotate(dt * 1.2);
+      if (this.keys.rotateLeft) this.view.rts.rotate(-dt * 1.2);
+      if (this.keys.rotateRight) this.view.rts.rotate(dt * 1.2);
       if (zoomDir) this.view.rts.setZoom(this.view.rts.zoom * zoomStep);
       if (ix || iz) {
         const speed = this.view.rts.zoom * 1.35 * dt;
@@ -748,7 +816,7 @@ export class App {
     settings.showVision = !settings.showVision;
     this.view.showVision = settings.showVision;
     this.campaign.save();
-    this.ui.toast(settings.showVision ? '视野锥：开启（F1）' : '视野锥：关闭（F1）', 'info');
+    this.ui.toast(settings.showVision ? `视野锥：开启（${keyLabel(this.keybinds?.vision || 'f1')}）` : `视野锥：关闭（${keyLabel(this.keybinds?.vision || 'f1')}）`, 'info');
     this.hud?.refreshModes?.();
   }
 
@@ -1240,7 +1308,7 @@ export class App {
     const c = document.getElementById('crosshair');
     if (c) c.classList.remove('hidden');
     try { document.getElementById('game-canvas').requestPointerLock(); } catch {}
-    this.ui.toast(`已接管 ${e.get('team').name} · 直接链路就绪 · WASD/方向键移动 · Space 跳跃 · 左键射击 · 右键瞄准 · Shift 姿态 · G 投掷 · V/Esc 退出`, 'good');
+    this.ui.toast(`已接管 ${e.get('team').name} · 直接链路就绪 · ${keyLabel(this.keybinds?.directForward || 'w')}${keyLabel(this.keybinds?.directLeft || 'a')}${keyLabel(this.keybinds?.directBack || 's')}${keyLabel(this.keybinds?.directRight || 'd')}/方向键移动 · ${keyLabel(this.keybinds?.jump || 'space')} 跳跃 · 左键射击 · 右键瞄准 · ${keyLabel(this.keybinds?.stance || 'shift')} 姿态 · ${keyLabel(this.keybinds?.grenade || 'g')} 投掷 · ${keyLabel(this.keybinds?.direct || 'c')}/${keyLabel(this.keybinds?.cancel || 'escape')} 退出`, 'good');
   }
 
   exitDirectControl(silent = false) {
@@ -1271,9 +1339,9 @@ export class App {
       return;
     }
     const ai = this.directUnit.get('ai');
-    const fwd = ((this.keys.w || this.keys.arrowup) ? 1 : 0) - ((this.keys.s || this.keys.arrowdown) ? 1 : 0);
+    const fwd = (this.keys.directForward ? 1 : 0) - (this.keys.directBack ? 1 : 0);
     // 第一人称相机朝 +Z 时，屏幕右侧是世界 -X；因此本地横移取反。
-    const strafe = ((this.keys.a || this.keys.arrowleft) ? 1 : 0) - ((this.keys.d || this.keys.arrowright) ? 1 : 0);
+    const strafe = (this.keys.directLeft ? 1 : 0) - (this.keys.directRight ? 1 : 0);
     const wantsFire = this.directFiring || this.world.time < this.directFireLatchUntil;
     const current = ai.targetId ? this.world.get(ai.targetId) : null;
     const tgt = (wantsFire || !current?.alive) ? this.directTargetAtCrosshair() : current;
@@ -1530,37 +1598,43 @@ export class App {
       this.ui.closeModal();
       return;
     }
+    this.openPauseMenu();
+  }
+
+  openPauseMenu() {
+    if (!this.session) return;
     this.paused = true;
+    this.ui.clear();
     this.ui.modal(`
       <div class="modal panel pause-card">
         <h2>暂停</h2>
         <div class="small muted" style="line-height:1.8;margin-bottom:14px">仿真已暂停。单位不会移动、射击或流血。</div>
         <div class="stack">
           <button data-p="resume">继续</button>
+          <button data-p="keys">按键设置</button>
           <button data-p="help">操作说明</button>
           <button data-p="abandon" class="danger">放弃任务</button>
         </div>
         <div class="sep"></div>
         <div class="tiny muted" style="line-height:1.7">
-          左键永久框选 · 右键执行当前指令 / 攻击敌人<br>
-          M 移动 / N 急行军 / L 强制令 · 中键拖拽/WASD 平移 · [ ] 旋转 · 滚轮缩放<br>Space 缩小地图 / Shift 放大地图（3D 观察时调整相机高度；接管时 Space 跳跃、Shift 切换姿态）<br>
-          F 拆分 / J 合并（固定） · X 观察鼠标方向 · Q 全选 · , . / 减速 / 加速 / 复位<br>
-          F1 视野锥 · F4 反馈 · B 切换视角 · V 接管单位 · P 暂停 · F3 调试
+          ${this.pauseHint()}
         </div>
       </div>`, (root) => {
       root.querySelector('[data-p="resume"]').onclick = () => this.togglePause();
+      root.querySelector('[data-p="keys"]').onclick = () => {
+        this.ui.closeModal();
+        this.ui.showSettings({ returnTo: 'pause' });
+      };
       root.querySelector('[data-p="help"]').onclick = () => {
         root.querySelector('.pause-card').innerHTML = `
           <h2>操作说明</h2>
           <div class="small muted" style="line-height:1.9">
             左键永久点选 / 拖拽框选，Shift 追加；右键执行当前指令或攻击敌人。<br>
-            M 移动：优先低成本路线，接敌后停下反击。<br>
-            N 急行军：最短路线并冲刺，接敌后停下反击。<br>
-            L 强制令：不计代价前进，只做必要还击，不追击。<br>
-            底部状态栏显示当前右键指令；, 减速、. 加速、/ 恢复 ×1。<br>
-            中键拖拽或 WASD 平移，滚轮缩放，[ ] 旋转视角；Space 缩小地图，Shift 放大地图（3D 观察时调整相机高度）。<br>
-            F1 开关视野锥；F4 打开反馈；B 切换 2.5D/3D（3D 仅观察）；V 接管单个单位。<br>
-            Q 全选；F 拆分、J 合并小队（固定键）；X 让选中单位短暂转向鼠标方向。<br>
+            右键指令：移动优先低成本路线，接敌后停下反击；急行军走最短路线并冲刺；强制令不计代价前进，只做必要还击。<br>
+            底部状态栏显示当前右键指令；时间流速可减速、加速或恢复 ×1。<br>
+            中键拖拽或镜头平移键移动视角，滚轮缩放，旋转键调整朝向；拉近 / 拉远键调整远近（3D 观察时调整相机高度）。<br>
+            全选、拆分、合并、循环选择与观察鼠标方向都可以在「按键设置」中查看和修改。<br>
+            视野锥、调试面板、开发者控制台与反馈表单为固定系统键；接管时用移动键、跳跃、姿态、装填与投掷操作单位。<br>
             装填、医疗、换武器、投掷、找掩体、躲避炮火与目标选择由 AI 自主完成。<br>
             没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒；队长/接收者倒地会加重延迟或失联。
           </div>
@@ -1578,12 +1652,21 @@ export class App {
     });
   }
 
+  pauseHint() {
+    const b = this.keybinds || keybindsFor(this.campaign?.state?.settings);
+    return `左键框选 · 右键 ${keyLabel(b.modeMove)}/${keyLabel(b.modeMarch)}/${keyLabel(b.modeForce)} 切换指令 · ${keyLabel(b.view)} 视角 · ${keyLabel(b.direct)} 接管 · ${keyLabel(b.pause)} 暂停<br>
+      镜头 ${keyLabel(b.panForward)}${keyLabel(b.panLeft)}${keyLabel(b.panBack)}${keyLabel(b.panRight)} 平移 · ${keyLabel(b.rotateLeft)} ${keyLabel(b.rotateRight)} 旋转 · ${keyLabel(b.zoomIn)}/${keyLabel(b.zoomOut)} 拉近/拉远 · 滚轮缩放<br>
+      ${keyLabel(b.selectAll)} 全选 · ${keyLabel(b.split)} 拆分 · ${keyLabel(b.merge)} 合并 · ${keyLabel(b.look)} 观察鼠标 · ${keyLabel(b.speedDown)} ${keyLabel(b.speedUp)} ${keyLabel(b.speedReset)} 调速 · ${keyLabel(b.cancel)} 取消/退出接管`;
+  }
+
   updateHint() {
     const el = document.getElementById('hud-hint');
     if (!el) return;
+    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
     if (this.view?.mode === 'direct') {
       const stance = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance] || '正常';
-      el.textContent = `第一人称接管 · ${stance} · WASD 移动 · Space 跳跃 · 右键瞄准 · 左键射击 · Shift 姿态 · R 装填 · G 投掷 · V/Esc 退出`;
+      const move = `${keyLabel(binds.directForward)}${keyLabel(binds.directLeft)}${keyLabel(binds.directBack)}${keyLabel(binds.directRight)}`;
+      el.textContent = `第一人称接管 · ${stance} · ${move}/方向键 移动 · ${keyLabel(binds.jump)} 跳跃 · 右键瞄准 · 左键射击 · ${keyLabel(binds.stance)} 姿态 · ${keyLabel(binds.reload)} 装填 · ${keyLabel(binds.grenade)} 投掷 · ${keyLabel(binds.direct)}/${keyLabel(binds.cancel)} 退出`;
       el.style.color = '';
       return;
     }
@@ -1598,7 +1681,7 @@ export class App {
       return;
     }
     if (this.view?.mode === '3d') {
-      el.textContent = '3D 观察模式：左键拖动旋转 · 滚轮缩放 · Space 升高 / Shift 降低 · 中键平移 · B 返回战术视角';
+      el.textContent = `3D 观察模式：左键拖动旋转 · 滚轮缩放 · ${keyLabel(binds.zoomOut)} 升高 / ${keyLabel(binds.zoomIn)} 降低 · 中键平移 · ${keyLabel(binds.view)} 返回战术视角`;
       el.style.color = 'var(--amber)';
       return;
     }
@@ -1608,8 +1691,7 @@ export class App {
       march: '最短路线并冲刺，接敌后停下反击',
       force: '不计代价前进，只做必要还击'
     }[this.leftMode] || '';
-    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
-    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · Space 缩小 / Shift 放大 · X 观察鼠标 · Q 全选 · F1 视野 · F4 反馈 · B 视角 · V 接管 · , . / 调速`;
+    el.textContent = `左键框选 · 右键 ${modeName}（${modeHint}） · ${keyLabel(binds.modeMove)}/${keyLabel(binds.modeMarch)}/${keyLabel(binds.modeForce)} 切换 · ${keyLabel(binds.zoomOut)} 缩小 / ${keyLabel(binds.zoomIn)} 放大 · ${keyLabel(binds.look)} 观察鼠标 · ${keyLabel(binds.selectAll)} 全选 · ${keyLabel(binds.vision)} 视野 · ${keyLabel(binds.feedback)} 反馈 · ${keyLabel(binds.view)} 视角 · ${keyLabel(binds.direct)} 接管 · ${keyLabel(binds.speedDown)} ${keyLabel(binds.speedUp)} ${keyLabel(binds.speedReset)} 调速`;
     el.style.color = 'var(--cyan)';
   }
 

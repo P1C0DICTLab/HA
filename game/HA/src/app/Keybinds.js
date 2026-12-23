@@ -1,37 +1,95 @@
-export const DEFAULT_KEYBINDS = {
-  pause: 'p',
-  view: 'b',
-  direct: 'v',
-  stop: 'delete',
-  modeMove: 'm',
-  modeMarch: 'n',
-  modeForce: 'l',
-  split: 'f',
-  merge: 'j',
-  reload: 'r',
-  cycle: 'tab',
-  grenade: 'g',
-  look: 'x'
+// 统一键位目录：所有键盘动作与鼠标操作在这里集中登记，供输入、HUD 与设置页面复用。
+
+const def = (id, label, group, defKey, scope = 'rts', extra = {}) =>
+  ({ id, label, group, default: defKey, scope, ...extra });
+
+export const KEYBIND_GROUPS = [
+  { id: 'command', title: '指挥与选择', desc: '全局点选、编队与视角切换' },
+  { id: 'commandMode', title: '右键指令与小队', desc: '切换右键指令类型；1–9 直接选择小队' },
+  { id: 'camera', title: '镜头', desc: '2.5D / 3D 观察视角的相机操作' },
+  { id: 'direct', title: '直接接管', desc: '接管单位后的第一人称操作' },
+  { id: 'time', title: '时间流速', desc: '调整仿真推进速度' },
+  { id: 'system', title: '开发者 / 系统', desc: '固定快捷键，不可修改' }
+];
+
+export const KEYBIND_DEFS = {
+  selectAll: def('selectAll', '全选小队', 'command', 'q'),
+  pause: def('pause', '暂停 / 继续', 'command', 'p'),
+  view: def('view', '切换 2.5D / 3D', 'command', 'v'),
+  direct: def('direct', '接管 / 退出单位', 'command', 'c'),
+  stop: def('stop', '停止当前指令', 'command', 'delete'),
+  cycle: def('cycle', '循环选择单位', 'command', 'tab'),
+  look: def('look', '观察鼠标方向', 'command', 'x'),
+  split: def('split', '拆分小队', 'command', ';'),
+  merge: def('merge', '合并小队', 'command', "'"),
+
+  modeMove: def('modeMove', '右键：移动', 'commandMode', 'm'),
+  modeMarch: def('modeMarch', '右键：急行军', 'commandMode', 'n'),
+  modeForce: def('modeForce', '右键：强制令', 'commandMode', 'b'),
+
+  panForward: def('panForward', '镜头前移', 'camera', 'w'),
+  panLeft: def('panLeft', '镜头左移', 'camera', 'a'),
+  panBack: def('panBack', '镜头后移', 'camera', 's'),
+  panRight: def('panRight', '镜头右移', 'camera', 'd'),
+  rotateLeft: def('rotateLeft', '向左旋转', 'camera', '['),
+  rotateRight: def('rotateRight', '向右旋转', 'camera', ']'),
+  zoomIn: def('zoomIn', '拉近', 'camera', 'shift'),
+  zoomOut: def('zoomOut', '拉远', 'camera', 'space'),
+
+  directForward: def('directForward', '前进', 'direct', 'w', 'direct', { altKeys: ['arrowup'] }),
+  directBack: def('directBack', '后退', 'direct', 's', 'direct', { altKeys: ['arrowdown'] }),
+  directLeft: def('directLeft', '左移', 'direct', 'a', 'direct', { altKeys: ['arrowleft'] }),
+  directRight: def('directRight', '右移', 'direct', 'd', 'direct', { altKeys: ['arrowright'] }),
+  jump: def('jump', '跳跃', 'direct', 'space', 'direct'),
+  stance: def('stance', '切换姿态', 'direct', 'shift', 'direct'),
+  reload: def('reload', '装填', 'direct', 'r', 'direct'),
+  grenade: def('grenade', '投掷', 'direct', 'g', 'direct'),
+
+  speedDown: def('speedDown', '减速', 'time', ','),
+  speedUp: def('speedUp', '加速', 'time', '.'),
+  speedReset: def('speedReset', '恢复 ×1', 'time', '/'),
+
+  devConsole: def('devConsole', '开发者控制台', 'system', '`', 'system', { fixed: true }),
+  debug: def('debug', '调试面板', 'system', 'f3', 'system', { fixed: true }),
+  vision: def('vision', '视野锥', 'system', 'f1', 'system', { fixed: true }),
+  feedback: def('feedback', '反馈表单', 'system', 'f4', 'system', { fixed: true }),
+  cancel: def('cancel', '取消 / 退出接管', 'system', 'escape', 'system', { fixed: true })
 };
 
-export const KEYBIND_LABELS = {
-  pause: '暂停 / 继续',
-  view: '切换 2.5D / 3D',
-  direct: '接管 / 退出单位',
-  stop: '停止当前指令',
-  modeMove: '右键：移动',
-  modeMarch: '右键：急行军',
-  modeForce: '右键：强制令',
-  split: '拆分小队（固定 F）',
-  merge: '合并小队（固定 J）',
-  reload: '装填（接管时）',
-  cycle: '循环选择单位',
-  grenade: '投掷（接管时）',
-  look: '观察鼠标方向（X）'
-};
+for (let i = 1; i <= 9; i++) {
+  KEYBIND_DEFS[`squad${i}`] = def(`squad${i}`, `选择小队 ${i}`, 'commandMode', String(i));
+}
 
-export const KEYBIND_ORDER = ['pause', 'view', 'direct', 'stop', 'modeMove', 'modeMarch', 'modeForce', 'reload', 'cycle', 'grenade', 'look'];
-export const FIXED_KEYBINDS = { split: 'f', merge: 'j' };
+export const KEYBIND_ORDER = [
+  'selectAll', 'pause', 'view', 'direct', 'stop', 'cycle', 'look', 'split', 'merge',
+  'modeMove', 'modeMarch', 'modeForce',
+  'squad1', 'squad2', 'squad3', 'squad4', 'squad5', 'squad6', 'squad7', 'squad8', 'squad9',
+  'panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut',
+  'directForward', 'directBack', 'directLeft', 'directRight', 'jump', 'stance', 'reload', 'grenade',
+  'speedDown', 'speedUp', 'speedReset',
+  'devConsole', 'debug', 'vision', 'feedback', 'cancel'
+];
+
+export const DEFAULT_KEYBINDS = Object.fromEntries(
+  KEYBIND_ORDER.map((id) => [id, KEYBIND_DEFS[id].default])
+);
+
+export const FIXED_KEYBINDS = Object.fromEntries(
+  KEYBIND_ORDER.filter((id) => KEYBIND_DEFS[id].fixed).map((id) => [id, KEYBIND_DEFS[id].default])
+);
+
+export const MOUSE_BINDINGS = [
+  { id: 'select', label: '点选 / 框选', binding: '左键', fixed: true },
+  { id: 'selectAdd', label: '追加选择', binding: 'Shift + 左键', fixed: true },
+  { id: 'command', label: '指令 / 攻击', binding: '右键', fixed: true },
+  { id: 'pan', label: '平移镜头', binding: '中键拖拽', fixed: true },
+  { id: 'zoom', label: '缩放镜头', binding: '滚轮', fixed: true },
+  { id: 'directFire', label: '接管：射击', binding: '左键', fixed: true },
+  { id: 'directAim', label: '接管：瞄准', binding: '右键', fixed: true }
+];
+
+// 固定功能键占用这些键位，可配置动作不得使用。
+export const RESERVED_KEYS = Object.values(FIXED_KEYBINDS).map(normalizeKey);
 
 export function normalizeKey(key) {
   if (!key) return '';
@@ -45,13 +103,38 @@ export function keybindsFor(settings) {
   return { ...DEFAULT_KEYBINDS, ...(settings?.keybinds || {}), ...FIXED_KEYBINDS };
 }
 
+export function isFixedKey(action) {
+  return !!KEYBIND_DEFS[action]?.fixed;
+}
+
+export function isModifiedKey(action, settings) {
+  if (!KEYBIND_DEFS[action] || isFixedKey(action)) return false;
+  return keybindsFor(settings)[action] !== DEFAULT_KEYBINDS[action];
+}
+
+/** 检查把 action 绑定到 key 时的冲突；同作用域重复、保留键与固定键占用都会被拒绝。 */
+export function bindConflict(binds, action, key) {
+  const def = KEYBIND_DEFS[action];
+  if (!def || def.fixed) return { kind: 'fixed' };
+  const k = normalizeKey(key);
+  if (RESERVED_KEYS.includes(k)) return { kind: 'reserved', key: k };
+  for (const id of KEYBIND_ORDER) {
+    const other = KEYBIND_DEFS[id];
+    if (id === action || other.scope !== def.scope) continue;
+    if (normalizeKey(binds[id]) === k || (other.altKeys || []).map(normalizeKey).includes(k)) {
+      return { kind: 'conflict', action: id, label: other.label };
+    }
+  }
+  return null;
+}
+
 export function keyLabel(key) {
   const k = normalizeKey(key);
   const map = {
     delete: 'Del', backspace: 'Backspace', space: 'Space', escape: 'Esc',
-    tab: 'Tab', shift: 'Shift', control: 'Ctrl', alt: 'Alt',
+    tab: 'Tab', shift: 'Shift', control: 'Ctrl', alt: 'Alt', enter: 'Enter',
     arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→',
-    ',': ',', '.': '.', '/': '/'
+    ',': ',', '.': '.', '/': '/', ';': ';', "'": "'", '`': '`', '[': '[', ']': ']'
   };
   if (map[k]) return map[k];
   return k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1);
