@@ -1,6 +1,10 @@
 // 统一键位目录：所有键盘动作与鼠标操作在这里集中登记，供输入、HUD 与设置页面复用。
 
-const def = (id, label, group, defKey, scope = 'rts', extra = {}) =>
+const GROUP_SCOPE = {
+  command: 'command', commandMode: 'commandMode', camera: 'camera',
+  direct: 'direct', time: 'time', tactics: 'tactics', support: 'support', system: 'system'
+};
+const def = (id, label, group, defKey, scope = GROUP_SCOPE[group] || 'rts', extra = {}) =>
   ({ id, label, group, default: defKey, scope, ...extra });
 
 export const KEYBIND_GROUPS = [
@@ -9,6 +13,8 @@ export const KEYBIND_GROUPS = [
   { id: 'camera', title: '镜头', desc: '2.5D / 3D 观察视角的相机操作' },
   { id: 'direct', title: '直接接管', desc: '接管单位后的第一人称操作' },
   { id: 'time', title: '时间流速', desc: '调整仿真推进速度' },
+  { id: 'tactics', title: '战术指令', desc: '坚守、掩体、后撤与撤离' },
+  { id: 'support', title: '火力与后勤支援', desc: '增援空投、返回舱与炮击' },
   { id: 'system', title: '开发者 / 系统', desc: '固定快捷键，不可修改' }
 ];
 
@@ -49,6 +55,14 @@ export const KEYBIND_DEFS = {
   speedUp: def('speedUp', '加速', 'time', '.'),
   speedReset: def('speedReset', '恢复 ×1', 'time', '/'),
 
+  hold: def('hold', '坚守', 'tactics', 'h'),
+  cover: def('cover', '寻找掩体', 'tactics', 'k'),
+  retreat: def('retreat', '后撤', 'tactics', 'j'),
+  extract: def('extract', '前往撤离点', 'tactics', 'e'),
+  reinforce: def('reinforce', '增援空投', 'support', 'f'),
+  returnPod: def('returnPod', '呼叫返回舱', 'support', 't'),
+  artillery: def('artillery', '炮击支援', 'support', 'y'),
+
   devConsole: def('devConsole', '开发者控制台', 'system', '`', 'system', { fixed: true }),
   debug: def('debug', '调试面板', 'system', 'f3', 'system', { fixed: true }),
   vision: def('vision', '视野锥', 'system', 'f1', 'system', { fixed: true }),
@@ -67,6 +81,7 @@ export const KEYBIND_ORDER = [
   'panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut',
   'directForward', 'directBack', 'directLeft', 'directRight', 'jump', 'stance', 'reload', 'grenade',
   'speedDown', 'speedUp', 'speedReset',
+  'hold', 'cover', 'retreat', 'extract', 'reinforce', 'returnPod', 'artillery',
   'devConsole', 'debug', 'vision', 'feedback', 'cancel'
 ];
 
@@ -112,20 +127,79 @@ export function isModifiedKey(action, settings) {
   return keybindsFor(settings)[action] !== DEFAULT_KEYBINDS[action];
 }
 
-/** 检查把 action 绑定到 key 时的冲突；同作用域重复、保留键与固定键占用都会被拒绝。 */
+// 这些作用域在普通战术（RTS）界面会同时生效，彼此不得共用按键。
+const RTS_SCOPES = new Set(['rts', 'command', 'commandMode', 'camera', 'time', 'tactics', 'support']);
+
+/** 判断两个动作作用域是否会同时响应输入（从而可能互相遮蔽）。 */
+export function scopesConflict(a, b) {
+  if (a === b) return true;
+  if (a === 'system' || b === 'system') return false;
+  if (a === 'direct') return RTS_SCOPES.has(b) && b !== 'camera' && b !== 'commandMode';
+  if (b === 'direct') return RTS_SCOPES.has(a) && a !== 'camera' && a !== 'commandMode';
+  return RTS_SCOPES.has(a) && RTS_SCOPES.has(b);
+}
+
+/** 检查把 action 绑定到 key 时的冲突；同/同时生效作用域重复、保留键与固定键占用都会被拒绝。 */
 export function bindConflict(binds, action, key) {
   const def = KEYBIND_DEFS[action];
   if (!def || def.fixed) return { kind: 'fixed' };
   const k = normalizeKey(key);
+  if (!k) return { kind: 'invalid' };
   if (RESERVED_KEYS.includes(k)) return { kind: 'reserved', key: k };
   for (const id of KEYBIND_ORDER) {
     const other = KEYBIND_DEFS[id];
-    if (id === action || other.scope !== def.scope) continue;
+    if (id === action || !scopesConflict(def.scope, other.scope)) continue;
     if (normalizeKey(binds[id]) === k || (other.altKeys || []).map(normalizeKey).includes(k)) {
-      return { kind: 'conflict', action: id, label: other.label };
+      return { kind: 'conflict', action: id, label: other.label, scope: other.scope };
     }
   }
   return null;
+}
+
+export function conflictText(conflict, key) {
+  if (!conflict) return '';
+  if (conflict.kind === 'reserved') return `「${keyLabel(key)}」是固定功能键，不能绑定`;
+  if (conflict.kind === 'conflict') return `「${keyLabel(key)}」已被「${conflict.label}」占用，会遮蔽该动作`;
+  if (conflict.kind === 'invalid') return '该按键无效';
+  return '该按键为固定键，不能修改';
+}
+
+/** 校验并生成新的键位设置（不原地修改入参）；失败返回原因。 */
+export function applyKeybind(settings, action, key) {
+  const def = KEYBIND_DEFS[action];
+  if (!def) return { ok: false, reason: '未知按键动作' };
+  if (def.fixed) return { ok: false, reason: conflictText({ kind: 'fixed' }, key) };
+  const k = normalizeKey(key);
+  if (!k) return { ok: false, reason: '无效按键' };
+  const binds = keybindsFor(settings);
+  const conflict = bindConflict(binds, action, k);
+  if (conflict) return { ok: false, reason: conflictText(conflict, k), conflict };
+  return {
+    ok: true,
+    key: k,
+    settings: { ...(settings || {}), keybinds: { ...(settings?.keybinds || {}), [action]: k } }
+  };
+}
+
+/** 单项恢复默认：若默认键已被其他会同时生效的动作占用，则拒绝而不是制造冲突。 */
+export function resetKeybind(settings, action) {
+  const def = KEYBIND_DEFS[action];
+  if (!def) return { ok: false, reason: '未知按键动作' };
+  if (def.fixed) return { ok: false, reason: conflictText({ kind: 'fixed' }, '') };
+  const binds = keybindsFor(settings);
+  const target = DEFAULT_KEYBINDS[action];
+  if (normalizeKey(binds[action]) === normalizeKey(target)) {
+    const keybinds = { ...(settings?.keybinds || {}) };
+    delete keybinds[action];
+    return { ok: true, unchanged: true, key: target, settings: { ...(settings || {}), keybinds } };
+  }
+  const conflict = bindConflict(binds, action, target);
+  if (conflict) {
+    return { ok: false, reason: `无法恢复默认：${conflictText(conflict, target)}`, conflict };
+  }
+  const keybinds = { ...(settings?.keybinds || {}) };
+  delete keybinds[action];
+  return { ok: true, key: target, settings: { ...(settings || {}), keybinds } };
 }
 
 export function keyLabel(key) {

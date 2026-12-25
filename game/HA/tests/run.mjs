@@ -10,11 +10,17 @@ import { enemyTargetAllowed, memberAI, ammoState } from '../src/sim/ai/MemberAI.
 import { baseAccuracyFor } from '../src/sim/systems/CombatSystem.js';
 import { normalizeUnitType } from '../src/campaign/MissionBuilder.js';
 import { World } from '../src/core/World.js';
-import { exportSaveZip, importSaveZip } from '../src/campaign/SaveZip.js';
-import { keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS, KEYBIND_ORDER, MOUSE_BINDINGS, bindConflict } from '../src/app/Keybinds.js';
+import { exportSaveZip, importSaveZip, validateSavePayload } from '../src/campaign/SaveZip.js';
+import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey, DEFAULT_KEYBINDS, KEYBIND_ORDER, MOUSE_BINDINGS, bindConflict, scopesConflict, applyKeybind, resetKeybind, conflictText } from '../src/app/Keybinds.js';
 import { AudioManager } from '../src/audio/AudioManager.js';
 import { Campaign } from '../src/campaign/Campaign.js';
-import { zoneContains, nextObjectiveTarget, extractionAvailable } from '../src/sim/systems/MissionSystem.js';
+import { GameSession } from '../src/campaign/GameSession.js';
+import { zoneContains, nextObjectiveTarget, extractionAvailable, withinColdGuard, withinAntiAir, checkEnd } from '../src/sim/systems/MissionSystem.js';
+import { isPointReachable, prepareMissionPoints } from '../src/campaign/MissionBuilder.js';
+import { PathService } from '../src/map/PathService.js';
+import { requestArtillery } from '../src/sim/command/SquadCommand.js';
+import { SfxRouter, SFX_EVENT_MAP, SFX_THROTTLE_MS, SFX_MAX_DISTANCE } from '../src/audio/AudioManager.js';
+import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -136,7 +142,7 @@ assert.equal(DEFAULT_KEYBINDS.split, ';');
 assert.equal(DEFAULT_KEYBINDS.merge, "'");
 assert.equal(DEFAULT_KEYBINDS.direct, 'c');
 assert.equal(DEFAULT_KEYBINDS.view, 'v');
-assert.equal(KEYBIND_ORDER.length, 45);
+assert.equal(KEYBIND_ORDER.length, 52);
 assert.equal(MOUSE_BINDINGS.length, 7);
 assert.equal(normalizeKey(' '), 'space');
 assert.equal(normalizeKey(','), ',');
@@ -352,5 +358,559 @@ assert.equal(customBinds.split, 'z');
 assert.equal(customBinds.merge, 'y');
 assert.equal(customBinds.devConsole, '`');
 assert.equal(customBinds.look, 'x');
+
+
+// ---------------------------------------------------------------- 新增回归测试
+// 测试环境没有 DOM / AudioContext / WebGL：以下只覆盖数据层、纯函数与源码契约。
+
+const mapgen = read('mapgen.json');
+const kits = read('kits.json');
+const explosives = read('explosives.json');
+const realData = { economy, units, weapons, ammo, medical, explosives, kits, missions, mapgen };
+const legacyRoster = new Campaign(realData, null).state.roster;
+
+function testStorage(initial = null) {
+  const mem = new Map();
+  if (initial) mem.set('ha_campaign_v1', JSON.stringify(initial));
+  return {
+    mem,
+    storage: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }
+  };
+}
+
+function rawState(overrides = {}) {
+  return {
+    version: 1,
+    money: 1000,
+    roster: [],
+    upgrades: {},
+    completed: [],
+    mainDone: [],
+    started: false,
+    ending: null,
+    unlocked: ['tutorial'],
+    contracts: [],
+    missionsDone: 0,
+    totalKills: 0,
+    totalExtracted: 0,
+    armory: { ammo: {}, items: {} },
+    warehouse: { weapons: {}, armor: {}, ammo: {}, items: {} },
+    settings: {},
+    nextCloneId: 1,
+    nextContractId: 1,
+    ...overrides
+  };
+}
+
+function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) {
+  const { mem, storage } = testStorage();
+  const c = new Campaign(realData, storage);
+  c.state.money = money;
+  c.state.roster = roster || [
+    { id: 'C1', name: '甲', type: 'IRI-1', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0, kit: 'standard', equipment: { primary: null, sidearm: null, armor: null, ammo: {}, items: {} }, wounds: {} },
+    { id: 'C2', name: '乙', type: 'IRI-8', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0, kit: 'standard', equipment: { primary: '溶解射线', sidearm: null, armor: null, ammo: {}, items: {} }, wounds: {} },
+    { id: 'C3', name: '丙', type: 'IRI-5', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0, kit: 'standard', equipment: { primary: null, sidearm: null, armor: null, ammo: {}, items: {} }, wounds: {} }
+  ];
+  c.state.warehouse = warehouse || { weapons: {}, armor: {}, ammo: {}, items: {} };
+  c.state.nextCloneId = 4;
+  return { c, mem, storage };
+}
+
+// 1. 存档迁移：合法空仓保持为空；只有完全缺少 warehouse 才补种；解锁链不被篡改。
+{
+  const { storage } = testStorage(rawState({ roster: legacyRoster, warehouse: undefined, unlocked: ['ruins', 'sandstorm'] }));
+  const c = new Campaign(realData, storage);
+  assert.ok(Object.keys(c.state.warehouse.ammo).length > 0, '缺少仓库字段的旧档应补种仓库');
+  assert.ok(!c.state.unlocked.includes('iceRelay'), '解锁 ruins/sandstorm 不应自动解锁 iceRelay');
+
+  const emptyWh = { weapons: {}, armor: {}, ammo: {}, items: {} };
+  const { storage: emptyStorage } = testStorage(rawState({ warehouse: emptyWh }));
+  const empty = new Campaign(realData, emptyStorage);
+  assert.deepEqual(empty.state.warehouse, emptyWh, '合法空仓重新加载后必须保持为空');
+
+  const { c: imported } = freshCampaign();
+  const r = imported.importState(rawState({ warehouse: emptyWh, money: 4321 }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(imported.state.warehouse, emptyWh, '导入空仓也必须保持为空');
+  assert.equal(imported.state.money, 4321);
+
+  const before = JSON.stringify(imported.state);
+  const bad = imported.importState({ version: 2, state: {} });
+  assert.equal(bad.ok, false);
+  assert.equal(JSON.stringify(imported.state), before, '导入失败必须保留原状态');
+}
+
+// 2. 合同：已完成合同不占可接名额，按未完成数量补足。
+{
+  const { c } = freshCampaign();
+  c.state.missionsDone = 2;
+  c.state.nextContractId = 2;
+  c.state.contracts = [{ id: 'proc-1', name: '旧合同' }];
+  c.state.completed = ['proc-1'];
+  const list = c.ensureContracts(3, { save: false });
+  assert.equal(list.length, 3, '应补足到 3 个可接合同');
+  assert.ok(!list.some(x => x.id === 'proc-1'), '已完成合同不应重新占用名额');
+}
+
+// 3. 统一转移 API：成功写入，失败不改状态；数量、负重、装备槽与内置武器规则。
+{
+  const { c } = freshCampaign({
+    warehouse: {
+      weapons: { '制式步枪': 1, '手枪': 1, '狙击步枪': 1 },
+      armor: { '标准护甲': 1 },
+      ammo: { '步枪弹': 2000, '手枪弹': 5 },
+      items: { '绷带': 10 }
+    }
+  });
+  let r = c.transferToClone('C1', 'ammo', '步枪弹', 20);
+  assert.equal(r.ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 1980);
+  assert.equal(c.getClone('C1').equipment.ammo['步枪弹'], 20);
+  assert.equal(c.transferToClone('C1', 'items', '绷带', 2).ok, true);
+
+  const snapshot = JSON.stringify(c.state);
+  for (const bad of [0, -1, 1.5, NaN, '2']) {
+    const res = c.transferToClone('C1', 'ammo', '步枪弹', bad);
+    assert.equal(res.ok, false, `数量 ${bad} 必须拒绝`);
+  }
+  assert.equal(c.transferToClone('C1', 'ammo', '不存在', 1).ok, false);
+  assert.equal(c.transferToClone('C9', 'ammo', '步枪弹', 1).ok, false);
+  assert.equal(JSON.stringify(c.state), snapshot, '失败的转移不能改变状态');
+
+  // IRI-5 容量 15kg；500 发步枪弹刚好 15kg，再多一发必须拒绝。
+  assert.equal(c.transferToClone('C3', 'ammo', '步枪弹', 500).ok, true);
+  assert.equal(c.transferToClone('C3', 'ammo', '步枪弹', 1).ok, false);
+  assert.equal(c.getClone('C3').equipment.ammo['步枪弹'], 500, '超重失败后数量不变');
+
+  assert.equal(c.transferToWarehouse('C1', 'ammo', '步枪弹', 5).ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 1485);
+  assert.equal(c.getClone('C1').equipment.ammo['步枪弹'], 15);
+  assert.equal(c.transferToWarehouse('C1', 'ammo', '步枪弹', 999).ok, false);
+
+  // 装备槽：副武器仅手枪；原装备回仓；普通克隆体拒绝内置武器；IRI-8 拒绝常规枪械。
+  assert.equal(c.equipFromWarehouse('C1', 'primary', '制式步枪').ok, true);
+  assert.equal(c.equipFromWarehouse('C1', 'sidearm', '制式步枪').ok, false);
+  assert.equal(c.equipFromWarehouse('C1', 'sidearm', '手枪').ok, true);
+  assert.equal(c.equipFromWarehouse('C1', 'armor', '标准护甲').ok, true);
+  assert.equal(c.equipFromWarehouse('C1', 'primary', '狙击步枪').ok, true);
+  assert.equal(c.state.warehouse.weapons['制式步枪'], 1, '原主武器应回仓');
+  assert.equal(c.state.warehouse.weapons['狙击步枪'], undefined);
+  assert.equal(c.equipFromWarehouse('C1', 'primary', '溶解射线').ok, false);
+  assert.equal(c.equipFromWarehouse('C2', 'primary', '制式步枪').ok, false);
+  c.getClone('C2').equipment.primary = null;
+  assert.equal(c.equipFromWarehouse('C2', 'primary', '溶解射线').ok, true, 'IRI-8 可使用内置武器');
+  assert.equal(c.equipFromWarehouse('C1', 'bad', '手枪').ok, false);
+  assert.equal(c.unequipToWarehouse('C1', 'primary').ok, true);
+  assert.equal(c.unequipToWarehouse('C1', 'primary').ok, false);
+
+  // 仓库内移动/合并：同分类守恒，不同分类和同物品拒绝。
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 4).ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 1481);
+  assert.equal(c.state.warehouse.ammo['手枪弹'], 9);
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'weapons', '手枪', 1).ok, false);
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '步枪弹', 1).ok, false);
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 0).ok, false);
+}
+
+// 4. 动态仓库/背包布局：只渲染已占行 + 1 空行，容量无限。
+{
+  const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => ['武器' + i, 1]));
+  const { c } = freshCampaign({ warehouse: { weapons: nine, armor: {}, ammo: {}, items: {} } });
+  let g = warehouseGrid(c, { cols: 9 });
+  assert.equal(g.occupiedRows, 1);
+  assert.equal(g.rows, 2, '刚好占满一行时应多显示一行空行');
+  assert.equal(g.slots.length, 18);
+  assert.equal(g.capacity, Infinity);
+  assert.equal(g.stacks.length, 9);
+
+  c.state.warehouse.weapons['武器9'] = 1;
+  g = warehouseGrid(c, { cols: 9 });
+  assert.equal(g.occupiedRows, 2);
+  assert.equal(g.rows, 3);
+
+  const empty = freshCampaign();
+  g = warehouseGrid(empty.c, { cols: 9 });
+  assert.equal(g.rows, 1);
+  assert.equal(g.slots.length, 9);
+
+  const filtered = warehouseGrid(c, { cols: 9, search: '不存在的物品' });
+  assert.equal(filtered.stacks.length, 0);
+  assert.equal(filtered.rows, 1, '过滤后仍保留一个空行');
+
+  const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => ['W' + i, 1]));
+  const { c: c30 } = freshCampaign({ warehouse: { weapons: many, armor: {}, ammo: {}, items: {} } });
+  g = warehouseGrid(c30, { cols: 9 });
+  assert.equal(g.stacks.length, 30, '堆叠不能截断');
+  assert.equal(g.rows, 5);
+
+  const clone = c.getClone('C1');
+  clone.equipment.ammo = Object.fromEntries(Array.from({ length: 7 }, (_, i) => ['A' + i, 1]));
+  clone.equipment.items = {};
+  const bp = cloneGrid(c, clone, { cols: 6 });
+  assert.equal(bp.occupiedRows, 2);
+  assert.equal(bp.rows, 3);
+  assert.equal(bp.slots.length, 18);
+  assert.ok(bp.mass >= 0 && bp.capacity > 0);
+}
+
+// 5. 部署事务：缺货/资金不足不改变状态；补购+空投只扣一次；回滚完整恢复。
+{
+  const roster = [{
+    id: 'C1', name: '甲', type: 'IRI-1', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0, kit: 'standard',
+    equipment: { primary: null, sidearm: null, armor: null, ammo: { '步枪弹': 20 }, items: { '绷带': 2 } }, wounds: {}
+  }];
+  const { c } = freshCampaign({ money: 1000, roster });
+  const squads = [{ id: 'A', units: [{ rosterId: 'C1' }] }];
+  const mission = { id: 'm-test', name: '测试', sandbox: false };
+  const before = JSON.stringify(c.state);
+
+  let r = c.beginDeployment(squads, mission, { buyShortages: false });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'warehouse_shortage');
+  assert.equal(JSON.stringify(c.state), before, '缺货失败不能改变资金/仓库/started');
+
+  r = c.beginDeployment(squads, mission, { buyShortages: true });
+  assert.equal(r.ok, true);
+  assert.equal(c.state.started, true);
+  assert.equal(c.state.money, 1000 - (r.quote.airdropCost + r.quote.shortageCost), '空投与补购只扣一次');
+  assert.deepEqual(c.state.warehouse.ammo, {}, '补购的弹药随后被部署预扣');
+  const tx = r.tx;
+  c.rollbackDeployment(tx);
+  assert.equal(c.state.money, 1000);
+  assert.equal(c.state.started, false);
+  assert.deepEqual(c.state.warehouse, { weapons: {}, armor: {}, ammo: {}, items: {} });
+
+  c.state.money = 10;
+  r = c.beginDeployment(squads, mission, { buyShortages: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'insufficient_funds');
+  assert.equal(c.state.money, 10);
+  assert.equal(c.state.started, false);
+
+  // 没有仓库缺口时，buyShortages=true 也必须先检查空投费，不能落到通用失败。
+  const bare = [{
+    id: 'C1', name: '甲', type: 'IRI-1', xp: 0, rank: 0, status: 'ready', recoveryMissions: 0, kit: 'standard',
+    equipment: { primary: null, sidearm: null, armor: null, ammo: {}, items: {} }, wounds: {}
+  }];
+  const { c: bareCampaign } = freshCampaign({ money: 1, roster: bare });
+  r = bareCampaign.beginDeployment([{ id: 'A', units: [{ rosterId: 'C1' }] }], mission, { buyShortages: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'insufficient_funds');
+  assert.equal(bareCampaign.state.money, 1);
+  assert.equal(bareCampaign.state.started, false);
+
+  // 保存失败必须可见，而不是静默吞掉。
+  const failing = { getItem: () => null, setItem: () => { throw new Error('quota'); } };
+  const failCampaign = new Campaign(realData, failing);
+  let saveError = null;
+  failCampaign.onSaveError = (e) => { saveError = e; };
+  const saved = failCampaign.save();
+  assert.equal(saved.ok, false);
+  assert.ok(saveError, 'save() 失败时应通知 onSaveError');
+  const memoryOnly = new Campaign(realData, null);
+  assert.equal(memoryOnly.save().skipped, true);
+
+  // App 源码契约：不得再覆盖 fatal 方法，必须使用部署事务。
+  const appSource = fs.readFileSync(path.join(root, 'src/app/App.js'), 'utf8');
+  assert.ok(!appSource.includes('this.fatal = false'), 'App.startMission 不应覆盖 fatal');
+  assert.ok(appSource.includes('beginDeployment'), 'App.startMission 应使用部署事务');
+}
+
+// 5b. 增援事务：库存不足不扣款；成功扣款/预扣可回滚；沙盒免费。
+{
+  const { c } = freshCampaign({
+    money: 1000,
+    warehouse: { weapons: { '制式步枪': 1 }, armor: { '标准护甲': 1 }, ammo: { '步枪弹': 10 }, items: {} }
+  });
+  const clone = c.getClone('C1');
+  clone.equipment = { primary: '制式步枪', sidearm: null, armor: '标准护甲', ammo: { '步枪弹': 5 }, items: {} };
+  const before = JSON.stringify(c.state);
+  let r = c.beginReinforcement(['C1'], 100);
+  assert.equal(r.ok, true);
+  assert.equal(c.state.money, 900);
+  assert.deepEqual(c.state.warehouse.weapons, {});
+  assert.deepEqual(c.state.warehouse.armor, {});
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 5);
+  c.rollbackDeployment(r.tx);
+  assert.equal(JSON.stringify(c.state), before, '增援回滚必须恢复资金与仓库');
+
+  c.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} };
+  r = c.beginReinforcement(['C1'], 100);
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'warehouse_shortage');
+  assert.equal(c.state.money, 1000, '增援库存不足不能扣款');
+
+  const sandbox = Campaign.createSandbox(realData, c);
+  r = sandbox.beginReinforcement(['C1'], 999);
+  assert.equal(r.ok, true);
+  assert.equal(r.tx.sandbox, true);
+}
+
+// 6. 沙盒隔离：独立内存战役，购买/装备/转移不触碰正式状态与 localStorage。
+{
+  const { c: official, mem } = freshCampaign({
+    warehouse: { weapons: { '手枪': 1 }, armor: {}, ammo: { '步枪弹': 10 }, items: {} }
+  });
+  official.state.roster[0].status = 'recovering';
+  official.save();
+  const officialBefore = JSON.stringify(official.state);
+  const storageBefore = mem.get('ha_campaign_v1');
+
+  const sandbox = Campaign.createSandbox(realData, official);
+  assert.equal(sandbox.sandbox, true);
+  assert.equal(sandbox.storage, null);
+  assert.ok(sandbox.state.money > 1e6);
+  assert.ok(sandbox.state.roster.every(cl => cl.status === 'ready'));
+
+  assert.equal(sandbox.buyWeapon('手枪').ok, true);
+  assert.equal(sandbox.buyAmmo('步枪弹', 10).ok, true);
+  assert.equal(sandbox.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 1).ok, true);
+  assert.equal(sandbox.equipFromWarehouse('C1', 'primary', '手枪').ok, true);
+  assert.equal(sandbox.save().skipped, true);
+  assert.equal(JSON.stringify(official.state), officialBefore, '沙盒操作不能修改正式战役');
+  assert.equal(mem.get('ha_campaign_v1'), storageBefore, '沙盒操作不能写入正式 localStorage');
+  sandbox.state.roster[0].name = '沙盒改名';
+  assert.notEqual(official.state.roster[0].name, '沙盒改名', '沙盒状态必须是深拷贝');
+}
+
+// 7. 距离边界：低温护卫、防空威胁与判定圈都按欧氏距离和包含边界计算。
+{
+  assert.equal(withinColdGuard(0, 0, 0, 0, 10), true);
+  assert.equal(withinColdGuard(10, 0, 0, 0, 10), true);
+  assert.equal(withinColdGuard(10.01, 0, 0, 0, 10), false);
+  assert.equal(withinAntiAir(500, 0, 0, 0), true);
+  assert.equal(withinAntiAir(500.01, 0, 0, 0), false);
+  const zone = { get: (k) => k === 'zone' ? { radius: 10, baseY: 0, verticalRange: 10 } : k === 'transform' ? { x: 0, y: 0, z: 0 } : null };
+  assert.equal(zoneContains(zone, { x: 10, y: 2, z: 0 }), true);
+  assert.equal(zoneContains(zone, { x: 10.01, y: 2, z: 0 }), false);
+
+  const radio = {
+    id: 'R1', alive: true,
+    get(key) {
+      if (key === 'unit') return { def: { role: 'radio' } };
+      if (key === 'health') return { downed: false };
+      if (key === 'transform') return { x: 0, y: 0, z: 0, yaw: 0 };
+      if (key === 'bark') return null;
+      if (key === 'ai') return { lastBark: {} };
+      return null;
+    }
+  };
+  const notes = [];
+  const events = [];
+  const artWorld = {
+    time: 0, session: { mission: { support: { artillery: true } }, upgrades: { artillery: 0 } },
+    artillery: { cooldown: 0, missions: [] }, queryTeam: () => [radio],
+    notify: (m) => notes.push(m), eventBus: { emit: (e, p) => events.push([e, p]) },
+    config: { ai: { artillery: { shells: 1, cooldown: 60, delay: 3, spread: 10, damage: 1, R: -1, radius: 1 } } },
+    rng: () => 0.5
+  };
+  assert.equal(requestArtillery(artWorld, 900, 0), true, '900m 边界应允许炮击');
+  artWorld.artillery.cooldown = 0;
+  artWorld.artillery.missions = [];
+  assert.equal(requestArtillery(artWorld, 900.01, 0), false, '超过 900m 应拒绝炮击');
+  assert.ok(notes.some(n => n.includes('超出')));
+}
+
+// 8. 增援/全灭/超时：有预备队时保持 active；超时优先判失败；无预备队全灭判失败。
+{
+  const endSession = (over = {}) => ({
+    status: 'active', elapsed: 0, objectives: [{ done: true }], extracted: [],
+    reserve: [], startPlayerCount: 1, mission: { id: 'm', name: 'm', reward: {} },
+    kills: 0, killsByType: {}, deadRosterIds: [], deploymentCost: 0, result: null, ...over
+  });
+  const endWorld = (players = [], linked = true) => {
+    const notes = [];
+    return {
+      notes, config: { economy: {} }, queryTeam: () => players,
+      squadHasLink: () => linked, notify: (m) => notes.push(m),
+      eventBus: { emit: () => {} }
+    };
+  };
+
+  let s = endSession({ reserve: ['C1'] });
+  let w = endWorld([]);
+  checkEnd(w, s);
+  assert.equal(s.status, 'active', '有预备队时地面全灭不应立即失败');
+  assert.equal(w.notes.filter(n => n.includes('预备队')).length, 1);
+  checkEnd(w, s);
+  assert.equal(w.notes.filter(n => n.includes('预备队')).length, 1, '预备队提示只出现一次');
+
+  s = endSession({ reserve: ['C1'], elapsed: 3601 });
+  w = endWorld([]);
+  checkEnd(w, s);
+  assert.equal(s.status, 'ended');
+  assert.equal(s.result.success, false);
+  assert.ok(s.result.reason.includes('超时'));
+
+  s = endSession();
+  w = endWorld([]);
+  checkEnd(w, s);
+  assert.equal(s.status, 'ended');
+  assert.equal(s.result.success, false);
+
+  s = endSession({ extracted: [{ rosterId: 'C1' }] });
+  w = endWorld([]);
+  checkEnd(w, s);
+  assert.equal(s.status, 'ended');
+  assert.equal(s.result.success, true);
+
+  const linkedEntity = { get: (k) => k === 'team' ? { squadId: 'A', name: '甲' } : k === 'unit' ? { rosterId: 'C1' } : null };
+  s = endSession();
+  w = endWorld([linkedEntity], false);
+  checkEnd(w, s);
+  assert.equal(s.status, 'ended');
+  assert.ok(s.result.reason.includes('失联'));
+
+  assert.equal(typeof Object.getOwnPropertyDescriptor(GameSession.prototype, 'reserve').get, 'function');
+  assert.equal(typeof Object.getOwnPropertyDescriptor(GameSession.prototype, 'pods').get, 'function');
+}
+
+// 9. 键位与存档：作用域冲突、改键/恢复默认、SaveZip 校验、畸形 ZIP 拒绝。
+{
+  assert.equal(scopesConflict('direct', 'command'), true);
+  assert.equal(scopesConflict('direct', 'camera'), false);
+  assert.equal(scopesConflict('tactics', 'support'), true);
+  assert.equal(scopesConflict('system', 'command'), false);
+
+  const original = {};
+  const ok = applyKeybind(original, 'hold', 'z');
+  assert.equal(ok.ok, true);
+  assert.equal(ok.settings.keybinds.hold, 'z');
+  assert.equal(original.keybinds, undefined, 'applyKeybind 不能原地修改入参');
+  assert.equal(applyKeybind({}, 'hold', 'w').ok, false, '战术键与镜头键不能共用');
+  assert.equal(applyKeybind({}, 'directForward', 'q').ok, false, '接管键与全选不能共用');
+  assert.equal(applyKeybind({}, 'pause', 'f1').ok, false, '固定键不能绑定');
+  assert.equal(applyKeybind({}, 'devConsole', 'x').ok, false, '系统固定动作不能改键');
+  assert.ok(conflictText({ kind: 'reserved' }, 'f1').includes('固定'));
+
+  const reset = resetKeybind({ keybinds: { hold: 'z' } }, 'hold');
+  assert.equal(reset.ok, true);
+  assert.equal(reset.settings.keybinds.hold, undefined);
+  assert.equal(resetKeybind({ keybinds: { selectAll: 'h', hold: 'z' } }, 'hold').ok, false, '默认键被占用时应拒绝恢复');
+
+  assert.throws(() => validateSavePayload(null));
+  assert.throws(() => validateSavePayload({ version: 2, state: { version: 1 } }));
+  assert.throws(() => validateSavePayload({ version: 1, state: { version: 2 } }));
+  assert.throws(() => validateSavePayload({ version: 1, state: { version: 1, warehouse: { ammo: { '步枪弹': -1 } } } }));
+  const valid = validateSavePayload({ version: 1, state: rawState({ money: 7 }) });
+  assert.equal(valid.state.money, 7);
+  await assert.rejects(importSaveZip({ arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }));
+
+  assert.equal(KEYBIND_DEFS.hold.default, 'h');
+  assert.equal(KEYBIND_DEFS.artillery.default, 'y');
+  assert.ok(WAREHOUSE_TABS.some(t => t.id === 'weapons'));
+  assert.equal(SLOT_LABELS.primary, '主武器');
+}
+
+// 10. 音频：事件映射、节流、距离过滤、无播放器/无 AudioContext 静默降级。
+{
+  assert.equal(SFX_EVENT_MAP.weaponFire, 'weapon-fire');
+  assert.equal(SFX_EVENT_MAP.explosion, 'explosion');
+  assert.ok(SFX_THROTTLE_MS['weapon-fire'] > 0);
+  assert.ok(SFX_MAX_DISTANCE['weapon-fire'] > 0);
+
+  const played = [];
+  const router = new SfxRouter({ play: (sfx) => played.push(sfx), clock: () => 0 });
+  assert.equal(router.route('weaponFire', {}, 0), 'weapon-fire');
+  assert.equal(router.route('weaponFire', {}, 10), null, '高频枪声必须节流');
+  assert.equal(router.route('weaponFire', {}, 80), 'weapon-fire');
+  assert.equal(router.route('notify', { kind: 'warn' }, 1000), 'warning');
+  assert.equal(router.route('notify', { kind: 'info' }, 1100), null);
+
+  const near = new SfxRouter({ play: () => {}, listener: () => ({ x: 0, z: 0 }) });
+  assert.equal(near.route('weaponFire', { x: 1000, z: 0 }, 0), null, '远处枪声应被距离过滤');
+  assert.equal(near.route('weaponFire', { x: 100, z: 0 }, 0), 'weapon-fire');
+
+  const handlers = new Map();
+  const bus = {
+    on(e, f) { handlers.set(e, [...(handlers.get(e) || []), f]); },
+    off(e, f) { handlers.set(e, (handlers.get(e) || []).filter(x => x !== f)); },
+    emit(e, p) { for (const f of handlers.get(e) || []) f(p); }
+  };
+  const busPlayed = [];
+  const attached = new SfxRouter({ play: (sfx) => busPlayed.push(sfx), clock: () => 0 }).attach(bus);
+  bus.emit('weaponFire', {});
+  assert.equal(busPlayed.length, 1);
+  attached.detach();
+  bus.emit('weaponFire', {});
+  assert.equal(busPlayed.length, 1, 'detach 后不应继续响应事件');
+  assert.doesNotThrow(() => new SfxRouter().route('weaponFire', {}, 0));
+}
+
+// 11. 寻路与任务点位：区分 blocked / budget / found，预算耗尽不当作不可达。
+{
+  const flatMap = {
+    size: 100, half: 50,
+    isBlocked: () => false, slopeAt: () => 0, isWater: () => false,
+    isRoad: () => false, isSwamp: () => false, isField: () => false, waterDepth: () => 0
+  };
+  const ps = new PathService(flatMap, 4);
+  const found = ps.findPathDetailed({ x: -40, z: -40 }, { x: 40, z: 40 });
+  assert.equal(found.ok, true);
+  assert.equal(found.status, 'found');
+  const budget = ps.findPathDetailed({ x: -40, z: -40 }, { x: 40, z: 40 }, { maxNodes: 1 });
+  assert.equal(budget.status, 'budget');
+
+  const fakeMap = {
+    pathService: {
+      findPathDetailed: () => ({ ok: false, status: 'budget', path: null })
+    }
+  };
+  assert.deepEqual(isPointReachable(fakeMap, { x: 0, z: 0 }, { x: 10, z: 10 }), { ok: true, status: 'budget' });
+  fakeMap.pathService.findPathDetailed = () => ({ ok: false, status: 'blocked', path: null });
+  assert.equal(isPointReachable(fakeMap, { x: 0, z: 0 }, { x: 10, z: 10 }).ok, false);
+  fakeMap.pathService.findPathDetailed = () => ({ ok: true, status: 'found', path: [{ x: 9, z: 10 }] });
+  assert.equal(isPointReachable(fakeMap, { x: 0, z: 0 }, { x: 10, z: 10 }).ok, true);
+
+  const prepMap = {
+    isBlocked: () => false, isWater: () => false, findOpenPoint: () => ({ x: 50, z: 50 }),
+    pathService: { findPathDetailed: () => ({ ok: true, status: 'found', path: [{ x: 30, z: 30 }] }) }
+  };
+  const prepared = prepareMissionPoints(prepMap, { range: () => 0 }, { x: 0, z: 0 }, { x: 30, z: 30 });
+  assert.deepEqual(prepared.insertion, { x: 0, z: 0 });
+  assert.deepEqual(prepared.extraction, { x: 30, z: 30 });
+  assert.deepEqual(prepared.warnings, []);
+}
+
+// 12. 仓库配装纯函数：数量校验、拖拽解析与转移路由。
+{
+  const { c } = freshCampaign({
+    warehouse: { weapons: { '制式步枪': 1, '手枪': 1 }, armor: {}, ammo: { '步枪弹': 10, '手枪弹': 3 }, items: {} }
+  });
+  assert.equal(parseQuantity('5'), 5);
+  assert.equal(parseQuantity(5), 5);
+  for (const bad of ['', '0', '-1', '1.5', 'abc', null, 1.5, -1, 0]) assert.equal(parseQuantity(bad), null);
+  assert.equal(parseDragPayload('not json'), null);
+  assert.equal(parseDragPayload(JSON.stringify({ source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 2 })).count, 2);
+  assert.equal(parseDragPayload(JSON.stringify({ source: 'bad', kind: 'ammo', name: '步枪弹', count: 2 })), null);
+  assert.equal(dropSpec('slot', { kind: 'weapons', name: '制式步枪', cloneId: 'C1', slot: 'primary', count: 9 }).count, 1);
+
+  let r = applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 2 }), { source: 'backpack', cloneId: 'C1' });
+  assert.equal(r.ok, true);
+  assert.equal(c.getClone('C1').equipment.ammo['步枪弹'], 2);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 8);
+
+  r = applyDrop(c, dropSpec('backpack', { kind: 'ammo', name: '步枪弹', count: 1, cloneId: 'C1' }), { source: 'warehouse' });
+  assert.equal(r.ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 9);
+
+  r = applyDrop(c, dropSpec('warehouse', { kind: 'weapons', name: '制式步枪', count: 1 }), { source: 'slot', cloneId: 'C1', slot: 'primary' });
+  assert.equal(r.ok, true);
+  assert.equal(c.getClone('C1').equipment.primary, '制式步枪');
+
+  r = applyDrop(c, dropSpec('slot', { kind: 'weapons', name: '制式步枪', cloneId: 'C1', slot: 'primary' }), { source: 'warehouse' });
+  assert.equal(r.ok, true);
+  assert.equal(c.getClone('C1').equipment.primary, null);
+
+  r = applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '手枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '步枪弹' });
+  assert.equal(r.ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 10);
+  assert.equal(c.state.warehouse.ammo['手枪弹'], 2);
+
+  assert.equal(applyDrop(c, null, { source: 'warehouse' }).ok, false);
+  assert.equal(applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'slot', cloneId: 'C1', slot: 'armor' }).ok, false);
+  assert.equal(applyDrop(c, dropSpec('backpack', { kind: 'ammo', name: '步枪弹', count: 1, cloneId: 'C1' }), { source: 'backpack', cloneId: 'C1' }).ok, false);
+  assert.equal(applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '' }).ok, false);
+}
 
 console.log('ALL_TESTS_OK');

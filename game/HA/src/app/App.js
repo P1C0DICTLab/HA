@@ -17,7 +17,7 @@ import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp, normAngle, yawTo } from '../core/math.js';
 import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
-import { AudioManager } from '../audio/AudioManager.js';
+import { AudioManager, SfxRouter } from '../audio/AudioManager.js';
 
 const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
 const DATA_LABELS = {
@@ -62,6 +62,13 @@ export class App {
     this._qualityCooldown = 0;
     this._handlersBound = false;
     this.keyCapture = null;
+    this.missionCampaign = null;
+    this.sfxRouter = null;
+  }
+
+  /** 当前界面/任务实际操作的战役：任务期间使用任务战役，沙盒部署期间使用沙盒战役。 */
+  currentCampaign() {
+    return this.missionCampaign || this.ui?.campaign || this.campaign;
   }
 
   async boot() {
@@ -82,6 +89,7 @@ export class App {
     this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
     this.setLoading(DATA_FILES.length + 3, LOAD_STEPS, '正在构建战术界面', '生成主菜单与操作终端…');
     this.ui = new UI(this);
+    this.campaign.onSaveError = (e) => this.ui?.toast?.(`存档写入失败：${e?.message || e}`, 'bad');
     this.ui.showMainMenu();
     this.bindGlobal();
     this.finishLoading();
@@ -128,35 +136,56 @@ export class App {
 
   // ---------------------------------------------------------------- mission
   startMission(mission, deployment) {
-    this.fatal = false;
-    const sandbox = !!mission?.sandbox;
+    const campaign = deployment?.campaign || this.ui?.campaign || this.campaign;
+    const sandbox = !!mission?.sandbox || !!campaign?.sandbox;
     const econ = this.data.economy;
-    const count = deployment?.squads?.reduce((n, sq) => n + (sq.units?.length || 0), 0) || 0;
-    const cost = sandbox ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
-    if (!sandbox && this.campaign.state.money < cost) {
-      this.ui.toast(`空投费用不足：需要 ₡${cost}`, 'bad');
-      return false;
-    }
-    if (!sandbox) {
-      this.campaign.state.money -= cost;
-      this.campaign.state.started = true;
-      this.campaign.save();
+    let tx = deployment?.tx;
+    let quote = deployment?.quote;
+    if (!sandbox && !tx) {
+      const r = campaign.beginDeployment(deployment?.squads || [], mission, { buyShortages: !!deployment?.buyShortages });
+      if (!r.ok) {
+        this.ui.toast(r.reason || '部署失败', 'bad');
+        return false;
+      }
+      tx = r.tx;
+      quote = r.quote;
     }
     this.cleanupMission();
     this.ui.clear();
     try {
-      this.session = new GameSession({ data: this.data, mission, deployment, campaign: this.campaign });
+      this.session = new GameSession({ data: this.data, mission, deployment, campaign });
     } catch (e) {
-      this.fatal(e);
-      return;
+      console.error(e);
+      try { campaign.rollbackDeployment?.(tx); } catch {}
+      this.ui.toast(`任务启动失败：${e?.message || e}`, 'bad');
+      try {
+        if (this.ui?.deployment) this.ui.renderDeployment();
+        else this.ui?.showMainMenu?.();
+      } catch {}
+      return false;
     }
+    const committed = campaign.commitDeployment?.(tx);
+    if (committed && committed.ok === false) {
+      this.ui.toast(`存档失败：${committed.reason || committed.error?.message || '未知错误'}`, 'warn');
+    }
+    this.missionCampaign = campaign;
     this.world = this.session.world;
+    const cost = sandbox ? 0 : (tx?.quote?.airdropCost ?? quote?.airdropCost ?? 0);
     this.world.session.deploymentCost = cost;
+    if (this.world.eventBus) {
+      this.sfxRouter = new SfxRouter({
+        play: (sfx) => { try { this.audio?.playSfx?.(sfx); } catch {} },
+        listener: () => {
+          const t = this.directUnit?.get?.('transform') || this.view?.rts?.target || null;
+          return t && Number.isFinite(t.x) && Number.isFinite(t.z) ? { x: t.x, z: t.z } : null;
+        }
+      }).attach(this.world.eventBus);
+    }
     this.selected = new Set(this.world.queryTeam('player'));
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
-    this.view.setRenderResolution(this.campaign.state.settings?.renderResolution || '1080p');
+    this.view.setRenderResolution(campaign.state.settings?.renderResolution || '1080p');
     this.applyQualityPreference();
-    this.view.showVision = this.campaign.state.settings?.showVision === true;
+    this.view.showVision = campaign.state.settings?.showVision === true;
     this.view.setSelection(this.selected);
     this.hud = new Hud(this);
     this.paused = false;
@@ -176,6 +205,7 @@ export class App {
     this.updateHint();
     this.hud?.refreshModes?.();
     this.hud?.refreshSpeed?.();
+    return true;
   }
 
   tick(dt) {
@@ -200,7 +230,7 @@ export class App {
   /** 根据实际帧率自动降级/恢复画质，避免第二、三张大地图被填充率拖死。 */
   adaptQuality(dt) {
     if (!this.view) return;
-    if ((this.campaign?.state?.settings?.quality || 'auto') !== 'auto') return;
+    if ((this.currentCampaign()?.state?.settings?.quality || 'auto') !== 'auto') return;
     const now = performance.now() / 1000;
     if (this._qualityCooldown > 0) { this._qualityCooldown -= dt; return; }
     if (now - this._qualityAt < 3) return;
@@ -226,13 +256,15 @@ export class App {
 
   applyQualityPreference() {
     if (!this.view) return;
-    const pref = this.campaign?.state?.settings?.quality || 'auto';
+    const pref = this.currentCampaign()?.state?.settings?.quality || 'auto';
     this._qualityAt = performance.now() / 1000;
     this._qualityCooldown = 0;
     if (pref !== 'auto') this.view.setQuality(pref);
   }
 
   cleanupMission() {
+    this.sfxRouter?.detach();
+    this.sfxRouter = null;
     if (this.loop) { this.loop.stop(); this.loop = null; }
     this.audio?.playMusic('menu');
     this.exitDirectControl(true);
@@ -253,18 +285,20 @@ export class App {
     this.leftMode = 'move';
     this.selectionBox = null;
     this.hideSelectionBox();
+    this.missionCampaign = null;
   }
 
   endMission(result) {
     if (this.ending) return;
     this.ending = true;
-    const sandbox = !!this.session?.mission?.sandbox;
+    const campaign = this.missionCampaign || this.ui?.campaign || this.campaign;
+    const sandbox = !!this.session?.mission?.sandbox || !!campaign?.sandbox;
     if (this.loop) this.loop.stop();
     if (!sandbox) {
       try {
-        this.campaign.applyResult(result);
-        this.campaign.returnMissionKits(result);
-        this.campaign.save();
+        campaign.applyResult(result);
+        campaign.returnMissionKits(result);
+        campaign.save();
       } catch (e) { console.error(e); }
     }
     const r = result;
@@ -281,7 +315,7 @@ export class App {
   }
 
   refreshKeybinds() {
-    this.keybinds = keybindsFor(this.campaign.state.settings);
+    this.keybinds = keybindsFor(this.currentCampaign().state.settings);
     this.hud?.refreshModes?.();
     this.hud?.refreshKeyLabels?.();
     if (this.session) this.updateHint();
@@ -329,7 +363,10 @@ export class App {
     canvas.addEventListener('wheel', (ev) => this.onWheel(ev), { passive: false });
     // 屏蔽浏览器原生右键菜单、拖拽与复制，避免玩家误操作离开战术界面。
     document.addEventListener('contextmenu', (ev) => ev.preventDefault(), true);
-    document.addEventListener('dragstart', (ev) => ev.preventDefault(), true);
+    document.addEventListener('dragstart', (ev) => {
+      if (ev.target?.closest?.('.inv-slot, [draggable="true"]')) return;
+      ev.preventDefault();
+    }, true);
     document.addEventListener('selectstart', (ev) => {
       if (!ev.target?.closest?.('input, textarea')) ev.preventDefault();
     }, true);
@@ -463,7 +500,7 @@ export class App {
   onContextMenu(ev) {
     ev.preventDefault();
     if (!this.session || this.view?.mode === 'direct' || this.view?.mode === '3d') return;
-    this.armedCommand = null;
+    if (this.armedCommand) { this.executeArmed(ev); return; }
     const units = this.selectedUnits();
     if (!units.length) return;
     const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 34 });
@@ -558,7 +595,7 @@ export class App {
     }
     const tag = ev.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
+    const binds = this.keybinds || keybindsFor(this.currentCampaign()?.state?.settings);
     if (this.isUiBlocking()) {
       // 只有暂停菜单（模态窗口）允许用暂停键 / Esc 恢复；全屏设置页不响应战场快捷键。
       const modalOnly = this.ui?.modalRoot?.children?.length && !this.ui?.root?.children?.length;
@@ -576,25 +613,7 @@ export class App {
     const direct = this.view?.mode === 'direct';
     const observe3d = this.view?.mode === '3d';
 
-    if (!ev.ctrlKey && !ev.metaKey) {
-      if (nk === normalizeKey(binds.speedReset)) { ev.preventDefault(); this.setSpeed(1); return; }
-      if (nk === normalizeKey(binds.speedUp)) { ev.preventDefault(); this.adjustSpeed(1); return; }
-      if (nk === normalizeKey(binds.speedDown)) { ev.preventDefault(); this.adjustSpeed(-1); return; }
-      if (nk === normalizeKey(binds.selectAll)) { ev.preventDefault(); this.selectAll(); return; }
-    }
-
-    // 镜头键：在 2.5D / 3D 视角按住生效。
-    if (!direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
-      const cameraHeld = ['panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut'];
-      const hit = cameraHeld.find(a => normalizeKey(binds[a]) === nk);
-      if (hit) {
-        this.keys[hit] = true;
-        if (hit === 'zoomIn' || hit === 'zoomOut') ev.preventDefault();
-        return;
-      }
-    }
-
-    // 接管键：按住移动，方向键作为别名。
+    // 接管作用域优先：与全局/镜头共用按键时由接管独占输入。
     if (direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
       const moveHeld = ['directForward', 'directBack', 'directLeft', 'directRight'];
       const hit = moveHeld.find(a => normalizeKey(binds[a]) === nk || (KEYBIND_DEFS[a].altKeys || []).map(normalizeKey).includes(nk));
@@ -611,6 +630,44 @@ export class App {
       if (nk === normalizeKey(binds.stance)) {
         ev.preventDefault();
         if (!ev.repeat) this.cycleDirectStance();
+        return;
+      }
+      if (nk === normalizeKey(binds.reload)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.reloadSelected();
+        return;
+      }
+      if (nk === normalizeKey(binds.grenade)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.directGrenade();
+        return;
+      }
+      if (nk === normalizeKey(binds.direct)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.exitDirectControl();
+        return;
+      }
+      if (nk === normalizeKey(binds.cancel)) {
+        ev.preventDefault();
+        if (!ev.repeat) this.exitDirectControl();
+        return;
+      }
+    }
+
+    if (!ev.ctrlKey && !ev.metaKey) {
+      if (nk === normalizeKey(binds.speedReset)) { ev.preventDefault(); this.setSpeed(1); return; }
+      if (nk === normalizeKey(binds.speedUp)) { ev.preventDefault(); this.adjustSpeed(1); return; }
+      if (nk === normalizeKey(binds.speedDown)) { ev.preventDefault(); this.adjustSpeed(-1); return; }
+      if (nk === normalizeKey(binds.selectAll)) { ev.preventDefault(); this.selectAll(); return; }
+    }
+
+    // 镜头键：在 2.5D / 3D 视角按住生效。
+    if (!direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
+      const cameraHeld = ['panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut'];
+      const hit = cameraHeld.find(a => normalizeKey(binds[a]) === nk);
+      if (hit) {
+        this.keys[hit] = true;
+        if (hit === 'zoomIn' || hit === 'zoomOut') ev.preventDefault();
         return;
       }
     }
@@ -642,6 +699,21 @@ export class App {
           this._3dHintAt = performance.now();
           this.ui.toast(`3D 观察模式：只能观察，按 ${keyLabel(binds.view)} 返回战术视角`, 'warn');
         }
+        return;
+      }
+    }
+    // B2 战术指令与 B3 支援：瞬发动作忽略按键重复。
+    if (!ev.repeat) {
+      if (nk === normalizeKey(binds.hold)) { ev.preventDefault(); this.holdSelected(); return; }
+      if (nk === normalizeKey(binds.cover)) { ev.preventDefault(); this.coverSelected(); return; }
+      if (nk === normalizeKey(binds.retreat)) { ev.preventDefault(); this.retreatSelected(); return; }
+      if (nk === normalizeKey(binds.extract)) { ev.preventDefault(); this.extractSelected(); return; }
+      if (nk === normalizeKey(binds.reinforce)) { ev.preventDefault(); this.armReinforce(); return; }
+      if (nk === normalizeKey(binds.returnPod)) { ev.preventDefault(); this.armReturnPod(); return; }
+      if (nk === normalizeKey(binds.artillery)) {
+        ev.preventDefault();
+        if (direct) { this.ui.toast('先退出接管再呼叫炮击', 'warn'); return; }
+        this.armCommand('artillery');
         return;
       }
     }
@@ -812,10 +884,11 @@ export class App {
 
   toggleVision() {
     if (!this.session || !this.view) return;
-    const settings = this.campaign.state.settings || (this.campaign.state.settings = {});
+    const campaign = this.currentCampaign();
+    const settings = campaign.state.settings || (campaign.state.settings = {});
     settings.showVision = !settings.showVision;
     this.view.showVision = settings.showVision;
-    this.campaign.save();
+    campaign.save();
     this.ui.toast(settings.showVision ? `视野锥：开启（${keyLabel(this.keybinds?.vision || 'f1')}）` : `视野锥：关闭（${keyLabel(this.keybinds?.vision || 'f1')}）`, 'info');
     this.hud?.refreshModes?.();
   }
@@ -831,9 +904,18 @@ export class App {
 
   armCommand(cmd) {
     if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能下达指挥', 'warn'); return; }
-    if (!this.selectedUnits().length) { this.ui.toast('先选择单位', 'warn'); return; }
+    if (this.view?.mode === 'direct') { this.ui.toast('先退出接管再下达支援指令', 'warn'); return; }
+    const supportCmd = cmd === 'artillery' || cmd === 'reinforce' || cmd === 'pod';
+    if (!supportCmd && !this.selectedUnits().length) { this.ui.toast('先选择单位', 'warn'); return; }
+    if (cmd === 'artillery') {
+      const support = this.session?.session?.mission?.support;
+      if (!support?.artillery && !support?.orbital) { this.ui.toast('该任务未启用炮击支援', 'warn'); return; }
+      const cd = this.world?.artillery?.cooldown || 0;
+      if (cd > 0) { this.ui.toast(`火炮冷却中：${Math.ceil(cd)}s`, 'warn'); return; }
+    }
     this.armedCommand = cmd;
     this.updateHint();
+    this.hud?.refreshModes?.();
     this.ui.toast({
       move: '选择地面位置移动', attackMove: '选择地面位置攻击移动',
       attack: '选择敌方单位攻击', focus: '选择敌方单位集火',
@@ -847,8 +929,10 @@ export class App {
     const cmd = this.armedCommand;
     this.armedCommand = null;
     this.updateHint();
+    this.hud?.refreshModes?.();
+    const supportCmd = cmd === 'artillery' || cmd === 'reinforce' || cmd === 'pod';
     const units = this.selectedUnits();
-    if (!units.length) return;
+    if (!supportCmd && !units.length) return;
     if (cmd === 'attack' || cmd === 'focus' || cmd === 'suppress') {
       const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 36 });
       if (!enemy) { this.ui.toast('没有选中敌方单位', 'warn'); return; }
@@ -1020,20 +1104,26 @@ export class App {
     const s = this.session?.session;
     if (!s || s.status !== 'active') return false;
     if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
-    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const campaign = this.missionCampaign || this.ui?.campaign || this.campaign;
+    const size = this.data.economy.squadSize + (campaign.upgrades.squad || 0);
     const ids = s.reserve.slice(0, size);
+    if (!ids.length || !ids.every(id => campaign.getClone(id))) {
+      this.ui.toast('预备队数据异常，无法空投增援', 'bad');
+      return false;
+    }
     const econ = this.data.economy;
-    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
-    const names = ids.map(id => this.campaign.getClone(id)?.name || id);
-    const canPay = this.campaign.state.money >= cost;
+    const free = !!(campaign.sandbox || s.mission?.sandbox);
+    const cost = free ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
+    const names = ids.map(id => campaign.getClone(id)?.name || id);
+    const canPay = free || campaign.state.money >= cost;
     this.ui.modal(`
       <div class="modal panel">
         <h2>增援空投</h2>
         <div class="small muted" style="line-height:1.8">落点 <b>${Math.round(x)}, ${Math.round(z)}</b>。空投会吸引附近敌军，建议先清理落点或选择掩体后方。</div>
         <div class="warehouse-box" style="margin-top:10px">
           <div class="wh-row"><span>人员</span><span>${ids.length} 人 · ${esc(names.join('、'))}</span></div>
-          <div class="wh-row"><span>费用</span><span>₡${cost}（基础 ${econ.airdropBase || 0} + 每人 ${econ.airdropPerPerson || 0}）</span></div>
-          <div class="wh-row"><span>余额</span><span class="${canPay ? '' : 'red'}">₡${this.campaign.state.money}${canPay ? '' : ' · 不足'}</span></div>
+          <div class="wh-row"><span>费用</span><span>${free ? '沙盒免费' : `₡${cost}（基础 ${econ.airdropBase || 0} + 每人 ${econ.airdropPerPerson || 0}）`}</span></div>
+          <div class="wh-row"><span>余额</span><span class="${canPay ? '' : 'red'}">₡${campaign.state.money}${canPay ? '' : ' · 不足'}</span></div>
         </div>
         <div class="row" style="justify-content:flex-end;margin-top:16px">
           <button data-x="cancel">取消</button>
@@ -1053,56 +1143,86 @@ export class App {
     const s = this.session?.session;
     if (!s || s.status !== 'active') return false;
     if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
-    const size = this.data.economy.squadSize + (this.campaign.upgrades.squad || 0);
+    const campaign = this.missionCampaign || this.ui?.campaign || this.campaign;
+    const size = this.data.economy.squadSize + (campaign.upgrades.squad || 0);
     const ids = s.reserve.slice(0, size);
+    if (!ids.length || !ids.every(id => campaign.getClone(id))) {
+      this.ui.toast('预备队数据异常，无法空投增援', 'bad');
+      return false;
+    }
     const econ = this.data.economy;
-    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
-    if (this.campaign.state.money < cost) { this.ui.toast(`增援空投费用不足：需要 ₡${cost}`, 'bad'); return false; }
+    const free = !!(campaign.sandbox || s.mission?.sandbox);
+    const cost = free ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
+    if (!free && campaign.state.money < cost) { this.ui.toast(`增援空投费用不足：需要 ₡${cost}`, 'bad'); return false; }
     const center = (x == null || z == null) ? s.insertionPoint : { x, z };
     if (this.world.mapService.isBlocked(center.x, center.z) || this.world.mapService.isDeepWater(center.x, center.z)) {
       const open = this.world.pathService.findNearbyOpen(center.x, center.z, 18);
       center.x = open.x; center.z = open.z;
     }
-    this.campaign.state.money -= cost;
-    this.campaign.save();
-    const sid = 'R' + (s.nextReinforceSquad = (s.nextReinforceSquad || 0) + 1);
-    let first = null;
-    ids.forEach((rid, i) => {
-      const clone = this.campaign.getClone(rid);
-      if (!clone) return;
-      const ang = (i / Math.max(1, ids.length)) * Math.PI * 2;
-      const r = 5 + Math.sqrt(i) * 2.2;
-      let px = center.x + Math.cos(ang) * r;
-      let pz = center.z + Math.sin(ang) * r;
-      if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
-        const open = this.world.pathService.findNearbyOpen(px, pz, 12);
-        px = open.x; pz = open.z;
-      }
-      const e = spawnClone(this.world, {
-        id: 'P-' + clone.id,
-        rosterId: clone.id,
-        type: clone.type,
-        name: clone.name,
-        squadId: sid,
-        x: px, z: pz,
-        loadout: clone.equipment,
-        xp: clone.xp,
-        rank: clone.rank,
-        wounds: clone.wounds,
-        upgrades: this.campaign.upgrades
-      });
-      e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
-      e.get('ai').weaponSkill = this.campaign.upgrades.marksmanship || 0;
-      s.playerUnitIds.add(e.id);
-      if (!first) first = e;
-    });
-    s.reserve = s.reserve.filter(id => !ids.includes(id));
-    if (first) {
-      this.world.squadCaptains.set(sid, first.id);
-      this.selected = new Set([first]);
-      this.view?.setSelection(this.selected);
+    const txr = campaign.beginReinforcement(ids, cost);
+    if (!txr.ok) {
+      const detail = (txr.shortages || []).slice(0, 3).map(x => `${x.name} 缺 ${x.missing}`).join(' · ');
+      this.ui.toast(`${txr.reason || '增援空投失败'}${detail ? `：${detail}` : ''}`, 'bad');
+      return false;
     }
-    this.ui.toast(`增援抵达：${ids.length} 人 · 费用 ₡${cost}`, 'good');
+    const tx = txr.tx;
+    const sid = 'R' + (s.nextReinforceSquad = (s.nextReinforceSquad || 0) + 1);
+    const spawned = [];
+    let first = null;
+    try {
+      ids.forEach((rid, i) => {
+        const clone = campaign.getClone(rid);
+        if (!clone) throw new Error(`预备队成员不存在：${rid}`);
+        const ang = (i / Math.max(1, ids.length)) * Math.PI * 2;
+        const r = 5 + Math.sqrt(i) * 2.2;
+        let px = center.x + Math.cos(ang) * r;
+        let pz = center.z + Math.sin(ang) * r;
+        if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
+          const open = this.world.pathService.findNearbyOpen(px, pz, 12);
+          px = open.x; pz = open.z;
+        }
+        const e = spawnClone(this.world, {
+          id: 'P-' + clone.id,
+          rosterId: clone.id,
+          type: clone.type,
+          name: clone.name,
+          squadId: sid,
+          x: px, z: pz,
+          loadout: clone.equipment,
+          xp: clone.xp,
+          rank: clone.rank,
+          wounds: clone.wounds,
+          upgrades: campaign.upgrades
+        });
+        e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
+        e.get('ai').weaponSkill = campaign.upgrades.marksmanship || 0;
+        spawned.push(e);
+        s.playerUnitIds.add(e.id);
+        if (!first) first = e;
+      });
+      s.reserve = s.reserve.filter(id => !ids.includes(id));
+      if (first) {
+        this.world.squadCaptains.set(sid, first.id);
+        this.selected = new Set([first]);
+        this.view?.setSelection(this.selected);
+      }
+      const committed = campaign.commitDeployment?.(tx);
+      if (committed && committed.ok === false) {
+        this.ui.toast(`增援存档失败：${committed.reason || committed.error?.message || '未知错误'}`, 'warn');
+      }
+    } catch (e) {
+      console.error(e);
+      for (const ent of spawned) {
+        try {
+          s.playerUnitIds?.delete(ent.id);
+          this.world.remove(ent.id);
+        } catch {}
+      }
+      try { campaign.rollbackDeployment?.(tx); } catch {}
+      this.ui.toast(`增援空投失败：${e?.message || e}`, 'bad');
+      return false;
+    }
+    this.ui.toast(free ? `增援抵达：${ids.length} 人 · 沙盒免费` : `增援抵达：${ids.length} 人 · 费用 ₡${txr.cost ?? cost}`, 'good');
     this.world.notify(`增援小队 ${sid} 已空投`, 'good');
     this.hud?.refreshUnitPanel();
     return true;
@@ -1438,11 +1558,13 @@ export class App {
           this.devLog('命令：money <n> · spawn <type> [n] · killall · win · lose · objective · end · tp <x> <z> · give <item> [n] · ammo <name> [n] · heal · god · time <s> · pause · stance <crouch|stand|run> · clear');
           this.devLog('单位类型：' + Object.keys(this.data.units).filter(k => this.data.units[k]?.kind).join(', '));
           break;
-        case 'money':
-          this.campaign.state.money = Math.max(0, Number(args[0] || 0));
-          this.campaign.save();
-          this.devLog(`资金 = ₡${this.campaign.state.money}`, 'ok');
+        case 'money': {
+          const campaign = this.currentCampaign();
+          campaign.state.money = Math.max(0, Number(args[0] || 0));
+          campaign.save();
+          this.devLog(`资金 = ₡${campaign.state.money}`, 'ok');
           break;
+        }
         case 'spawn': {
           if (!w || !s) { this.devLog('当前不在任务中', 'err'); break; }
           const type = args[0];
@@ -1653,7 +1775,7 @@ export class App {
   }
 
   pauseHint() {
-    const b = this.keybinds || keybindsFor(this.campaign?.state?.settings);
+    const b = this.keybinds || keybindsFor(this.currentCampaign()?.state?.settings);
     return `左键框选 · 右键 ${keyLabel(b.modeMove)}/${keyLabel(b.modeMarch)}/${keyLabel(b.modeForce)} 切换指令 · ${keyLabel(b.view)} 视角 · ${keyLabel(b.direct)} 接管 · ${keyLabel(b.pause)} 暂停<br>
       镜头 ${keyLabel(b.panForward)}${keyLabel(b.panLeft)}${keyLabel(b.panBack)}${keyLabel(b.panRight)} 平移 · ${keyLabel(b.rotateLeft)} ${keyLabel(b.rotateRight)} 旋转 · ${keyLabel(b.zoomIn)}/${keyLabel(b.zoomOut)} 拉近/拉远 · 滚轮缩放<br>
       ${keyLabel(b.selectAll)} 全选 · ${keyLabel(b.split)} 拆分 · ${keyLabel(b.merge)} 合并 · ${keyLabel(b.look)} 观察鼠标 · ${keyLabel(b.speedDown)} ${keyLabel(b.speedUp)} ${keyLabel(b.speedReset)} 调速 · ${keyLabel(b.cancel)} 取消/退出接管`;
@@ -1662,7 +1784,7 @@ export class App {
   updateHint() {
     const el = document.getElementById('hud-hint');
     if (!el) return;
-    const binds = this.keybinds || keybindsFor(this.campaign?.state?.settings);
+    const binds = this.keybinds || keybindsFor(this.currentCampaign()?.state?.settings);
     if (this.view?.mode === 'direct') {
       const stance = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance] || '正常';
       const move = `${keyLabel(binds.directForward)}${keyLabel(binds.directLeft)}${keyLabel(binds.directBack)}${keyLabel(binds.directRight)}`;
@@ -1674,8 +1796,8 @@ export class App {
       el.textContent = {
         move: '移动：点击地面', attackMove: '攻击移动：点击地面',
         attack: '攻击：点击敌人', focus: '集火：点击敌人',
-        suppress: '压制：点击敌人', artillery: '炮击：点击坐标（8 秒后弹着）',
-        reinforce: '增援：点击空投落点', pod: '返回舱：点击落点'
+        suppress: '压制：点击敌人', artillery: '炮击：右键点击坐标（8 秒后弹着）',
+        reinforce: '增援：右键点击空投落点', pod: '返回舱：右键点击落点'
       }[this.armedCommand] || '选择目标';
       el.style.color = 'var(--amber)';
       return;
@@ -1701,7 +1823,7 @@ export class App {
       version: this.data?.about?.version || '',
       mission: this.session?.mission?.id || '',
       mode: this.session ? 'mission' : 'menu',
-      resolution: this.campaign?.state?.settings?.renderResolution || '1080p'
+      resolution: this.currentCampaign()?.state?.settings?.renderResolution || '1080p'
     };
     if (typeof window.Tally?.openPopup === 'function') {
       try {
@@ -1836,7 +1958,8 @@ export class App {
     lines.push(`<b>FPS</b> ${fps.toFixed(1)} · <b>TPS</b> ${(this.loop?.tps || 0).toFixed(1)} · <b>丢弃 tick</b> ${this.loop?.droppedTicks || 0}`);
     lines.push(`<b>界面</b> ${this.session ? '任务' : (this.ui?.current ? '菜单/部署' : '启动中')} · <b>画质</b> ${this.view?.quality || '-'} · <b>速度</b> ×${this.loop?.timeScale || 1}`);
     if (!this.world) {
-      lines.push(`<b>资金</b> ₡${this.campaign?.money ?? 0} · <b>兵营</b> ${this.campaign?.roster?.length ?? 0} 人`);
+      const cc = this.currentCampaign();
+      lines.push(`<b>资金</b> ₡${cc?.money ?? 0} · <b>兵营</b> ${cc?.roster?.length ?? 0} 人`);
       body.innerHTML = lines.join('<br>');
       return;
     }

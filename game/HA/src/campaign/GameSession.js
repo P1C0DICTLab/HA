@@ -67,4 +67,7 @@ export class GameSession {
   get extractionZoneId() { return this.session.extractionZoneId; }
   get result() { return this.session.result; }
   get ended() { return this.session.status !== 'active'; }
+  get reserve() { return this.session.reserve || []; }
+  get pods() { return this.session.pods || []; }
+  get pointWarnings() { return this.session.pointWarnings || []; }
 }

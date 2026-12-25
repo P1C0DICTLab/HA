@@ -197,3 +197,15 @@
 /* direct-control stance / first-person aiming */
 #crosshair.aiming { transform: scale(.72); opacity: .95; }
 #hud .direct-hint { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-size: 10px; color: var(--amber); background: rgba(8,14,20,.72); padding: 4px 12px; white-space: nowrap; }
+
+/* tactics / support command groups */
+.command-bar .group-label { color: var(--muted); font-size: 9px; letter-spacing: 1px; padding: 0 2px; align-self: center; }
+.command-bar button.active { border-color: var(--cyan); color: var(--cyan); background: rgba(80, 200, 255, .12); }
+.command-bar button.active b { color: var(--amber); }
+.command-bar button.inactive { opacity: .42; }
+.command-bar .bar-status {
+  flex-basis: 100%; display: flex; justify-content: space-between; gap: 12px;
+  padding: 3px 5px 0; border-top: 1px solid rgba(120, 190, 220, .15);
+  color: var(--muted); font-size: 9px; line-height: 1.5;
+}
+.command-bar .bar-status span:empty { display: none; }

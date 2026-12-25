@@ -220,3 +220,115 @@ export class AudioManager {
     }
   }
 }
+
+// ---------------------------------------------------------------- 事件 → 音效路由（E1）
+// 纯逻辑，可独立测试：把战斗/爆炸/医疗/警告事件映射到现有音效，
+// 按音效节流并按监听位置过滤远处声音。缺少 AudioContext 时不抛错，由 AudioManager 静默降级。
+export const SFX_EVENT_MAP = {
+  weaponFire: 'weapon-fire',
+  explosion: 'explosion',
+  medical: 'medical',
+  uiClick: 'ui-click',
+  uiConfirm: 'ui-confirm'
+};
+
+export const SFX_THROTTLE_MS = {
+  'weapon-fire': 70,
+  explosion: 120,
+  medical: 250,
+  warning: 450,
+  'ui-click': 0,
+  'ui-confirm': 0
+};
+
+export const SFX_MAX_DISTANCE = {
+  'weapon-fire': 260,
+  explosion: 700,
+  medical: 180
+};
+
+export class SfxRouter {
+  constructor({ play = null, listener = null, clock = null, maxDistance = null } = {}) {
+    this.play = typeof play === 'function' ? play : () => {};
+    this.listener = typeof listener === 'function' ? listener : null;
+    this.clock = typeof clock === 'function' ? clock : () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    this.maxDistance = maxDistance || SFX_MAX_DISTANCE;
+    this._last = new Map();
+    this._bus = null;
+    this._handlers = null;
+    this.dropped = 0;
+    this.played = 0;
+  }
+
+  /** 将事件映射为音效名；notify 只有 warn/bad 会触发警告音。 */
+  mapEvent(type, payload = {}) {
+    if (type === 'notify') {
+      const kind = payload.kind || payload.level;
+      return kind === 'warn' || kind === 'bad' ? 'warning' : null;
+    }
+    return SFX_EVENT_MAP[type] || null;
+  }
+
+  _payloadPos(payload) {
+    if (!payload) return null;
+    const x = Number(payload.x ?? payload.position?.x);
+    const z = Number(payload.z ?? payload.position?.z);
+    if (Number.isFinite(x) && Number.isFinite(z)) return { x, z };
+    const tr = payload.entity?.get?.('transform') || payload.transform;
+    if (tr && Number.isFinite(tr.x) && Number.isFinite(tr.z)) return { x: tr.x, z: tr.z };
+    return null;
+  }
+
+  _tooFar(sfx, payload) {
+    const max = this.maxDistance?.[sfx];
+    if (!Number.isFinite(max) || !this.listener) return false;
+    const pos = this._payloadPos(payload);
+    if (!pos) return false;
+    const l = this.listener();
+    if (!l || !Number.isFinite(l.x) || !Number.isFinite(l.z)) return false;
+    return Math.hypot(pos.x - l.x, pos.z - l.z) > max;
+  }
+
+  /**
+   * 路由单条事件：返回实际播放的音效名，被过滤/节流/映射忽略则返回 null。
+   * 可在测试中直接传入 now 控制节流时间，不访问 DOM。
+   */
+  route(type, payload = {}, now = this.clock()) {
+    const sfx = this.mapEvent(type, payload);
+    if (!sfx) return null;
+    if (this._tooFar(sfx, payload)) return null;
+    const interval = SFX_THROTTLE_MS[sfx] ?? 0;
+    const last = this._last.get(sfx);
+    if (last !== undefined && now - last < interval) {
+      this.dropped++;
+      return null;
+    }
+    this._last.set(sfx, now);
+    this.played++;
+    try { this.play(sfx, payload); } catch { /* 音频不可用时静默降级 */ }
+    return sfx;
+  }
+
+  attach(bus) {
+    this.detach();
+    if (!bus || typeof bus.on !== 'function') return this;
+    this._bus = bus;
+    const make = (type) => (payload) => this.route(type, payload);
+    this._handlers = {
+      weaponFire: make('weaponFire'),
+      explosion: make('explosion'),
+      medical: make('medical'),
+      notify: make('notify')
+    };
+    for (const [evt, fn] of Object.entries(this._handlers)) bus.on(evt, fn);
+    return this;
+  }
+
+  detach() {
+    if (this._bus && this._handlers && typeof this._bus.off === 'function') {
+      for (const [evt, fn] of Object.entries(this._handlers)) this._bus.off(evt, fn);
+    }
+    this._bus = null;
+    this._handlers = null;
+  }
+}

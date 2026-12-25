@@ -610,7 +610,7 @@ function updateMorale(world, entity, ai, dt) {
       const c = g.get('unit')?.def?.comms;
       if (!c?.coldGuard || g === entity || g.get('health')?.downed) return false;
       const gt = g.get('transform');
-      return gt && tr && dist2(tr.x, tr.z, gt.x, gt.z) <= c.coldGuard * c.coldGuard;
+      return gt && tr && dist2(tr.x, tr.z, gt.x, gt.z) <= c.coldGuard;
     });
     if (!guarded) delta -= 0.25 * dt;
   }

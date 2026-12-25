@@ -241,6 +241,12 @@ function fireOnce(world, entity, target, w) {
       durationMs: 90, color: 0xffd27a, kind: 'muzzle'
     });
     emitGunshot(world, entity, def);
+    if (world.eventBus?.emit) {
+      world.eventBus.emit('weaponFire', {
+        entity, name: def.name, faction: entity.get('team')?.faction,
+        x: muzzle.x, z: muzzle.z, y: muzzle.y
+      });
+    }
     return;
   }
 
@@ -290,6 +296,12 @@ function fireOnce(world, entity, target, w) {
     color: isLaser ? 0x7dff9a : 0xffd27a, life: 0.08
   });
   emitGunshot(world, entity, def);
+  if (world.eventBus?.emit) {
+    world.eventBus.emit('weaponFire', {
+      entity, name: def.name, faction: entity.get('team')?.faction,
+      x: muzzle.x, z: muzzle.z, y: muzzle.y
+    });
+  }
   if (hits > 0) barkIf(world, entity, 'engage', 18);
   if (w.def.builtin && (w.energy ?? 0) <= 0) {
     ai.trigger = false;

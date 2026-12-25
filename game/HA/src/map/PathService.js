@@ -140,10 +140,14 @@ export class PathService {
     return null;
   }
 
-  findPath(start, goal, opts = {}) {
-    if (!start || !goal) return null;
+  /**
+   * 结构化寻路：区分到达 found、确认无路 blocked、以及搜索上限/预算耗尽 budget。
+   * 旧 findPath 保持兼容（仅在 found 时返回路径数组）。
+   */
+  findPathDetailed(start, goal, opts = {}) {
+    if (!start || !goal) return { ok: false, status: 'blocked', path: null };
     if (opts.flight) {
-      return [{ x: goal.x, z: goal.z }];
+      return { ok: true, status: 'found', path: [{ x: goal.x, z: goal.z }] };
     }
     if (!this.grid || this.dirty) this.build();
     let s = this.cellOf(start.x, start.z);
@@ -153,7 +157,7 @@ export class PathService {
     const n = this.n;
     const startKey = s.gz * n + s.gx;
     const goalKey = g.gz * n + g.gx;
-    if (startKey === goalKey) return [{ x: goal.x, z: goal.z }];
+    if (startKey === goalKey) return { ok: true, status: 'found', path: [{ x: goal.x, z: goal.z }] };
 
     const open = new Heap();
     const gScore = new Map([[startKey, 0]]);
@@ -167,7 +171,10 @@ export class PathService {
       [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
       [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]
     ];
-    while (open.size && nodes++ < maxNodes && this.nodesUsed < this.nodeBudget) {
+    let budgetExhausted = false;
+    while (open.size) {
+      if (nodes >= maxNodes || this.nodesUsed >= this.nodeBudget) { budgetExhausted = true; break; }
+      nodes++;
       this.nodesUsed++;
       const cur = open.pop();
       if (closed.has(cur.k)) continue;
@@ -182,7 +189,7 @@ export class PathService {
         }
         out.reverse();
         out.push({ x: goal.x, z: goal.z });
-        return this.smooth(out, { avoidWater: opts.costMode === 'safe' });
+        return { ok: true, status: 'found', path: this.smooth(out, { avoidWater: opts.costMode === 'safe' }) };
       }
       for (const [dx, dz, baseCost] of dirs) {
         const gx = cur.gx + dx, gz = cur.gz + dz;
@@ -201,8 +208,14 @@ export class PathService {
         }
       }
     }
+    if (budgetExhausted) return { ok: false, status: 'budget', path: null };
     // 无路可走时返回 null，避免把不可达目标误判为可达
-    return null;
+    return { ok: false, status: 'blocked', path: null };
+  }
+
+  findPath(start, goal, opts = {}) {
+    const r = this.findPathDetailed(start, goal, opts);
+    return r.ok ? r.path : null;
   }
 
   lineWalkable(x1, z1, x2, z2, opts = {}) {

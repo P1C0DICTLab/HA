@@ -12,6 +12,64 @@ export function normalizeUnitType(data, value) {
   return types.find(t => t.toLowerCase() === String(value).toLowerCase()) || value;
 }
 
+/**
+ * 判定从插入点到目标点是否可达。
+ * 预算耗尽 (budget) 不能当作“确认不可达”，否则会在大地图上误换撤离点；
+ * 返回 { ok, status }，status 为 found / blocked / budget。
+ */
+export function isPointReachable(map, insertion, p, { maxDist = 10, maxNodes = 5000 } = {}) {
+  const ps = map.pathService;
+  if (typeof ps.findPathDetailed === 'function') {
+    const d = ps.findPathDetailed(insertion, p, { maxNodes });
+    if (d.status === 'budget') return { ok: true, status: 'budget' };
+    if (!d.ok || !d.path?.length) return { ok: false, status: d.status || 'blocked' };
+    const last = d.path[d.path.length - 1];
+    return { ok: Math.hypot(last.x - p.x, last.z - p.z) <= maxDist, status: 'found' };
+  }
+  const path = ps.findPath(insertion, p, { maxNodes });
+  if (!path || !path.length) return { ok: false, status: 'blocked' };
+  const last = path[path.length - 1];
+  return { ok: Math.hypot(last.x - p.x, last.z - p.z) <= maxDist, status: 'found' };
+}
+
+/**
+ * 部署预览与正式任务共用的插入/撤离点准备逻辑。
+ * 传入已生成的 map 与确定性 rng，返回修正后的点位与提示。
+ */
+export function prepareMissionPoints(map, rng, insertion, extraction, opts = {}) {
+  const maxNodes = opts.maxNodes || 5000;
+  const warnings = [];
+  const openPoint = (p) => {
+    if (!p) return { x: 0, z: 0 };
+    if (map.isBlocked(p.x, p.z) || map.isWater(p.x, p.z)) {
+      const open = map.pathService.findNearbyOpen(p.x, p.z, 30);
+      return { x: open.x, z: open.z };
+    }
+    return { x: p.x, z: p.z };
+  };
+  const ins = openPoint(insertion);
+  let ext = openPoint(extraction);
+  const test = (p) => isPointReachable(map, ins, p, { maxDist: 10, maxNodes });
+  const first = test(ext);
+  if (first.status === 'budget') {
+    warnings.push('撤离点寻路预算耗尽，保留默认撤离点');
+  } else if (!first.ok) {
+    let placed = false;
+    for (let i = 0; i < 10; i++) {
+      const p = map.findOpenPoint(rng, 55);
+      const r = test(p);
+      if (r.ok) {
+        ext = { x: p.x, z: p.z };
+        placed = true;
+        if (r.status === 'budget') warnings.push('撤离点寻路预算耗尽，保留候选撤离点');
+        break;
+      }
+    }
+    if (!placed) warnings.push('未找到可达撤离点，保留默认点位');
+  }
+  return { insertion: ins, extraction: ext, warnings };
+}
+
 export function buildMission(data, mission, deployment, campaign) {
   const map = new MapGenerator(data).generate(mission);
   const world = new World(data);
@@ -19,22 +77,12 @@ export function buildMission(data, mission, deployment, campaign) {
   world.pathService = map.pathService;
   world.rng = new Rng((mission.map.seed || 1337) ^ 0x9e3779b9);
   const upgrades = campaign?.upgrades || {};
-  let insertion = map.insertionZones[deployment?.insertionIndex || 0] || map.insertionZones[0];
-  let extraction = map.extractionZones[deployment?.extractionIndex || 0] || map.extractionZones[0];
-  if (map.isBlocked(insertion.x, insertion.z) || map.isWater(insertion.x, insertion.z)) insertion = map.pathService.findNearbyOpen(insertion.x, insertion.z, 30);
-  if (map.isBlocked(extraction.x, extraction.z) || map.isWater(extraction.x, extraction.z)) extraction = map.pathService.findNearbyOpen(extraction.x, extraction.z, 30);
-  const reachable = (p, maxDist = 12) => {
-    const path = map.pathService.findPath(insertion, p, { maxNodes: 5000 });
-    if (!path || !path.length) return false;
-    const last = path[path.length - 1];
-    return Math.hypot(last.x - p.x, last.z - p.z) <= maxDist;
-  };
-  if (!reachable(extraction, 10)) {
-    for (let i = 0; i < 10; i++) {
-      const p = map.findOpenPoint(world.rng, 55);
-      if (reachable(p, 10)) { extraction = p; break; }
-    }
-  }
+  const rawInsertion = map.insertionZones[deployment?.insertionIndex || 0] || map.insertionZones[0];
+  const rawExtraction = map.extractionZones[deployment?.extractionIndex || 0] || map.extractionZones[0];
+  const points = prepareMissionPoints(map, world.rng, rawInsertion, rawExtraction);
+  const insertion = points.insertion;
+  const extraction = points.extraction;
+  const reachable = (p, maxDist = 12) => isPointReachable(map, insertion, p, { maxDist, maxNodes: 5000 }).ok;
   const biomeDef = data.mapgen.biomes[mission.map.biome] || data.mapgen.biomes.temperate;
   const env = {
     oxygen: mission.environment?.oxygen ?? biomeDef.oxygen ?? 1.0,
@@ -50,6 +98,7 @@ export function buildMission(data, mission, deployment, campaign) {
     mission, deployment, upgrades, environment: env, map, world,
     insertionPoint: { x: insertion.x, z: insertion.z },
     extractionPoint: { x: extraction.x, z: extraction.z },
+    pointWarnings: points.warnings,
     extractionRadius: mission.extraction?.radius || 30,
     extractionHold: mission.extraction?.hold || 5,
     extractionAntiAir: !!mission.extraction?.antiAir,

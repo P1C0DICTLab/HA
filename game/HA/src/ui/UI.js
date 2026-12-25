@@ -1,7 +1,11 @@
 import { MapGenerator } from '../map/MapGenerator.js';
+import { prepareMissionPoints } from '../campaign/MissionBuilder.js';
+import { Rng } from '../core/Rng.js';
 import { clamp } from '../core/math.js';
-import { KEYBIND_DEFS, KEYBIND_GROUPS, KEYBIND_ORDER, DEFAULT_KEYBINDS, MOUSE_BINDINGS, keybindsFor, keyLabel, normalizeKey, isModifiedKey, bindConflict } from '../app/Keybinds.js';
+import { KEYBIND_DEFS, KEYBIND_GROUPS, KEYBIND_ORDER, DEFAULT_KEYBINDS, MOUSE_BINDINGS, keybindsFor, keyLabel, normalizeKey, isModifiedKey, applyKeybind, resetKeybind, conflictText } from '../app/Keybinds.js';
 import { exportSaveZip, importSaveZip } from '../campaign/SaveZip.js';
+import { Campaign } from '../campaign/Campaign.js';
+import { InventoryUI } from './InventoryUI.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const OBJ_TEXT = { recon: '侦察', loot: '回收', eliminate: '清除', control: '控制', survive: '坚守' };
@@ -55,15 +59,44 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.data = app.data;
+    this.mainCampaign = app.campaign;
     this.campaign = app.campaign;
+    this.sandboxCampaign = null;
+    this.sandboxMission = null;
     this.root = document.getElementById('screen-root');
     this.modalRoot = document.getElementById('modal-root');
     this.previewMap = null;
+    this.shopReturn = null;
+    this.rosterReturn = null;
     this.previewMissionId = null;
     this.deployment = null;
     this.shopTab = 'weapons';
     this.shopCloneId = null;
     this.current = null;
+  }
+
+  campaignForSandbox() {
+    return this.sandboxCampaign || this.campaign;
+  }
+
+  isSandbox() {
+    return !!(this.campaign?.sandbox || this.sandboxCampaign);
+  }
+
+  /** 离开沙盒或从沙盒返回时必须恢复正式战役，确保正式存档不被读写。 */
+  restoreOfficialCampaign() {
+    this.campaign = this.mainCampaign;
+    this.sandboxCampaign = null;
+    this.sandboxMission = null;
+    this.deployment = null;
+    this.shopReturn = null;
+    this.rosterReturn = null;
+  }
+
+  showInventory(opts = {}) {
+    const returnTo = opts.returnTo || (this.deployment ? () => this.renderDeployment() : () => this.showMissionSelect());
+    const inv = new InventoryUI(this, { campaign: this.campaign, returnTo, cloneId: opts.cloneId });
+    inv.render();
   }
 
   clear() {
@@ -89,11 +122,13 @@ export class UI {
   }
 
   money() {
+    if (this.campaign?.sandbox) return '<span class="amber">沙盒 · 资金无限</span>';
     return `<span class="amber">₡ ${this.campaign.money}</span>`;
   }
 
   // ---------------------------------------------------------------- main menu
   showMainMenu() {
+    this.restoreOfficialCampaign();
     this.app.audio?.playMusic('menu');
     const c = this.campaign;
     const hasProgress = !!(c.state.started || c.state.missionsDone > 0 || c.state.totalKills > 0
@@ -118,6 +153,7 @@ export class UI {
             <div class="main-actions-head"><span>作战终端</span><small>OPERATIONS</small></div>
             ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
             <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与资金'}</small></button>
+            <button class="main-action" data-a="inventory"><span>仓库与配装</span><small>整理无限仓库、装备槽与克隆体背包</small></button>
             <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
             <button class="main-action" data-a="sandbox"><span>沙盒模式</span><small>自定义地图、敌军与目标进行测试</small></button>
             <button class="main-action" data-a="settings"><span>设置</span><small>按键、显示与音频</small></button>
@@ -131,6 +167,7 @@ export class UI {
       const continueBtn = root.querySelector('[data-a="continue"]');
       if (continueBtn) continueBtn.onclick = () => this.showMissionSelect();
       root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
+      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({ returnTo: () => this.showMainMenu() });
       root.querySelector('[data-a="tutorial"]').onclick = () => this.showTutorial();
       root.querySelector('[data-a="sandbox"]').onclick = () => this.showSandbox();
       const endingBtn = root.querySelector('[data-a="ending"]');
@@ -257,6 +294,7 @@ export class UI {
   }
 
   showSandbox() {
+    this.restoreOfficialCampaign();
     const proc = this.data.missions.procedural;
     const biomes = Object.entries(this.data.mapgen.biomes).map(([k, v]) => `<option value="${k}">${esc(v.name || k)}</option>`).join('');
     const ready = this.campaign.readyRoster();
@@ -379,7 +417,10 @@ export class UI {
       reward: { money: 0, unlock: [] },
       limits: { squads: 1, roster: players }
     };
+    this.sandboxCampaign = Campaign.createSandbox(this.data, this.mainCampaign || this.app.campaign);
+    this.campaign = this.sandboxCampaign;
     this.sandboxMission = mission;
+    this.deployment = null;
     this.showDeployment(mission);
     this.deployment.returnTo = 'sandbox';
     this.autoFill();
@@ -462,8 +503,9 @@ export class UI {
   }
 
   showMissionSelect() {
+    this.restoreOfficialCampaign();
     if (this.campaign.state.missionsDone >= 2) {
-      while (this.campaign.state.contracts.length < 3) this.campaign.generateContract(this.data.missions);
+      this.campaign.ensureContracts(3);
     }
     const missions = this.campaign.availableMissions(this.data.missions);
     const contracts = this.campaign.state.contracts.filter(c => !this.campaign.state.completed?.includes(c.id));
@@ -491,6 +533,7 @@ export class UI {
           <h1>行动选择<small>战役 / 合同</small></h1>
           <div class="head-actions">
             ${this.money()}
+            <button data-a="inventory">仓库与配装</button>
             <button data-a="roster">兵营</button>
             <button data-a="shop">装备商店</button>
             ${this.mainStoryComplete() ? `<button class="primary" data-a="ending">${this.campaign.state.ending ? '查看终局' : '终局抉择'}</button>` : ''}
@@ -514,8 +557,15 @@ export class UI {
         };
       });
       this.bindBack(() => this.showMainMenu());
-      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
-      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({ returnTo: () => this.showMissionSelect() });
+      root.querySelector('[data-a="roster"]').onclick = () => {
+        this.rosterReturn = () => this.showMissionSelect();
+        this.showRoster();
+      };
+      root.querySelector('[data-a="shop"]').onclick = () => {
+        this.shopReturn = () => this.showMissionSelect();
+        this.showShop();
+      };
       const endingBtn = root.querySelector('[data-a="ending"]');
       if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
     });
@@ -523,6 +573,17 @@ export class UI {
 
   // --------------------------------------------------------------- deployment
   showDeployment(mission) {
+    if (mission?.sandbox) {
+      if (!this.sandboxCampaign) {
+        this.sandboxCampaign = Campaign.createSandbox(this.data, this.mainCampaign || this.app.campaign);
+      }
+      this.campaign = this.sandboxCampaign;
+      this.sandboxMission = mission;
+    } else if (this.campaign?.sandbox) {
+      this.campaign = this.mainCampaign;
+      this.sandboxCampaign = null;
+      this.sandboxMission = null;
+    }
     const limits = mission.limits || {};
     const maxSquads = Math.min(this.data.economy.maxSquads, limits.squads || 2);
     let fresh = false;
@@ -560,6 +621,22 @@ export class UI {
     } catch (e) {
       console.error(e);
       this.previewMap = null;
+    }
+  }
+
+  /** 与 MissionBuilder 共用同一随机序列，预览最终插入/撤离点，避免部署页与实际任务偏差。 */
+  preparedPoints(mission, dep) {
+    const map = this.previewMap;
+    if (!map) return null;
+    const insRaw = map.insertionZones[dep.insertionIndex] || map.insertionZones[0];
+    const extRaw = map.extractionZones[dep.extractionIndex] || map.extractionZones[0];
+    if (!insRaw || !extRaw) return null;
+    try {
+      const rng = new Rng((mission.map?.seed || 1337) ^ 0x9e3779b9);
+      return prepareMissionPoints(map, rng, insRaw, extRaw);
+    } catch (e) {
+      console.error(e);
+      return null;
     }
   }
 
@@ -619,8 +696,9 @@ export class UI {
     let loadoutHtml = '<div class="empty-note">从左侧选择一名克隆体来配置套装。</div>';
     if (selectedClone) loadoutHtml = this.loadoutEditor(selectedClone);
     const deployedUnits = dep.squads.flatMap(sq => sq.units);
-    const kitShortages = this.campaign.kitShortages(deployedUnits);
-    const warehouseHtml = mission.sandbox
+    const isSandbox = !!(mission.sandbox || this.campaign.sandbox);
+    const kitShortages = isSandbox ? [] : this.campaign.kitShortages(deployedUnits);
+    const warehouseHtml = isSandbox
       ? '<div class="warehouse-box"><div class="tiny green">沙盒模式：不检查、不消耗仓库物资。</div></div>'
       : this.warehouseHtml(kitShortages);
     const lowOxygen = (mission.environment?.oxygen ?? 1) < 0.35;
@@ -629,16 +707,24 @@ export class UI {
 
     const ins = this.previewMap?.insertionZones || [];
     const ext = this.previewMap?.extractionZones || [];
-    const zoneOptions = (list, kind) => list.map((z, i) => `
+    const prepared = this.preparedPoints(mission, dep);
+    this._previewPrepared = prepared;
+    const zoneOptions = (list, kind, actual) => list.map((z, i) => {
+      const p = i === dep[kind + 'Index'] && actual ? actual : z;
+      return `
       <div class="zone-option ${dep[kind + 'Index'] === i ? 'active' : ''}" data-${kind}="${i}">
-        <span>${esc(z.label || ('点位 ' + (i + 1)))}</span><small>${Math.round(z.x)}, ${Math.round(z.z)}</small>
-      </div>`).join('') || '<div class="tiny muted">地图生成中…</div>';
+        <span>${esc(z.label || ('点位 ' + (i + 1)))}</span><small>${Math.round(p.x)}, ${Math.round(p.z)}</small>
+      </div>`;
+    }).join('') || '<div class="tiny muted">地图生成中…</div>';
+    const pointWarning = prepared?.warnings?.length
+      ? `<div class="tiny amber" style="margin-top:6px">${esc(prepared.warnings.join(' · '))}</div>`
+      : '';
 
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>部署<small>${esc(mission.name)}</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button><button data-a="shop">商店</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button><button data-a="shop">商店</button>${this.backButton()}</div>
         </div>
         <div class="deploy-layout">
           <div class="stack">
@@ -660,9 +746,10 @@ export class UI {
             </div>
             <div class="panel">
               <div class="panel-title">插入点</div>
-              ${zoneOptions(ins, 'insertion')}
+              ${zoneOptions(ins, 'insertion', prepared?.insertion)}
               <div class="panel-title" style="margin-top:14px">撤离点</div>
-              ${zoneOptions(ext, 'extraction')}
+              ${zoneOptions(ext, 'extraction', prepared?.extraction)}
+              ${pointWarning}
             </div>
           </div>
 
@@ -693,14 +780,14 @@ export class UI {
 
           <div class="stack">
             <div class="panel">
-              <div class="panel-title">套装与仓库</div>
+              <div class="row between"><div class="panel-title">套装与仓库</div><button class="small-btn" data-a="inventory-panel">仓库与配装</button></div>
               ${oxygenWarning}
               ${warehouseHtml}
               ${loadoutHtml}
             </div>
             <div class="panel">
               <div class="row between">
-                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : mission.sandbox ? `沙盒演练 · ${totalSelected} 人 · 无空投费用` : `空投 ₡${(this.data.economy.airdropBase || 0) + (this.data.economy.airdropPerPerson || 0) * totalSelected} · 返回舱（${this.data.economy.returnPodCapacity || 10} 人/具）₡${Math.ceil(totalSelected / (this.data.economy.returnPodCapacity || 10)) * (this.data.economy.returnPodBase || 0)}`}</span>
+                <span class="small muted">${totalSelected === 0 ? '至少选择 1 名克隆体' : isSandbox ? `沙盒演练 · ${totalSelected} 人 · 无空投费用` : `空投 ₡${(this.data.economy.airdropBase || 0) + (this.data.economy.airdropPerPerson || 0) * totalSelected} · 返回舱（${this.data.economy.returnPodCapacity || 10} 人/具）₡${Math.ceil(totalSelected / (this.data.economy.returnPodCapacity || 10)) * (this.data.economy.returnPodBase || 0)}`}</span>
                 <button class="primary" id="start-mission" ${totalSelected === 0 ? 'disabled' : ''}>开始任务 →</button>
               </div>
             </div>
@@ -709,8 +796,17 @@ export class UI {
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(() => this.deployment?.returnTo === 'sandbox' ? this.showSandbox() : this.showMissionSelect());
-      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
-      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
+      const openInventory = () => this.showInventory({ returnTo: () => this.renderDeployment() });
+      root.querySelector('[data-a="inventory"]').onclick = openInventory;
+      root.querySelector('[data-a="inventory-panel"]').onclick = openInventory;
+      root.querySelector('[data-a="roster"]').onclick = () => {
+        this.rosterReturn = () => this.renderDeployment();
+        this.showRoster();
+      };
+      root.querySelector('[data-a="shop"]').onclick = () => {
+        this.shopReturn = () => this.renderDeployment();
+        this.showShop();
+      };
       const endingBtn = root.querySelector('[data-a="ending"]');
       if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
       const pick = root.querySelector('#squad-pick');
@@ -857,23 +953,8 @@ export class UI {
         ${[...ammoTypes].map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.ammo[k] || 0}" data-ammo="${esc(k)}"><span class="tiny muted">× ${this.data.ammo[k]?.mass || 0.02}kg</span></div></div>`).join('') || '<div class="tiny muted">无</div>'}
         <div class="tiny muted" style="margin:8px 0 4px">物品（件）</div>
         ${itemKeys.map(k => `<div class="loadout-row"><label>${esc(k)}</label><div class="row"><input type="number" min="0" step="1" value="${e.items[k] || 0}" data-item="${esc(k)}"><span class="tiny muted">× ${(this.data.medical.treatments[k] || this.data.explosives[k])?.mass || 0.1}kg</span></div></div>`).join('')}
-        ${this.armoryHtml(canGuns)}
         <div class="row" style="margin-top:8px"><button class="small-btn" data-autoammo="1">补满弹药</button><button class="small-btn" data-clear="1">清空</button></div>
       </details>`;
-  }
-
-  armoryHtml(canGuns) {
-    const a = this.campaign.state.armory || {};
-    const weapons = Object.entries(a.weapons || {}).filter(([, n]) => n > 0);
-    const ammo = Object.entries(a.ammo || {}).filter(([, n]) => n > 0);
-    const items = Object.entries(a.items || {}).filter(([, n]) => n > 0);
-    if (!weapons.length && !ammo.length && !items.length) return '';
-    return `<div class="sep"></div><div class="tiny muted" style="margin-bottom:4px">军械库（点击领取）</div>
-      <div class="row wrap" style="gap:4px">
-        ${weapons.map(([k, n]) => `<button class="small-btn" data-armory-weapon="${esc(k)}" ${canGuns ? '' : 'disabled'}>${esc(k)} ×${n}</button>`).join('')}
-        ${ammo.map(([k, n]) => `<button class="small-btn" data-armory-ammo="${esc(k)}">${esc(k)} ×${n}</button>`).join('')}
-        ${items.map(([k, n]) => `<button class="small-btn" data-armory-item="${esc(k)}">${esc(k)} ×${n}</button>`).join('')}
-      </div>`;
   }
 
   bindLoadout(root) {
@@ -882,8 +963,12 @@ export class UI {
     const e = clone.equipment;
     root.querySelectorAll('[data-kit]').forEach(sel => {
       sel.onchange = () => {
-        if (!this.campaign.applyKit(clone, sel.value)) return;
-        this.campaign.save();
+        const r = this.campaign.applyKitDetailed(clone, sel.value);
+        if (!r.ok) {
+          this.toast(r.reason || '无法切换套装', 'bad');
+          sel.value = clone.kit || this.campaign.defaultKitForType(clone.type);
+          return;
+        }
         this.renderDeployment();
       };
     });
@@ -892,7 +977,13 @@ export class UI {
         const key = sel.dataset.eq;
         if (key === 'primary' || key === 'sidearm') {
           const next = sel.value || null;
-          if (!next) { e[key] = null; this.campaign.save(); this.renderDeployment(); return; }
+          if (!next) {
+            if (!e[key]) return;
+            const r = this.campaign.unequipToWarehouse(clone.id, key);
+            if (!r.ok) { this.toast(r.reason || '无法卸下', 'bad'); sel.value = e[key] || ''; return; }
+            this.renderDeployment();
+            return;
+          }
           if (next === e[key]) return;
           const r = this.campaign.buyWeapon(next, clone.id, key);
           if (!r.ok) { this.toast(r.reason || '无法装备', 'bad'); sel.value = e[key] || ''; return; }
@@ -912,9 +1003,9 @@ export class UI {
         if (n > old) {
           const r = this.campaign.buyAmmo(name, n - old, clone.id);
           if (!r.ok) { this.toast(r.reason || '无法购买弹药', 'bad'); inp.value = old; return; }
-        } else {
-          if (n > 0) e.ammo[name] = n; else delete e.ammo[name];
-          this.campaign.save();
+        } else if (n < old) {
+          const r = this.campaign.transferToWarehouse(clone.id, 'ammo', name, old - n);
+          if (!r.ok) { this.toast(r.reason || '无法退回弹药', 'bad'); inp.value = old; return; }
         }
         this.renderDeployment();
       };
@@ -927,50 +1018,10 @@ export class UI {
         if (n > old) {
           const r = this.campaign.buyItem(name, n - old, clone.id);
           if (!r.ok) { this.toast(r.reason || '无法购买物品', 'bad'); inp.value = old; return; }
-        } else {
-          if (n > 0) e.items[name] = n; else delete e.items[name];
-          this.campaign.save();
+        } else if (n < old) {
+          const r = this.campaign.transferToWarehouse(clone.id, 'items', name, old - n);
+          if (!r.ok) { this.toast(r.reason || '无法退回物品', 'bad'); inp.value = old; return; }
         }
-        this.renderDeployment();
-      };
-    });
-    root.querySelectorAll('[data-armory-weapon]').forEach(b => {
-      b.onclick = () => {
-        const name = b.dataset.armoryWeapon;
-        const a = this.campaign.state.armory;
-        if (!a?.weapons?.[name]) return;
-        if (e.primary) a.weapons[e.primary] = (a.weapons[e.primary] || 0) + 1;
-        a.weapons[name]--;
-        if (a.weapons[name] <= 0) delete a.weapons[name];
-        e.primary = name;
-        const ammo = this.data.weapons[name]?.ammo;
-        if (ammo && !(e.ammo[ammo] > 0)) e.ammo[ammo] = (this.data.weapons[name].mag || 10) * 3;
-        this.campaign.save();
-        this.renderDeployment();
-      };
-    });
-    root.querySelectorAll('[data-armory-ammo]').forEach(b => {
-      b.onclick = () => {
-        const name = b.dataset.armoryAmmo;
-        const a = this.campaign.state.armory;
-        if (!a?.ammo?.[name]) return;
-        const n = Math.min(30, a.ammo[name]);
-        a.ammo[name] -= n;
-        if (a.ammo[name] <= 0) delete a.ammo[name];
-        e.ammo[name] = (e.ammo[name] || 0) + n;
-        this.campaign.save();
-        this.renderDeployment();
-      };
-    });
-    root.querySelectorAll('[data-armory-item]').forEach(b => {
-      b.onclick = () => {
-        const name = b.dataset.armoryItem;
-        const a = this.campaign.state.armory;
-        if (!a?.items?.[name]) return;
-        a.items[name]--;
-        if (a.items[name] <= 0) delete a.items[name];
-        e.items[name] = (e.items[name] || 0) + 1;
-        this.campaign.save();
         this.renderDeployment();
       };
     });
@@ -998,9 +1049,16 @@ export class UI {
     };
     const clear = root.querySelector('[data-clear]');
     if (clear) clear.onclick = () => {
-      e.ammo = {};
-      e.items = {};
-      this.campaign.save();
+      const failures = [];
+      for (const [kind, label] of [['ammo', '弹药'], ['items', '物品']]) {
+        for (const [name, count] of Object.entries({ ...(e[kind] || {}) })) {
+          if (!(count > 0)) continue;
+          const r = this.campaign.transferToWarehouse(clone.id, kind, name, count);
+          if (!r.ok) failures.push(`${label} ${name}: ${r.reason || '退回失败'}`);
+        }
+      }
+      if (failures.length) this.toast(`退回仓库未完成：${failures[0]}`, 'bad');
+      else this.toast('弹药与物品已退回仓库', 'good');
       this.renderDeployment();
     };
   }
@@ -1049,59 +1107,86 @@ export class UI {
       ctx.lineWidth = i === this.deployment.extractionIndex ? 2 : 1;
       ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.stroke();
     });
+    const prepared = this._previewPrepared;
+    if (prepared?.insertion) {
+      const p = toPx(prepared.insertion);
+      ctx.strokeStyle = '#7fe3ff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p.x - 3, p.y); ctx.lineTo(p.x + 3, p.y); ctx.moveTo(p.x, p.y - 3); ctx.lineTo(p.x, p.y + 3); ctx.stroke();
+    }
+    if (prepared?.extraction) {
+      const p = toPx(prepared.extraction);
+      ctx.strokeStyle = '#7dffb0'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p.x - 3, p.y); ctx.lineTo(p.x + 3, p.y); ctx.moveTo(p.x, p.y - 3); ctx.lineTo(p.x, p.y + 3); ctx.stroke();
+    }
   }
 
-  startFromDeployment() {
+  startFromDeployment(opts = {}) {
     const dep = this.deployment;
+    if (!dep) return;
     const total = dep.squads.reduce((s, q) => s + q.units.length, 0);
     if (!total) return;
     const mission = dep.mission;
+    const campaign = mission.sandbox
+      ? (this.sandboxCampaign || (this.sandboxCampaign = Campaign.createSandbox(this.data, this.mainCampaign || this.app.campaign)))
+      : this.campaign;
+    this.campaign = campaign;
     const squads = dep.squads.filter(s => s.units.length).map(s => ({
       id: s.id,
       captainId: s.captainId,
-      units: s.units.filter(u => this.campaign.getClone(u.rosterId))
-        .map(u => ({ rosterId: u.rosterId, loadout: this.campaign.getClone(u.rosterId).equipment }))
+      units: s.units.filter(u => campaign.getClone(u.rosterId))
+        .map(u => ({ rosterId: u.rosterId, loadout: campaign.getClone(u.rosterId).equipment }))
     })).filter(s => s.units.length);
     if (!squads.length) { this.toast('没有可部署的克隆体', 'warn'); return; }
-    const count = squads.reduce((n, sq) => n + sq.units.length, 0);
-    const econ = this.data.economy;
-    const cost = (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * count;
-    if (!mission.sandbox) {
-      if (this.campaign.state.money < cost) { this.toast(`空投费用不足：需要 ₡${cost}`, 'bad'); return; }
-      const reserve = this.campaign.reserveDeploymentKits(squads);
-      if (!reserve.ok) {
-        this.showShortageModal(reserve, () => this.startFromDeployment());
-        return;
+    const r = campaign.beginDeployment(squads, mission, { buyShortages: !!opts.buyShortages });
+    if (!r.ok) {
+      if (r.code === 'warehouse_shortage') {
+        this.showShortageModal(r.quote || { shortages: r.shortages, cost: r.cost, totalCost: r.totalCost }, () => this.startFromDeployment({ buyShortages: true }));
+      } else {
+        this.toast(r.reason || '部署失败', 'bad');
       }
+      return;
     }
-    const payload = {
+    this.clear();
+    const ok = this.app.startMission(mission, {
       insertionIndex: dep.insertionIndex,
       extractionIndex: dep.extractionIndex,
-      squads
-    };
-    this.clear();
-    this.app.startMission(mission, payload);
+      squads,
+      campaign,
+      tx: r.tx,
+      quote: r.quote,
+      buyShortages: !!opts.buyShortages
+    });
+    if (ok === false) {
+      campaign.rollbackDeployment?.(r.tx);
+      this.showDeployment(mission);
+      if (dep.returnTo) this.deployment.returnTo = dep.returnTo;
+    }
   }
 
-  showShortageModal(reserve, onReady) {
-    const rows = reserve.shortages.map(s => `<div class="row between tiny"><span>${esc(s.name)}</span><span>缺 ${s.missing} · ₡${Math.ceil(s.missing * s.price)}</span></div>`).join('');
+  showShortageModal(quoteOrReserve, onReady) {
+    const q = quoteOrReserve || {};
+    const shortages = q.shortages || [];
+    const cost = q.shortageCost ?? q.cost ?? 0;
+    const need = q.totalCost ?? cost;
+    const affordable = this.campaign.money >= need;
+    const rows = shortages.map(s => `<div class="row between tiny"><span>${esc(s.name)}</span><span>缺 ${s.missing} · ₡${Math.ceil(s.missing * s.price)}</span></div>`).join('');
     this.modal(`
       <div class="modal panel">
         <h2>仓库库存不足</h2>
         <p class="muted small">以下套装物资不足。可以直接购买缺失部分并继续部署，或返回调整编组。</p>
         <div class="shortage-list">${rows}</div>
-        <div class="row between" style="margin-top:14px"><span class="amber">预计 ₡${reserve.cost}</span><span class="tiny muted">当前 ₡${this.campaign.money}</span></div>
+        <div class="row between" style="margin-top:14px"><span class="amber">补购 ₡${cost}${need !== cost ? ` · 含空投合计 ₡${need}` : ''}</span><span class="tiny muted">当前 ₡${this.campaign.money}</span></div>
         <div class="row" style="justify-content:flex-end;margin-top:16px">
           <button data-x="cancel">返回调整</button>
-          <button class="primary" data-x="buy" ${this.campaign.money < reserve.cost ? 'disabled' : ''}>购买缺失并开始</button>
+          <button class="primary" data-x="buy" ${affordable ? '' : 'disabled'}>购买缺失并开始</button>
         </div>
       </div>`, (root) => {
       root.querySelector('[data-x="cancel"]').onclick = () => this.closeModal();
       root.querySelector('[data-x="buy"]').onclick = () => {
-        const r = this.campaign.purchaseShortages(reserve.shortages);
-        if (!r.ok) { this.toast(r.reason || '购买失败', 'bad'); return; }
+        if (!affordable) return;
         this.closeModal();
-        this.toast(`已补充仓库物资：₡${r.cost}`, 'good');
         onReady?.();
       };
     });
@@ -1153,13 +1238,13 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>装备商店<small>ARMORY / RECRUITMENT</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button>${this.backButton()}</div>
         </div>
         <div class="panel" style="margin-bottom:14px">
           <div class="row wrap">
-            <span class="tiny muted">装备目标 / 招募不消耗目标</span>
+            <span class="tiny muted">配装目标（用于打开仓库时预选克隆体）</span>
             <select id="shop-target" style="max-width:360px">${targetOptions}</select>
-            <span class="tiny muted">武器/弹药/物品会直接加入目标克隆体；护甲必须指定克隆体。</span>
+            <span class="tiny muted">购买后物资进入共享仓库，请在「仓库与配装」中分配；招募与升级不消耗目标。</span>
           </div>
         </div>
         <div class="tabs">${tabs.map(([k, v]) => `<button class="${this.shopTab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
@@ -1167,24 +1252,30 @@ export class UI {
         <div class="grid cols-4">${body}</div>
       </div></div>`;
     this.show(html, (root) => {
-      this.bindBack(() => this.deployment ? this.renderDeployment() : this.showMainMenu());
-      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      this.bindBack(() => this.shopReturn ? this.shopReturn() : (this.deployment ? this.renderDeployment() : this.showMainMenu()));
+      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
+        cloneId: this.shopCloneId,
+        returnTo: () => this.showShop(this.shopTab)
+      });
+      root.querySelector('[data-a="roster"]').onclick = () => {
+        this.rosterReturn = () => this.showShop(this.shopTab);
+        this.showRoster();
+      };
       const target = root.querySelector('#shop-target');
       target.onchange = () => { this.shopCloneId = target.value || ''; };
       root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => this.showShop(b.dataset.tab));
       root.querySelectorAll('[data-buy]').forEach(b => {
         b.onclick = () => {
           const [kind, name] = b.dataset.buy.split(':');
-          const cloneId = this.shopCloneId;
           let r;
-          if (kind === 'weapon') r = this.campaign.buyWeapon(name, cloneId);
-          else if (kind === 'ammo') r = this.campaign.buyAmmo(name, 30, cloneId);
-          else if (kind === 'armor') r = this.campaign.buyArmor(name, cloneId);
-          else if (kind === 'item') r = this.campaign.buyItem(name, kind === 'item' ? 1 : 1, cloneId);
+          if (kind === 'weapon') r = this.campaign.buyWeapon(name);
+          else if (kind === 'ammo') r = this.campaign.buyAmmo(name, 30);
+          else if (kind === 'armor') r = this.campaign.buyArmor(name);
+          else if (kind === 'item') r = this.campaign.buyItem(name, 1);
           else if (kind === 'clone') r = this.campaign.recruit(name);
           else if (kind === 'upgrade') r = this.campaign.buyUpgrade(name);
           if (r && !r.ok) this.toast(r.reason || (kind === 'clone' ? '招募失败' : '购买失败'), 'bad');
-          else this.toast(kind === 'clone' ? '已招募新克隆体' : '已购买', 'good');
+          else this.toast(kind === 'clone' ? '已招募新克隆体' : '已购买并放入共享仓库', 'good');
           this.showShop(this.shopTab);
         };
       });
@@ -1211,7 +1302,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>兵营<small>CLONE ROSTER</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="shop">装备商店</button><button data-a="recruit">招募</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="shop">装备商店</button><button data-a="recruit">招募</button>${this.backButton()}</div>
         </div>
         <div class="panel">
           <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
@@ -1226,12 +1317,22 @@ export class UI {
         </div>
       </div></div>`;
     this.show(html, (root) => {
-      this.bindBack(() => this.showMainMenu());
-      root.querySelector('[data-a="shop"]').onclick = () => this.showShop();
-      root.querySelector('[data-a="recruit"]').onclick = () => this.showShop('clones');
+      this.bindBack(() => this.rosterReturn ? this.rosterReturn() : (this.deployment ? this.renderDeployment() : this.showMainMenu()));
+      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
+        cloneId: this.shopCloneId,
+        returnTo: () => this.showRoster()
+      });
+      root.querySelector('[data-a="shop"]').onclick = () => {
+        this.shopReturn = () => this.showRoster();
+        this.showShop();
+      };
+      root.querySelector('[data-a="recruit"]').onclick = () => {
+        this.shopReturn = () => this.showRoster();
+        this.showShop('clones');
+      };
       root.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
         this.shopCloneId = b.dataset.equip;
-        this.showShop('weapons');
+        this.showInventory({ cloneId: b.dataset.equip, returnTo: () => this.showRoster() });
       });
     });
   }
@@ -1303,7 +1404,7 @@ export class UI {
           </div>
           <div class="keybind-groups" id="keybind-groups"></div>
           <div class="sep"></div>
-          <div class="tiny muted">镜头键与接管键可共用 ${keyLabel(DEFAULT_KEYBINDS.panForward)}/${keyLabel(DEFAULT_KEYBINDS.panLeft)}/${keyLabel(DEFAULT_KEYBINDS.panBack)}/${keyLabel(DEFAULT_KEYBINDS.panRight)}/${keyLabel(DEFAULT_KEYBINDS.zoomOut)}/${keyLabel(DEFAULT_KEYBINDS.zoomIn)}；同一作用域内重复绑定会被拒绝。开发者 / 系统键为固定键，不可修改。</div>
+          <div class="tiny muted">镜头键与接管键可共用 ${keyLabel(DEFAULT_KEYBINDS.panForward)}/${keyLabel(DEFAULT_KEYBINDS.panLeft)}/${keyLabel(DEFAULT_KEYBINDS.panBack)}/${keyLabel(DEFAULT_KEYBINDS.panRight)}/${keyLabel(DEFAULT_KEYBINDS.zoomOut)}/${keyLabel(DEFAULT_KEYBINDS.zoomIn)}；同一作用域或会同时生效的动作（含接管/战术/支援）不能共用按键，恢复默认若冲突会被拒绝。开发者 / 系统键为固定键，不可修改。</div>
         </div>
         <div class="panel settings-help-panel">
           <div class="panel-title">操作提示</div>
@@ -1383,11 +1484,12 @@ export class UI {
           btn.onclick = (ev) => {
             ev.stopPropagation();
             const action = btn.dataset.reset;
-            if (!s.keybinds[action]) return;
-            delete s.keybinds[action];
+            const result = resetKeybind(s, action);
+            if (!result.ok) { this.toast(result.reason || '无法恢复默认', 'warn'); return; }
+            s.keybinds = result.settings.keybinds;
             persist();
             renderGroups();
-            this.toast(`已恢复「${KEYBIND_DEFS[action].label}」默认按键`, 'info');
+            this.toast(result.unchanged ? '已是默认按键' : `已恢复「${KEYBIND_DEFS[action].label}」默认按键`, 'info');
           };
         });
       };
@@ -1428,18 +1530,13 @@ export class UI {
           if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'OS', 'Dead'].includes(raw)) return;
           const key = normalizeKey(raw);
           if (key === 'escape') { stopCapture(); return; }
-          const conflict = bindConflict(keybindsFor(s), action, key);
-          if (conflict) {
-            const msg = conflict.kind === 'reserved'
-              ? `「${keyLabel(key)}」是固定功能键，不能绑定`
-              : conflict.kind === 'conflict'
-                ? `「${keyLabel(key)}」已被同作用域的「${conflict.label}」占用`
-                : '该按键为固定键，不能修改';
-            this.toast(msg, 'warn');
+          const result = applyKeybind(s, action, key);
+          if (!result.ok) {
+            this.toast(result.reason || conflictText(result.conflict, key), 'warn');
             stopCapture();
             return;
           }
-          s.keybinds[action] = key;
+          s.keybinds = result.settings.keybinds;
           persist();
           stopCapture();
           this.toast(`「${KEYBIND_DEFS[action].label}」已绑定为 ${keyLabel(key)}`, 'good');
@@ -1476,8 +1573,11 @@ export class UI {
         if (!file) return;
         try {
           const payload = await importSaveZip(file);
-          this.campaign.state = payload.state;
-          this.campaign.save();
+          const r = this.campaign.importState(payload.state);
+          if (!r.ok) {
+            this.toast(`导入失败：${r.reason || '存档无效'}`, 'bad');
+            return;
+          }
           this.app.refreshKeybinds();
           leave();
           this.toast('存档已导入', 'good');
@@ -1521,6 +1621,7 @@ export class UI {
 
   // ------------------------------------------------------------- after action
   showAfterAction(result, sandbox = false) {
+    if (sandbox) this.restoreOfficialCampaign();
     const ok = result.success;
     const extracted = result.extracted || [];
     const objectives = result.objectives || [];
@@ -1529,7 +1630,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>行动报告<small>作战记录</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button></div>
+          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button></div>
         </div>
         <div class="aa-grid">
           <div class="panel">
@@ -1576,7 +1677,13 @@ export class UI {
       root.querySelector('#aa-continue').onclick = () => sandbox ? this.showSandbox() : this.showMissionSelect();
       const aaEnding = root.querySelector('#aa-ending');
       if (aaEnding) aaEnding.onclick = () => this.showEndingChoice();
-      root.querySelector('[data-a="roster"]').onclick = () => this.showRoster();
+      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
+        returnTo: () => this.showAfterAction(result, sandbox)
+      });
+      root.querySelector('[data-a="roster"]').onclick = () => {
+        this.rosterReturn = () => this.showAfterAction(result, sandbox);
+        this.showRoster();
+      };
     });
   }
 

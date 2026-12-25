@@ -174,6 +174,8 @@ export function startTreatment(world, entity, itemName, partKey = null, targetEn
   if (inv.items[itemName] <= 0) delete inv.items[itemName];
   if (def.cooldown) med.cooldowns[itemName] = def.cooldown;
   entity.get('ai').treating = true;
+  const tr = entity.get('transform');
+  world.eventBus?.emit?.('medical', { entity, item: itemName, x: tr?.x, z: tr?.z });
   return { ok: true, time: useTime };
 }
 

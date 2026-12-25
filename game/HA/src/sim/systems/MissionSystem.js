@@ -3,6 +3,18 @@ import { awardXP } from '../Damage.js';
 import { spawnEnemy } from '../EntityFactory.js';
 import { completeObjective } from '../../campaign/MissionBuilder.js';
 
+/** 低温护卫光环半径判定（dist2 返回欧氏距离，直接与半径比较）。 */
+export function withinColdGuard(x, z, guardX, guardZ, radius) {
+  const r = Number(radius);
+  return Number.isFinite(r) && r > 0 && dist2(x, z, guardX, guardZ) <= r;
+}
+
+/** 撤离点防空威胁半径判定（默认 500 米，含边界）。 */
+export function withinAntiAir(x, z, zoneX, zoneZ, radius = 500) {
+  const r = Number(radius);
+  return Number.isFinite(r) && r >= 0 && dist2(x, z, zoneX, zoneZ) <= r;
+}
+
 /** 判定圈是带高度的圆柱：水平在半径内，且垂直处于圈内地形高度范围。 */
 export function zoneContains(zoneEntity, tr) {
   if (!zoneEntity || !tr) return false;
@@ -109,7 +121,7 @@ function updateEnvironment(world, s, dt) {
       const protectedByGuard = guards.some(g => {
         const gt = g.get('transform');
         const r = g.get('unit')?.def?.comms?.coldGuard || 0;
-        return gt && t && dist2(t.x, t.z, gt.x, gt.z) <= r * r;
+        return gt && t && withinColdGuard(t.x, t.z, gt.x, gt.z, r);
       });
       med.stamina = clamp(med.stamina - (protectedByGuard ? 0.35 : 0.8) * dt, 0, 100);
     }
@@ -225,7 +237,7 @@ function updateExtraction(world, s, dt) {
       for (const e of world.entities.values()) {
         if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
         const et = e.get('transform');
-        if (et && dist2(et.x, et.z, zt.x, zt.z) <= 500 * 500) antiAirThreat++;
+        if (et && withinAntiAir(et.x, et.z, zt.x, zt.z, 500)) antiAirThreat++;
       }
       if (antiAirThreat && (!s._antiAirWarnAt || world.time - s._antiAirWarnAt > 6)) {
         s._antiAirWarnAt = world.time;
@@ -337,7 +349,12 @@ function updateWaves(world, s, dt) {
   world.eventBus.emit('wave', { count, index: s.waveIndex });
 }
 
-function checkEnd(world, s) {
+export function checkEnd(world, s) {
+  // 超时独立判定：即使地面全灭、仍有预备队等待增援，超过 3600 秒也必须判失败。
+  if (s.elapsed > 3600) {
+    finishMission(world, s, false, '任务超时');
+    return;
+  }
   const alive = world.queryTeam('player');
   const allDone = s.objectives.every(o => o.done);
   if (alive.length === 0) {
@@ -348,7 +365,7 @@ function checkEnd(world, s) {
     if (s.reserve?.length) {
       if (!s._reserveNotified) {
         s._reserveNotified = true;
-        world.notify('地面小队全灭 · 预备队仍可空投（T）', 'warn');
+        world.notify('地面小队全灭 · 预备队仍可空投增援', 'warn');
       }
       return;
     }
@@ -360,11 +377,6 @@ function checkEnd(world, s) {
     finishMission(world, s, false, '地面全员失联');
     return;
   }
-  if (allDone && s.extractionUnlocked && alive.length === 0 && s.extracted.length > 0) {
-    finishMission(world, s, true, '任务完成');
-    return;
-  }
-  if (s.elapsed > 3600) finishMission(world, s, false, '任务超时');
 }
 
 export function finishMission(world, s, success, reason) {
