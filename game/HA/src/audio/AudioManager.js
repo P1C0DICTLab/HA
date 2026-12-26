@@ -30,6 +30,20 @@ export class AudioManager {
     return this.ctx;
   }
 
+  /** 在“开始”按钮等明确用户手势中调用：唤醒音频上下文，并重试此前被自动播放策略拦截的音乐。 */
+  unlockFromGesture() {
+    const ctx = this.unlock();
+    try {
+      if (ctx?.state === 'suspended') ctx.resume().then(() => this._flushPendingSequence()).catch(() => {});
+    } catch {}
+    const cur = this.musicName;
+    if (cur && !this.musicEl && !this._seqTimer && !this._pendingSequence) {
+      this.musicName = null;
+      this.playMusic(cur).catch(() => {});
+    }
+    return ctx;
+  }
+
   _flushPendingSequence() {
     if (this.ctx?.state !== 'running' || !this._pendingSequence) return;
     const pending = this._pendingSequence;
