@@ -1,0 +1,1200 @@
+{
+    "weapons":  {
+                    "_comment":  "数值来自 Human/武器参数.md。mass 单位 kg(qe)，damageType: physical|burn|impact|emp。",
+                    "手枪":  {
+                               "name":  "手枪",
+                               "class":  "pistol",
+                               "damage":  60,
+                               "damageType":  "physical",
+                               "cooldown":  0.2,
+                               "mag":  15,
+                               "ammo":  "手枪弹",
+                               "reload":  2,
+                               "durability":  512,
+                               "range":  300,
+                               "preferredRange":  50,
+                               "mass":  0.5,
+                               "spread":  1.15,
+                               "pellets":  1,
+                               "burst":  1,
+                               "fireModes":  [
+                                                 "single"
+                                             ],
+                               "stability":  1.0
+                           },
+                    "制式步枪":  {
+                                 "name":  "制式步枪",
+                                 "class":  "rifle",
+                                 "damage":  120,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.1,
+                                 "mag":  21,
+                                 "ammo":  "步枪弹",
+                                 "reload":  2,
+                                 "durability":  256,
+                                 "range":  1200,
+                                 "preferredRange":  200,
+                                 "mass":  3.5,
+                                 "spread":  1.0,
+                                 "pellets":  1,
+                                 "burst":  3,
+                                 "fireModes":  [
+                                                   "burst",
+                                                   "single",
+                                                   "auto"
+                                               ],
+                                 "stability":  1.0
+                             },
+                    "狙击步枪":  {
+                                 "name":  "狙击步枪",
+                                 "class":  "sniper",
+                                 "damage":  500,
+                                 "damageType":  "physical",
+                                 "cooldown":  1.0,
+                                 "mag":  9,
+                                 "ammo":  "狙击弹",
+                                 "reload":  3,
+                                 "durability":  63,
+                                 "range":  3500,
+                                 "preferredRange":  1000,
+                                 "mass":  3.9,
+                                 "spread":  0.35,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single"
+                                               ],
+                                 "stability":  1.15
+                             },
+                    "冲锋枪":  {
+                                "name":  "冲锋枪",
+                                "class":  "smg",
+                                "damage":  60,
+                                "damageType":  "physical",
+                                "cooldown":  0.1,
+                                "mag":  38,
+                                "ammo":  "手枪弹",
+                                "reload":  2,
+                                "durability":  512,
+                                "range":  250,
+                                "preferredRange":  30,
+                                "mass":  2.0,
+                                "spread":  1.35,
+                                "pellets":  1,
+                                "burst":  3,
+                                "fireModes":  [
+                                                  "burst",
+                                                  "auto"
+                                              ],
+                                "stability":  0.95
+                            },
+                    "霰弹枪":  {
+                                "name":  "霰弹枪",
+                                "class":  "shotgun",
+                                "damage":  40,
+                                "damageType":  "physical",
+                                "cooldown":  0.8,
+                                "mag":  6,
+                                "ammo":  "鹿弹",
+                                "reload":  3,
+                                "durability":  128,
+                                "range":  50,
+                                "preferredRange":  15,
+                                "mass":  2.7,
+                                "spread":  2.2,
+                                "pellets":  6,
+                                "burst":  1,
+                                "fireModes":  [
+                                                  "single"
+                                              ],
+                                "stability":  1.0
+                            },
+                    "磁轨步枪":  {
+                                 "name":  "磁轨步枪",
+                                 "class":  "rail",
+                                 "damage":  200,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.4,
+                                 "mag":  41,
+                                 "ammo":  "合金弹芯",
+                                 "reload":  4,
+                                 "durability":  196,
+                                 "range":  1400,
+                                 "preferredRange":  400,
+                                 "mass":  4.2,
+                                 "spread":  0.55,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single",
+                                                   "burst"
+                                               ],
+                                 "stability":  1.05,
+                                 "penetration":  2
+                             },
+                    "激光步枪":  {
+                                 "name":  "激光步枪",
+                                 "class":  "laser",
+                                 "damage":  30,
+                                 "damageType":  "burn",
+                                 "cooldown":  0.1,
+                                 "mag":  100,
+                                 "ammo":  "中型电池",
+                                 "reload":  5,
+                                 "durability":  1024,
+                                 "range":  500,
+                                 "preferredRange":  300,
+                                 "mass":  3.6,
+                                 "spread":  0.45,
+                                 "pellets":  1,
+                                 "burst":  5,
+                                 "fireModes":  [
+                                                   "burst",
+                                                   "auto"
+                                               ],
+                                 "stability":  1.1,
+                                 "beam":  true
+                             },
+                    "激光狙击枪":  {
+                                  "name":  "激光狙击枪",
+                                  "class":  "laserSniper",
+                                  "damage":  400,
+                                  "damageType":  "burn",
+                                  "cooldown":  0.5,
+                                  "mag":  10,
+                                  "ammo":  "大型电池",
+                                  "reload":  8,
+                                  "durability":  80,
+                                  "range":  1800,
+                                  "preferredRange":  1200,
+                                  "mass":  5.2,
+                                  "spread":  0.3,
+                                  "pellets":  1,
+                                  "burst":  1,
+                                  "fireModes":  [
+                                                    "single"
+                                                ],
+                                  "stability":  1.15,
+                                  "beam":  true
+                              },
+                    "榴弹发射器":  {
+                                  "name":  "榴弹发射器",
+                                  "class":  "launcher",
+                                  "damage":  3000,
+                                  "damageType":  "impact",
+                                  "cooldown":  0.4,
+                                  "mag":  6,
+                                  "ammo":  "榴弹",
+                                  "reload":  8,
+                                  "durability":  48,
+                                  "range":  200,
+                                  "preferredRange":  100,
+                                  "mass":  3.2,
+                                  "spread":  1.6,
+                                  "pellets":  1,
+                                  "burst":  1,
+                                  "fireModes":  [
+                                                    "single"
+                                                ],
+                                  "stability":  1.0,
+                                  "projectile":  "grenade",
+                                  "blast":  {
+                                                "damage":  3000,
+                                                "type":  "impact",
+                                                "radius":  12,
+                                                "R":  -30
+                                            }
+                              },
+                    "火箭发射器":  {
+                                  "name":  "火箭发射器",
+                                  "class":  "launcher",
+                                  "damage":  10000,
+                                  "damageType":  "impact",
+                                  "cooldown":  1.0,
+                                  "mag":  1,
+                                  "ammo":  "火箭弹",
+                                  "reload":  8,
+                                  "durability":  16,
+                                  "range":  800,
+                                  "preferredRange":  200,
+                                  "mass":  4.8,
+                                  "spread":  1.2,
+                                  "pellets":  1,
+                                  "burst":  1,
+                                  "fireModes":  [
+                                                    "single"
+                                                ],
+                                  "stability":  1.0,
+                                  "projectile":  "rocket",
+                                  "blast":  {
+                                                "damage":  10000,
+                                                "type":  "impact",
+                                                "radius":  20,
+                                                "R":  -25
+                                            }
+                              },
+                    "土制手枪":  {
+                                 "name":  "土制手枪",
+                                 "class":  "pistol",
+                                 "damage":  50,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.2,
+                                 "mag":  9,
+                                 "ammo":  "土制手枪弹",
+                                 "reload":  3,
+                                 "durability":  256,
+                                 "range":  200,
+                                 "preferredRange":  40,
+                                 "mass":  0.6,
+                                 "spread":  1.4,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single"
+                                               ],
+                                 "stability":  0.9
+                             },
+                    "土制手铳":  {
+                                 "name":  "土制手铳",
+                                 "class":  "handCannon",
+                                 "damage":  40,
+                                 "damageType":  "physical",
+                                 "cooldown":  1.0,
+                                 "mag":  1,
+                                 "ammo":  "火药包",
+                                 "reload":  5,
+                                 "durability":  32,
+                                 "range":  10,
+                                 "preferredRange":  4,
+                                 "mass":  2.4,
+                                 "spread":  2.4,
+                                 "pellets":  7,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single"
+                                               ],
+                                 "stability":  0.9
+                             },
+                    "猎枪":  {
+                               "name":  "猎枪",
+                               "class":  "shotgun",
+                               "damage":  100,
+                               "damageType":  "physical",
+                               "cooldown":  0.3,
+                               "mag":  5,
+                               "ammo":  "猎枪弹",
+                               "reload":  3,
+                               "durability":  256,
+                               "range":  600,
+                               "preferredRange":  200,
+                               "mass":  2.8,
+                               "spread":  1.7,
+                               "pellets":  1,
+                               "burst":  1,
+                               "fireModes":  [
+                                                 "single"
+                                             ],
+                               "stability":  1.0
+                           },
+                    "莫辛纳甘":  {
+                                 "name":  "莫辛纳甘",
+                                 "class":  "rifle",
+                                 "damage":  120,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.5,
+                                 "mag":  5,
+                                 "ammo":  "步枪弹",
+                                 "reload":  3,
+                                 "durability":  128,
+                                 "range":  800,
+                                 "preferredRange":  30,
+                                 "mass":  1.4,
+                                 "spread":  0.5,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single"
+                                               ],
+                                 "stability":  1.05
+                             },
+                    "漠河之星":  {
+                                 "name":  "漠河之星",
+                                 "class":  "handCannon",
+                                 "damage":  200,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.8,
+                                 "mag":  7,
+                                 "ammo":  "大口径手枪弹",
+                                 "reload":  3,
+                                 "durability":  64,
+                                 "range":  300,
+                                 "preferredRange":  50,
+                                 "mass":  1.2,
+                                 "spread":  1.3,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "single"
+                                               ],
+                                 "stability":  0.9
+                             },
+                    "140型手枪":  {
+                                   "name":  "140型手枪",
+                                   "class":  "pistol",
+                                   "damage":  60,
+                                   "damageType":  "physical",
+                                   "cooldown":  0.15,
+                                   "mag":  14,
+                                   "ammo":  "手枪弹",
+                                   "reload":  2,
+                                   "durability":  512,
+                                   "range":  300,
+                                   "preferredRange":  50,
+                                   "mass":  0.6,
+                                   "spread":  1.15,
+                                   "pellets":  1,
+                                   "burst":  1,
+                                   "fireModes":  [
+                                                     "single"
+                                                 ],
+                                   "stability":  1.0
+                               },
+                    "130型手枪":  {
+                                   "name":  "130型手枪",
+                                   "class":  "pistol",
+                                   "damage":  60,
+                                   "damageType":  "physical",
+                                   "cooldown":  0.2,
+                                   "mag":  14,
+                                   "ammo":  "手枪弹",
+                                   "reload":  2,
+                                   "durability":  512,
+                                   "range":  300,
+                                   "preferredRange":  50,
+                                   "mass":  0.6,
+                                   "spread":  1.15,
+                                   "pellets":  1,
+                                   "burst":  1,
+                                   "fireModes":  [
+                                                     "single"
+                                                 ],
+                                   "stability":  1.0
+                               },
+                    "34之仇":  {
+                                 "name":  "34之仇",
+                                 "class":  "rifle",
+                                 "damage":  120,
+                                 "damageType":  "physical",
+                                 "cooldown":  0.15,
+                                 "mag":  34,
+                                 "ammo":  "步枪弹",
+                                 "reload":  3,
+                                 "durability":  384,
+                                 "range":  800,
+                                 "preferredRange":  200,
+                                 "mass":  3.8,
+                                 "spread":  0.85,
+                                 "pellets":  1,
+                                 "burst":  3,
+                                 "fireModes":  [
+                                                   "burst",
+                                                   "auto"
+                                               ],
+                                 "stability":  1.0
+                             },
+                    "M303机枪":  {
+                                   "name":  "M303机枪",
+                                   "class":  "mg",
+                                   "damage":  140,
+                                   "damageType":  "physical",
+                                   "cooldown":  0.1,
+                                   "mag":  80,
+                                   "ammo":  "机枪弹",
+                                   "reload":  8,
+                                   "durability":  256,
+                                   "range":  2000,
+                                   "preferredRange":  400,
+                                   "mass":  7.4,
+                                   "spread":  1.25,
+                                   "pellets":  1,
+                                   "burst":  8,
+                                   "fireModes":  [
+                                                     "auto",
+                                                     "burst"
+                                                 ],
+                                   "stability":  0.95
+                               },
+                    "AAA冷知识枪械最长名称15字":  {
+                                            "name":  "AAA冷知识枪械最长名称15字",
+                                            "class":  "pistol",
+                                            "damage":  200,
+                                            "damageType":  "physical",
+                                            "cooldown":  1.0,
+                                            "mag":  5,
+                                            "ammo":  "大口径手枪弹",
+                                            "reload":  2,
+                                            "durability":  64,
+                                            "range":  400,
+                                            "preferredRange":  60,
+                                            "mass":  1.3,
+                                            "spread":  1.1,
+                                            "pellets":  1,
+                                            "burst":  1,
+                                            "fireModes":  [
+                                                              "single"
+                                                          ],
+                                            "stability":  1.0
+                                        },
+                    "狂暴者":  {
+                                "name":  "狂暴者",
+                                "class":  "sniper",
+                                "damage":  500,
+                                "damageType":  "physical",
+                                "cooldown":  1.0,
+                                "mag":  11,
+                                "ammo":  "狙击弹",
+                                "reload":  3,
+                                "durability":  66,
+                                "range":  4000,
+                                "preferredRange":  1100,
+                                "mass":  4.3,
+                                "spread":  0.3,
+                                "pellets":  1,
+                                "burst":  1,
+                                "fireModes":  [
+                                                  "single"
+                                              ],
+                                "stability":  1.1
+                            },
+                    "塞格尼森":  {
+                                 "name":  "塞格尼森",
+                                 "class":  "laser",
+                                 "damage":  30,
+                                 "damageType":  "burn",
+                                 "cooldown":  0.1,
+                                 "mag":  100,
+                                 "ammo":  "中型电池",
+                                 "reload":  4,
+                                 "durability":  1024,
+                                 "range":  400,
+                                 "preferredRange":  400,
+                                 "mass":  3.5,
+                                 "spread":  0.4,
+                                 "pellets":  1,
+                                 "burst":  5,
+                                 "fireModes":  [
+                                                   "auto",
+                                                   "burst"
+                                               ],
+                                 "stability":  1.1,
+                                 "beam":  true
+                             },
+                    "禁卫者":  {
+                                "name":  "禁卫者",
+                                "class":  "laser",
+                                "damage":  60,
+                                "damageType":  "burn",
+                                "cooldown":  0.15,
+                                "mag":  50,
+                                "ammo":  "中型电池",
+                                "reload":  5,
+                                "durability":  512,
+                                "range":  500,
+                                "preferredRange":  300,
+                                "mass":  3.7,
+                                "spread":  0.5,
+                                "pellets":  1,
+                                "burst":  4,
+                                "fireModes":  [
+                                                  "burst",
+                                                  "auto"
+                                              ],
+                                "stability":  1.05,
+                                "beam":  true
+                            },
+                    "齿鬼二":  {
+                                "name":  "齿鬼二",
+                                "class":  "rail",
+                                "damage":  200,
+                                "damageType":  "physical",
+                                "cooldown":  0.5,
+                                "mag":  61,
+                                "ammo":  "合金弹芯",
+                                "reload":  4,
+                                "durability":  196,
+                                "range":  1500,
+                                "preferredRange":  400,
+                                "mass":  4.4,
+                                "spread":  0.55,
+                                "pellets":  1,
+                                "burst":  2,
+                                "fireModes":  [
+                                                  "burst",
+                                                  "single"
+                                              ],
+                                "stability":  1.05,
+                                "penetration":  2
+                            },
+                    "赤焰":  {
+                               "name":  "赤焰",
+                               "class":  "laserSniper",
+                               "damage":  400,
+                               "damageType":  "burn",
+                               "cooldown":  0.6,
+                               "mag":  10,
+                               "ammo":  "大型电池",
+                               "reload":  8,
+                               "durability":  80,
+                               "range":  1600,
+                               "preferredRange":  1300,
+                               "mass":  5.1,
+                               "spread":  0.3,
+                               "pellets":  1,
+                               "burst":  1,
+                               "fireModes":  [
+                                                 "single"
+                                             ],
+                               "stability":  1.15,
+                               "beam":  true
+                           },
+                    "北极星":  {
+                                "name":  "北极星",
+                                "class":  "laser",
+                                "damage":  20,
+                                "damageType":  "burn",
+                                "cooldown":  0.1,
+                                "mag":  100,
+                                "ammo":  "小型电池",
+                                "reload":  2,
+                                "durability":  1536,
+                                "range":  400,
+                                "preferredRange":  100,
+                                "mass":  1.3,
+                                "spread":  0.6,
+                                "pellets":  1,
+                                "burst":  6,
+                                "fireModes":  [
+                                                  "auto",
+                                                  "burst"
+                                              ],
+                                "stability":  1.0,
+                                "beam":  true
+                            },
+                    "溶解射线":  {
+                                 "name":  "溶解射线",
+                                 "class":  "builtinLaser",
+                                 "damage":  180,
+                                 "damageType":  "burn",
+                                 "cooldown":  0.25,
+                                 "mag":  9999,
+                                 "ammo":  null,
+                                 "reload":  0,
+                                 "durability":  99999,
+                                 "range":  600,
+                                 "preferredRange":  300,
+                                 "mass":  0,
+                                 "spread":  0.45,
+                                 "pellets":  1,
+                                 "burst":  1,
+                                 "fireModes":  [
+                                                   "auto"
+                                               ],
+                                 "stability":  1.1,
+                                 "beam":  true,
+                                 "builtin":  true,
+                                 "energyMax":  100,
+                                 "energyCost":  2.0,
+                                 "energyRegen":  5.0,
+                                 "requiresCatalyst":  true,
+                                 "catalystDamage":  1.7,
+                                 "noCatalystDamage":  0.55
+                             }
+                },
+    "ammo":  {
+                 "_comment":  "质量单位 kg。e=0.001kg，qe=1kg。price 为每发/每单位价格。",
+                 "手枪弹":  {
+                             "name":  "手枪弹",
+                             "mass":  0.010,
+                             "price":  0.96,
+                             "type":  "pistol"
+                         },
+                 "步枪弹":  {
+                             "name":  "步枪弹",
+                             "mass":  0.030,
+                             "price":  1.44,
+                             "type":  "rifle"
+                         },
+                 "狙击弹":  {
+                             "name":  "狙击弹",
+                             "mass":  0.080,
+                             "price":  4.8,
+                             "type":  "sniper"
+                         },
+                 "狙击枪弹":  {
+                              "name":  "狙击枪弹",
+                              "mass":  0.080,
+                              "price":  4.8,
+                              "type":  "sniper"
+                          },
+                 "鹿弹":  {
+                            "name":  "鹿弹",
+                            "mass":  0.050,
+                            "price":  2.4,
+                            "type":  "shotgun"
+                        },
+                 "合金弹芯":  {
+                              "name":  "合金弹芯",
+                              "mass":  0.030,
+                              "price":  3.6,
+                              "type":  "rail"
+                          },
+                 "小型电池":  {
+                              "name":  "小型电池 (1.38A·h 36v)",
+                              "mass":  1.000,
+                              "price":  14,
+                              "type":  "batteryS"
+                          },
+                 "中型电池":  {
+                              "name":  "中型电池 (2.08A·h 36v)",
+                              "mass":  1.400,
+                              "price":  24,
+                              "type":  "batteryM"
+                          },
+                 "大型电池":  {
+                              "name":  "大型电池 (3.33A·h 36v)",
+                              "mass":  2.600,
+                              "price":  44,
+                              "type":  "batteryL"
+                          },
+                 "榴弹":  {
+                            "name":  "榴弹",
+                            "mass":  0.600,
+                            "price":  36,
+                            "type":  "grenade"
+                        },
+                 "火箭弹":  {
+                             "name":  "火箭弹",
+                             "mass":  2.800,
+                             "price":  128,
+                             "type":  "rocket"
+                         },
+                 "土制手枪弹":  {
+                               "name":  "土制手枪弹",
+                               "mass":  0.012,
+                               "price":  0.64,
+                               "type":  "pistol"
+                           },
+                 "火药包":  {
+                             "name":  "火药包",
+                             "mass":  0.240,
+                             "price":  4.0,
+                             "type":  "powder"
+                         },
+                 "猎枪弹":  {
+                             "name":  "猎枪弹",
+                             "mass":  0.030,
+                             "price":  1.6,
+                             "type":  "shotgun"
+                         },
+                 "大口径手枪弹":  {
+                                "name":  "大口径手枪弹",
+                                "mass":  0.040,
+                                "price":  2.56,
+                                "type":  "handCannon"
+                            },
+                 "机枪弹":  {
+                             "name":  "机枪弹",
+                             "mass":  0.045,
+                             "price":  1.92,
+                             "type":  "mg"
+                         }
+             },
+    "explosives":  {
+                       "_comment":  "冲击波公式 max(0, damage * (1/ceil(d))^2 + R)；EMP 公式 max(0, damage * (1/ceil(d))^4 + R)。",
+                       "进攻手榴弹":  {
+                                     "name":  "进攻手榴弹",
+                                     "kind":  "thrown",
+                                     "damage":  3000,
+                                     "damageType":  "impact",
+                                     "delay":  3.0,
+                                     "R":  -30,
+                                     "mass":  0.5,
+                                     "radius":  12,
+                                     "throwRange":  35,
+                                     "price":  28,
+                                     "color":  "#ffcf6a",
+                                     "suppression":  45
+                                 },
+                       "防御手榴弹":  {
+                                     "name":  "防御手榴弹",
+                                     "kind":  "thrown",
+                                     "damage":  4000,
+                                     "damageType":  "impact",
+                                     "delay":  4.0,
+                                     "R":  -40,
+                                     "mass":  0.8,
+                                     "radius":  14,
+                                     "throwRange":  28,
+                                     "price":  44,
+                                     "color":  "#ffb04a",
+                                     "suppression":  60
+                                 },
+                       "FCG-emp":  {
+                                       "name":  "FCG-emp",
+                                       "kind":  "thrown",
+                                       "damage":  20000,
+                                       "damageType":  "emp",
+                                       "delay":  4.0,
+                                       "R":  -2,
+                                       "mass":  0.6,
+                                       "radius":  25,
+                                       "throwRange":  30,
+                                       "price":  112,
+                                       "color":  "#7ad4ff",
+                                       "suppression":  20,
+                                       "emp":  true
+                                   },
+                       "炸药块":  {
+                                   "name":  "炸药块",
+                                   "kind":  "placed",
+                                   "damage":  10000,
+                                   "damageType":  "impact",
+                                   "delay":  10.0,
+                                   "R":  -25,
+                                   "mass":  1.6,
+                                   "radius":  18,
+                                   "throwRange":  3,
+                                   "price":  96,
+                                   "color":  "#ff8a4a",
+                                   "suppression":  70
+                               },
+                       "土制炸药":  {
+                                    "name":  "土制炸药",
+                                    "kind":  "thrown",
+                                    "damage":  6000,
+                                    "damageType":  "impact",
+                                    "delay":  3.8,
+                                    "R":  -15,
+                                    "mass":  1.0,
+                                    "radius":  15,
+                                    "throwRange":  25,
+                                    "price":  0.0,
+                                    "color":  "#ff9a3a",
+                                    "suppression":  55
+                                },
+                       "雷球":  {
+                                  "name":  "雷球",
+                                  "kind":  "thrown",
+                                  "damage":  25000,
+                                  "damageType":  "emp",
+                                  "delay":  3.8,
+                                  "R":  -2.5,
+                                  "mass":  0.8,
+                                  "radius":  30,
+                                  "throwRange":  32,
+                                  "price":  0.0,
+                                  "color":  "#8ae0ff",
+                                  "suppression":  25,
+                                  "emp":  true
+                              },
+                       "燃烧瓶":  {
+                                   "name":  "燃烧瓶",
+                                   "kind":  "thrown",
+                                   "damage":  20,
+                                   "damageType":  "burn",
+                                   "delay":  0.0,
+                                   "R":  0,
+                                   "mass":  0.8,
+                                   "radius":  6,
+                                   "throwRange":  22,
+                                   "price":  16,
+                                   "color":  "#ff7a3a",
+                                   "suppression":  30,
+                                   "fire":  {
+                                                "tickDamage":  20,
+                                                "interval":  0.3,
+                                                "duration":  7
+                                            }
+                               }
+                   },
+    "medical":  {
+                    "_comment":  "实现 Human/医疗系统设计.md。B=体重*0.1 升；BL 为当前血容；PBC 为血细胞浓度；PO=BL*PBC。",
+                    "constants":  {
+                                      "bloodPerKg":  0.1,
+                                      "pbcGain":  0.002,
+                                      "pbcDecay":  0.001,
+                                      "baseStopB":  0.012,
+                                      "naturalHeal":  0.004,
+                                      "painDecay":  0.8,
+                                      "apDecay":  1.2,
+                                      "apCollapse":  80,
+                                      "apMax":  100,
+                                      "downedBleedOut":  60,
+                                      "reviveBlood":  0.55
+                                  },
+                    "thresholds":  {
+                                       "hypotensionSevere":  0.7,
+                                       "hypotensionMild":  0.9,
+                                       "normalHigh":  1.1,
+                                       "hypertensionMild":  1.3
+                                   },
+                    "wounds":  {
+                                   "graze":  {
+                                                 "bleed":  0.018,
+                                                 "severity":  0.12,
+                                                 "pain":  6,
+                                                 "large":  false
+                                             },
+                                   "bullet":  {
+                                                  "bleed":  0.055,
+                                                  "severity":  0.30,
+                                                  "pain":  18,
+                                                  "large":  false
+                                              },
+                                   "bulletDeep":  {
+                                                      "bleed":  0.130,
+                                                      "severity":  0.55,
+                                                      "pain":  34,
+                                                      "large":  false
+                                                  },
+                                   "shrapnel":  {
+                                                    "bleed":  0.090,
+                                                    "severity":  0.45,
+                                                    "pain":  30,
+                                                    "large":  false
+                                                },
+                                   "burn":  {
+                                                "bleed":  0.030,
+                                                "severity":  0.35,
+                                                "pain":  40,
+                                                "large":  false
+                                            },
+                                   "amputate":  {
+                                                    "bleed":  0.300,
+                                                    "severity":  0.90,
+                                                    "pain":  70,
+                                                    "large":  true
+                                                },
+                                   "blunt":  {
+                                                 "bleed":  0.020,
+                                                 "severity":  0.25,
+                                                 "pain":  22,
+                                                 "large":  false
+                                             }
+                               },
+                    "treatments":  {
+                                       "绷带":  {
+                                                  "name":  "绷带",
+                                                  "mass":  0.12,
+                                                  "useTime":  2.5,
+                                                  "price":  14,
+                                                  "stopAdd":  0.16,
+                                                  "lossMul":  0.75,
+                                                  "heal":  0.10,
+                                                  "applies":  [
+                                                                  "small",
+                                                                  "large"
+                                                              ],
+                                                  "desc":  "增加止血速度并降低失血；对大创口也有效。"
+                                              },
+                                       "缝合线":  {
+                                                   "name":  "缝合线",
+                                                   "mass":  0.06,
+                                                   "useTime":  4.0,
+                                                   "price":  26,
+                                                   "stopAdd":  0.30,
+                                                   "lossMul":  0.90,
+                                                   "heal":  0.30,
+                                                   "applies":  [
+                                                                   "small"
+                                                               ],
+                                                   "desc":  "缝合小创口，显著增加止血速度；断肢无效。"
+                                               },
+                                       "504胶":  {
+                                                    "name":  "504胶",
+                                                    "mass":  0.10,
+                                                    "useTime":  3.0,
+                                                    "price":  21,
+                                                    "lossFlat":  0.22,
+                                                    "heal":  0.12,
+                                                    "applies":  [
+                                                                    "small"
+                                                                ],
+                                                    "desc":  "直接降低失血速度；断肢无效。"
+                                                },
+                                       "止血剂":  {
+                                                   "name":  "止血剂",
+                                                   "mass":  0.08,
+                                                   "useTime":  1.0,
+                                                   "price":  36,
+                                                   "stopMul":  2.0,
+                                                   "duration":  20,
+                                                   "cooldown":  60,
+                                                   "applies":  [
+                                                                   "small",
+                                                                   "large"
+                                                               ],
+                                                   "desc":  "短时间内使止血速度翻倍。一次一支，冷却后可再用。"
+                                               },
+                                       "促凝剂":  {
+                                                   "name":  "促凝剂",
+                                                   "mass":  0.08,
+                                                   "useTime":  1.0,
+                                                   "price":  52,
+                                                   "stopAdd":  0.55,
+                                                   "duration":  15,
+                                                   "cooldown":  90,
+                                                   "applies":  [
+                                                                   "small",
+                                                                   "large"
+                                                               ],
+                                                   "desc":  "大幅加快凝血。一次一支，冷却后可再用。"
+                                               },
+                                       "MaFly":  {
+                                                     "name":  "MaFly",
+                                                     "mass":  0.05,
+                                                     "useTime":  1.0,
+                                                     "price":  64,
+                                                     "pain":  -70,
+                                                     "ap":  40,
+                                                     "cooldown":  120,
+                                                     "maxAp":  50,
+                                                     "desc":  "大幅镇痛，但会提高 AP 因子。AP 高时不可使用，且 AP 本身有负面效果。"
+                                                 },
+                                       "生理盐水":  {
+                                                    "name":  "生理盐水",
+                                                    "mass":  0.55,
+                                                    "useTime":  3.0,
+                                                    "price":  18,
+                                                    "inject":  0.5,
+                                                    "npbc":  0.0,
+                                                    "desc":  "补充血容，但稀释血细胞浓度。"
+                                                },
+                                       "血浆":  {
+                                                  "name":  "血浆",
+                                                  "mass":  0.60,
+                                                  "useTime":  3.0,
+                                                  "price":  44,
+                                                  "inject":  0.5,
+                                                  "npbc":  1.0,
+                                                  "desc":  "补充血容且维持血细胞浓度。"
+                                              },
+                                       "肾上腺素":  {
+                                                    "name":  "肾上腺素",
+                                                    "mass":  0.05,
+                                                    "useTime":  1.0,
+                                                    "price":  40,
+                                                    "pain":  -25,
+                                                    "ap":  22,
+                                                    "stamina":  1.0,
+                                                    "desc":  "短时提升体能并镇痛，同样提高 AP。"
+                                                }
+                                   },
+                    "bpEffects":  {
+                                      "normal":  {
+                                                     "accuracy":  1.0,
+                                                     "morale":  0.0,
+                                                     "canFight":  true
+                                                 },
+                                      "hypotensionMild":  {
+                                                              "accuracy":  0.82,
+                                                              "morale":  -0.10,
+                                                              "canFight":  true
+                                                          },
+                                      "hypotension":  {
+                                                          "accuracy":  0.45,
+                                                          "morale":  -0.35,
+                                                          "canFight":  false
+                                                      },
+                                      "hypertensionMild":  {
+                                                               "accuracy":  0.94,
+                                                               "morale":  -0.05,
+                                                               "canFight":  true
+                                                           },
+                                      "hypertension":  {
+                                                           "accuracy":  0.55,
+                                                           "morale":  -0.25,
+                                                           "canFight":  false
+                                                       }
+                                  }
+                },
+    "kits":  {
+                 "_comment":  "预设套装。部署时按套装汇总仓库需求；不足时由玩家决定是否购买。",
+                 "defaults":  {
+                                  "IRI-1":  "standard",
+                                  "IRI-2":  "medic",
+                                  "IRI-3":  "command",
+                                  "IRI-4":  "radio",
+                                  "IRI-5":  "scout",
+                                  "IRI-6":  "heavy",
+                                  "IRI-7":  "marksman",
+                                  "IRI-8":  "laser"
+                              },
+                 "kits":  {
+                              "standard":  {
+                                               "name":  "制式套装",
+                                               "desc":  "制式步枪 + 手枪 + 标准护甲，适合常规交火。",
+                                               "roles":  [
+                                                             "line",
+                                                             "commander",
+                                                             "radio"
+                                                         ],
+                                               "loadout":  {
+                                                               "primary":  "制式步枪",
+                                                               "sidearm":  "手枪",
+                                                               "armor":  "标准护甲",
+                                                               "ammo":  {
+                                                                            "步枪弹":  168,
+                                                                            "手枪弹":  45
+                                                                        },
+                                                               "items":  {
+                                                                             "绷带":  2,
+                                                                             "进攻手榴弹":  1
+                                                                         }
+                                                           }
+                                           },
+                              "command":  {
+                                              "name":  "精英指挥套装",
+                                              "desc":  "制式步枪、信号弹与额外绷带；维持小队数据链。",
+                                              "roles":  [
+                                                            "commander"
+                                                        ],
+                                              "loadout":  {
+                                                              "primary":  "制式步枪",
+                                                              "sidearm":  "手枪",
+                                                              "armor":  "标准护甲",
+                                                              "ammo":  {
+                                                                           "步枪弹":  189,
+                                                                           "手枪弹":  45
+                                                                       },
+                                                              "items":  {
+                                                                            "绷带":  3,
+                                                                            "进攻手榴弹":  1,
+                                                                            "烟雾信号弹":  1
+                                                                        }
+                                                          }
+                                          },
+                              "radio":  {
+                                            "name":  "腐化通讯套装",
+                                            "desc":  "制式步枪与烟雾信号弹，保证接收者生存。",
+                                            "roles":  [
+                                                          "radio"
+                                                      ],
+                                            "loadout":  {
+                                                            "primary":  "制式步枪",
+                                                            "sidearm":  "手枪",
+                                                            "armor":  "标准护甲",
+                                                            "ammo":  {
+                                                                         "步枪弹":  168,
+                                                                         "手枪弹":  45
+                                                                     },
+                                                            "items":  {
+                                                                          "绷带":  2,
+                                                                          "烟雾信号弹":  1
+                                                                      }
+                                                        }
+                                        },
+                              "medic":  {
+                                            "name":  "萤火医疗套装",
+                                            "desc":  "冲锋枪与完整急救物资，优先救治倒地成员。",
+                                            "roles":  [
+                                                          "medic"
+                                                      ],
+                                            "loadout":  {
+                                                            "primary":  "冲锋枪",
+                                                            "sidearm":  "手枪",
+                                                            "armor":  "标准护甲",
+                                                            "ammo":  {
+                                                                         "手枪弹":  152
+                                                                     },
+                                                            "items":  {
+                                                                          "绷带":  5,
+                                                                          "缝合线":  2,
+                                                                          "血浆":  2,
+                                                                          "生理盐水":  2,
+                                                                          "止血剂":  2,
+                                                                          "促凝剂":  1
+                                                                      }
+                                                        }
+                                        },
+                              "scout":  {
+                                            "name":  "天翼侦察套装",
+                                            "desc":  "冲锋枪、轻型护甲与信号弹，适合前出观察。",
+                                            "roles":  [
+                                                          "scout"
+                                                      ],
+                                            "loadout":  {
+                                                            "primary":  "冲锋枪",
+                                                            "sidearm":  null,
+                                                            "armor":  "轻型护甲",
+                                                            "ammo":  {
+                                                                         "手枪弹":  152
+                                                                     },
+                                                            "items":  {
+                                                                          "绷带":  1,
+                                                                          "烟雾信号弹":  1
+                                                                      }
+                                                        }
+                                        },
+                              "heavy":  {
+                                            "name":  "蜘蛛重装套装",
+                                            "desc":  "磁轨步枪、重型护甲与两枚手榴弹，正面压制。",
+                                            "roles":  [
+                                                          "heavy"
+                                                      ],
+                                            "loadout":  {
+                                                            "primary":  "磁轨步枪",
+                                                            "sidearm":  "手枪",
+                                                            "armor":  "重型护甲",
+                                                            "ammo":  {
+                                                                         "合金弹芯":  246,
+                                                                         "手枪弹":  45
+                                                                     },
+                                                            "items":  {
+                                                                          "绷带":  2,
+                                                                          "进攻手榴弹":  2
+                                                                      }
+                                                        }
+                                        },
+                              "marksman":  {
+                                               "name":  "幻星狙击套装",
+                                               "desc":  "狙击步枪与重型护甲；唯一拥有 20° / 1300m 超远视野的套装。",
+                                               "roles":  [
+                                                             "marksman"
+                                                         ],
+                                               "loadout":  {
+                                                               "primary":  "狙击步枪",
+                                                               "sidearm":  "手枪",
+                                                               "armor":  "重型护甲",
+                                                               "ammo":  {
+                                                                            "狙击弹":  54,
+                                                                            "手枪弹":  45
+                                                                        },
+                                                               "items":  {
+                                                                             "绷带":  2,
+                                                                             "进攻手榴弹":  1
+                                                                         }
+                                                           }
+                                           },
+                              "laser":  {
+                                            "name":  "溶解射线套装",
+                                            "desc":  "溶解射线、催化剂与标准护甲；依赖电池与反应催化剂。",
+                                            "roles":  [
+                                                          "laser"
+                                                      ],
+                                            "loadout":  {
+                                                            "primary":  "溶解射线",
+                                                            "sidearm":  null,
+                                                            "armor":  "标准护甲",
+                                                            "ammo":  {
+
+                                                                     },
+                                                            "items":  {
+                                                                          "绷带":  2,
+                                                                          "催化剂":  1
+                                                                      }
+                                                        }
+                                        }
+                          }
+             }
+}

@@ -20,15 +20,23 @@ import { clamp, normAngle, yawTo } from '../core/math.js';
 import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager, SfxRouter } from '../audio/AudioManager.js';
 
-const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'blocks', 'drop', 'about', 'names'];
-const DATA_LABELS = {
-  sim: '战术参数', units: '单位档案', weapons: '武器数据', ammo: '弹药数据',
-  explosives: '爆炸物', medical: '医疗资料', ai: 'AI 参数', mapgen: '地形生成',
-  factions: '阵营资料', barks: '语音台词', missions: '行动档案', economy: '经济与升级',
-  kits: '套装模板', blocks: '方块材质', drop: '投放参数', about: '版本信息', names: '代号词表'
+const DATA_MODULE_LABELS = {
+  'core.json': '核心规则', 'combat.json': '战斗与装备', 'units.json': '单位与台词',
+  'campaign.json': '战役与经济', 'world.json': '世界方块'
 };
-const LOAD_STEPS = DATA_FILES.length + 4;
+const BOOT_EXTRA_STEPS = 4;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtBytes = (n) => {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / 1024 / 1024).toFixed(2)} MB`;
+};
+const fmtSec = (sec) => {
+  const s = Math.max(0, Number(sec) || 0);
+  return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m${String(Math.floor(s % 60)).padStart(2, '0')}s`;
+};
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 export class App {
   constructor() {
@@ -72,22 +80,29 @@ export class App {
   }
 
   async boot() {
-    this.setLoading(0, LOAD_STEPS, '正在启动战术终端', '正在连接本地数据…');
+    this._loadStart = performance.now();
+    this._loadStats = {
+      loadedBytes: 0, knownTotalBytes: 0, avgModuleBytes: 0,
+      modulesDone: 0, modulesTotal: 0, moduleState: {},
+      speed: 0, lastLoaded: 0, lastAt: this._loadStart, log: [], startedAt: this._loadStart
+    };
+    this._loadTotalSteps = 6;
+    this.setLoading(0, this._loadTotalSteps, '正在启动战术终端', '正在读取数据清单 data/manifest.json…');
+    if (this._loadTimer) clearInterval(this._loadTimer);
+    this._loadTimer = setInterval(() => this._renderLoadingStats(), 120);
     try {
-      this.data = await this.loadData((done, total, name) => {
-        this.setLoading(done, LOAD_STEPS, `正在加载${DATA_LABELS[name] || name}`,
-          `data/${name}.json · 已加载 ${Math.round(done / total * 100)}%`);
-      });
+      this.data = await this.loadData();
     } catch (e) {
       this.fatal(e);
       return;
     }
-    this.setLoading(DATA_FILES.length + 1, LOAD_STEPS, '正在建立战役档案', '读取兵营、仓库与行动记录…');
+    const totalSteps = this._loadTotalSteps;
+    this.setLoading(totalSteps - 3, totalSteps, '正在建立战役档案', '读取兵营、仓库与行动记录…');
     this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null, { legacy: legacySave });
     this.keybinds = keybindsFor(this.campaign.state.settings);
-    this.setLoading(DATA_FILES.length + 2, LOAD_STEPS, '正在准备音频', '读取音频清单…');
+    this.setLoading(totalSteps - 2, totalSteps, '正在准备音频', '读取音频清单与占位媒体…');
     this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
-    this.setLoading(DATA_FILES.length + 3, LOAD_STEPS, '正在构建战术界面', '生成主菜单与操作终端…');
+    this.setLoading(totalSteps - 1, totalSteps, '正在构建战术界面', '生成主菜单与操作终端…');
     this.ui = new UI(this);
     this.campaign.onSaveError = (e) => this.ui?.toast?.(`存档写入失败：${e?.message || e}`, 'bad');
     this.ui.showMainMenu();
@@ -97,42 +112,192 @@ export class App {
     setInterval(() => this.updateDebug(), 500);
   }
 
+  _pushLoadLog(text, cls = '') {
+    const st = this._loadStats;
+    if (!st) return;
+    st.log.push({ text, cls });
+    if (st.log.length > 8) st.log.shift();
+    this._renderLoadingStats();
+  }
+
+  _renderLoadingStats() {
+    const st = this._loadStats;
+    if (!st) return;
+    const now = performance.now();
+    const elapsed = Math.max(0.001, (now - st.startedAt) / 1000);
+    const speed = st.loadedBytes / elapsed;
+    st.speed = speed;
+    const known = st.knownTotalBytes;
+    const remainingModules = Math.max(0, st.modulesTotal - st.modulesDone);
+    const estTotal = known + (remainingModules * (st.avgModuleBytes || 0));
+    const eta = speed > 16 ? Math.max(0, (Math.max(estTotal, st.loadedBytes) - st.loadedBytes) / speed) : null;
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('loading-bytes', `${fmtBytes(st.loadedBytes)}${known ? ' / ' + fmtBytes(estTotal) : ''}`);
+    set('loading-speed', speed > 16 ? `${fmtBytes(speed)}/s` : '计算中…');
+    set('loading-elapsed', fmtSec(elapsed));
+    set('loading-eta', eta == null ? '估算中…' : fmtSec(eta));
+    const logEl = document.getElementById('loading-log');
+    if (logEl) logEl.innerHTML = st.log.map(item => `<div class="load-log-line ${esc(item.cls)}">${esc(item.text)}</div>`).join('');
+  }
+
   setLoading(step, total, label, hint) {
     const fill = document.getElementById('loading-fill');
     const stepEl = document.getElementById('loading-step');
     const countEl = document.getElementById('loading-count');
     const hintEl = document.getElementById('loading-hint');
     const pct = total > 0 ? Math.max(0, Math.min(100, step / total * 100)) : 0;
+    this._loadPct = pct;
     if (fill) fill.style.width = `${pct}%`;
     if (stepEl) stepEl.textContent = label || '正在加载';
-    if (countEl) countEl.textContent = `${step} / ${total}`;
+    if (countEl) countEl.textContent = `${Math.round(pct)}% · ${Math.min(step, total).toFixed(1)} / ${total}`;
     if (hintEl) hintEl.textContent = hint || '';
+    this._renderLoadingStats();
   }
 
   finishLoading() {
-    this.setLoading(LOAD_STEPS, LOAD_STEPS, '加载完成', '正在进入伊利卡拉…');
+    const totalSteps = this._loadTotalSteps || 6;
+    this.setLoading(totalSteps, totalSteps, '加载完成', `全部数据已就绪 · 用时 ${fmtSec((performance.now() - this._loadStart) / 1000)}`);
+    if (this._loadTimer) { clearInterval(this._loadTimer); this._loadTimer = null; }
     const el = document.getElementById('loading-screen');
     if (!el) return;
-    setTimeout(() => el.classList.add('done'), 160);
-    setTimeout(() => el.remove(), 700);
+    setTimeout(() => el.classList.add('done'), 180);
+    setTimeout(() => el.remove(), 760);
   }
 
-  async loadData(onProgress) {
-    const results = new Array(DATA_FILES.length);
-    let done = 0;
-    await Promise.all(DATA_FILES.map(async (name, index) => {
-      const res = await fetch(`data/${name}.json`, { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`加载 data/${name}.json 失败 (${res.status})`);
-      results[index] = [name, await res.json()];
-      done++;
-      onProgress?.(done, DATA_FILES.length, name);
+  async _fetchWithRetry(url, label, onRetry) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res;
+      } catch (e) {
+        lastErr = e;
+        if (attempt < 2) {
+          this._pushLoadLog(`⟳ ${label} 加载失败（${e?.message || e}），正在重试 ${attempt + 1}/2`, 'warn');
+          onRetry?.(attempt + 1);
+          await sleep(350 * (attempt + 1));
+        }
+      }
+    }
+    throw new Error(`加载 ${url} 失败：${lastErr?.message || lastErr}`);
+  }
+
+  async loadData() {
+    const st = this._loadStats;
+    // 1) 清单
+    const mRes = await this._fetchWithRetry('data/manifest.json', '数据清单');
+    const manifestText = await mRes.text();
+    st.loadedBytes += manifestText.length;
+    st.knownTotalBytes += manifestText.length;
+    let manifest;
+    try { manifest = JSON.parse(manifestText); } catch (e) { throw new Error('data/manifest.json 不是有效的 JSON：' + e.message); }
+    const modules = Array.isArray(manifest.modules) ? manifest.modules.filter(m => m && m.file && Array.isArray(m.keys)) : [];
+    if (!modules.length) throw new Error('data/manifest.json 未声明任何数据模块');
+    const totalSteps = modules.length + BOOT_EXTRA_STEPS;
+    this._loadTotalSteps = totalSteps;
+    st.modulesTotal = modules.length;
+    for (const m of modules) st.moduleState[m.file] = { loaded: 0, total: 0, done: false };
+    this._pushLoadLog(`✓ data/manifest.json · 已声明 ${modules.length} 个主题模块`);
+
+    const data = {};
+    let completed = 0;
+    const updateProgress = (activeFile, activeLabel) => {
+      const parts = modules.map(m => {
+        const s = st.moduleState[m.file];
+        if (s.done) return 1;
+        if (s.total > 0) return Math.min(0.98, s.loaded / s.total);
+        return s.loaded > 0 ? 0.45 : 0;
+      });
+      const frac = parts.reduce((a, b) => a + b, 0) / modules.length;
+      const step = 1 + frac * modules.length;
+      const label = activeFile ? `正在加载 ${activeLabel || DATA_MODULE_LABELS[activeFile] || activeFile}` : '正在校验数据模块';
+      const hint = `模块 ${completed}/${modules.length} · ${activeFile ? `当前 data/${activeFile}` : '汇总数据'} · 已接收 ${fmtBytes(st.loadedBytes)}`;
+      this.setLoading(step, totalSteps, label, hint);
+    };
+
+    await Promise.all(modules.map(async (mod) => {
+      const label = mod.label || DATA_MODULE_LABELS[mod.file] || mod.file;
+      const url = `data/${mod.file}`;
+      const res = await this._fetchWithRetry(url, `data/${mod.file}`, (n) => updateProgress(mod.file, `${label}（重试 ${n}/2）`));
+      const total = Number(res.headers.get('content-length')) || 0;
+      const ms = st.moduleState[mod.file];
+      ms.total = total;
+      if (total > 0) st.knownTotalBytes += total;
+      let text = '';
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const dec = new TextDecoder('utf-8');
+        const chunks = [];
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const prev = ms.loaded;
+          ms.loaded += value.byteLength || 0;
+          st.loadedBytes += (value.byteLength || 0) - (prev > 0 ? 0 : 0);
+          // 若没有 content-length，用已读字节估算当前模块进度
+          if (!ms.total) ms.total = Math.max(ms.loaded * 1.15, ms.loaded + 1);
+          chunks.push(value);
+          updateProgress(mod.file, label);
+          await Promise.resolve();
+        }
+        const merged = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+        let off = 0;
+        for (const c of chunks) { merged.set(c, off); off += c.length; }
+        text = dec.decode(merged);
+        // 文本解码字节数与流式统计可能略有偏差，这里用实际文本字节校正
+        const actual = new TextEncoder().encode(text).length;
+        const delta = actual - ms.loaded;
+        ms.loaded = actual;
+        st.loadedBytes += delta;
+      } else {
+        text = await res.text();
+        const bytes = new TextEncoder().encode(text).length;
+        ms.loaded = bytes;
+        st.loadedBytes += bytes;
+        if (!ms.total) { ms.total = bytes; st.knownTotalBytes += bytes; }
+      }
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) { throw new Error(`data/${mod.file} 解析失败：${e.message}`); }
+      for (const key of mod.keys) {
+        if (parsed[key] === undefined) throw new Error(`data/${mod.file} 缺少字段 "${key}"`);
+        data[key] = parsed[key];
+      }
+      ms.done = true;
+      completed++;
+      st.modulesDone = completed;
+      st.avgModuleBytes = st.knownTotalBytes / Math.max(1, modules.filter(m => st.moduleState[m.file].done).length);
+      this._pushLoadLog(`✓ data/${mod.file} · ${label} · ${fmtBytes(ms.loaded)} · ${mod.keys.length} 个数据域`);
+      updateProgress(mod.file, label);
     }));
-    return Object.fromEntries(results);
+    // 按 manifest 顺序记录，加载完成后收束进度
+    this.setLoading(totalSteps - BOOT_EXTRA_STEPS, totalSteps, '数据模块加载完成', `${modules.length} 个主题模块已校验 · 共 ${fmtBytes(st.loadedBytes)}`);
+    return data;
   }
 
   fatal(err) {
     console.error(err);
-    document.body.innerHTML = `<div class="screen"><div class="screen-inner"><div class="panel"><h1 class="red">启动失败</h1><pre class="small" style="white-space:pre-wrap;line-height:1.6">${String(err.stack || err)}</pre></div></div></div>`;
+    if (this._loadTimer) { clearInterval(this._loadTimer); this._loadTimer = null; }
+    const msg = String(err?.stack || err);
+    const screen = document.getElementById('loading-screen');
+    if (screen) {
+      screen.classList.remove('done');
+      const inner = screen.querySelector('.loading-inner');
+      if (inner) {
+        inner.innerHTML = `
+          <div class="loading-kicker">LOAD FAILED</div>
+          <div class="loading-title red">启动失败</div>
+          <div class="loading-hint" style="color:var(--red);white-space:pre-wrap;line-height:1.7;margin:16px 0">${esc(msg)}</div>
+          <div class="row" style="justify-content:center;gap:10px;margin-top:18px">
+            <button class="primary" id="loading-retry">重试加载</button>
+            <button id="loading-reload">重新载入页面</button>
+          </div>`;
+        inner.querySelector('#loading-retry').onclick = () => location.reload();
+        inner.querySelector('#loading-reload').onclick = () => location.reload();
+        return;
+      }
+    }
+    document.body.innerHTML = `<div class="screen"><div class="screen-inner"><div class="panel"><h1 class="red">启动失败</h1><pre class="small" style="white-space:pre-wrap;line-height:1.6">${esc(msg)}</pre><div class="row" style="margin-top:16px"><button class="primary" onclick="location.reload()">重试加载</button></div></div></div></div>`;
   }
 
   // ---------------------------------------------------------------- mission

@@ -1,0 +1,406 @@
+{
+    "sim":  {
+                "tickRate":  40,
+                "pathNodeBudget":  3000,
+                "gravity":  9.8,
+                "visionRanges":  [
+                                     {
+                                         "angleDeg":  360,
+                                         "distance":  5
+                                     },
+                                     {
+                                         "angleDeg":  140,
+                                         "distance":  150
+                                     },
+                                     {
+                                         "angleDeg":  60,
+                                         "distance":  400
+                                     },
+                                     {
+                                         "angleDeg":  20,
+                                         "distance":  1300,
+                                         "requireRangedWeapon":  true
+                                     }
+                                 ],
+                "projectile":  {
+                                   "rayAngleThresholdDeg":  30,
+                                   "bulletSpeed":  260,
+                                   "tracerDuration":  0.18,
+                                   "grenadeSpeed":  18,
+                                   "rocketSpeed":  55
+                               },
+                "dataLine":  {
+                                 "observationTTL":  6.0,
+                                 "maxObservations":  4096,
+                                 "gunshotTTL":  4.0,
+                                 "projectileTTL":  2.5,
+                                 "shareRadius":  420
+                             },
+                "hearing":  {
+                                "gunshotRadius":  520,
+                                "suppressedGunshotRadius":  260,
+                                "explosionRadius":  900,
+                                "directionErrorDeg":  14,
+                                "positionErrorRatio":  0.12
+                            },
+                "accuracy":  {
+                                 "base":  0.62,
+                                 "skillWeight":  0.38,
+                                 "minChance":  0.04,
+                                 "maxChance":  0.96,
+                                 "movePenalty":  0.45,
+                                 "sprintPenalty":  0.7,
+                                 "crouchBonus":  0.08,
+                                 "suppressionPenalty":  0.55,
+                                 "painPenalty":  0.35,
+                                 "apPenalty":  0.3,
+                                 "stabilityWeight":  0.25,
+                                 "aimTime":  0.55,
+                                 "coverPenalty":  0.55,
+                                 "rangeFalloff":  0.55
+                             },
+                "damage":  {
+                               "partHitWeights":  {
+                                                      "head":  0.08,
+                                                      "chest":  0.34,
+                                                      "abdomen":  0.22,
+                                                      "handL":  0.06,
+                                                      "handR":  0.06,
+                                                      "legL":  0.12,
+                                                      "legR":  0.12
+                                                  },
+                               "headMultiplier":  1.6,
+                               "chestMultiplier":  1.0,
+                               "abdomenMultiplier":  1.05,
+                               "limbMultiplier":  0.72,
+                               "armorReductionWeight":  0.65,
+                               "armorDurabilityLoss":  0.35,
+                               "empDisableChance":  0.35
+                           },
+                "movement":  {
+                                 "baseStamina":  100,
+                                 "sprintCost":  18,
+                                 "staminaRegen":  12,
+                                 "encumbrancePenalty":  0.55,
+                                 "waterSpeed":  0.45,
+                                 "slopeSlow":  0.35,
+                                 "separation":  2.8,
+                                 "arriveDistance":  1.2
+                             },
+                "loot":  {
+                             "pickupRadius":  10,
+                             "crateMoney":  [
+                                                30,
+                                                90
+                                            ],
+                             "crateLoot":  [
+                                               "废料",
+                                               "情报芯片",
+                                               "军用电池",
+                                               "生物样本",
+                                               "加密数据",
+                                               "医疗凝胶",
+                                               "加密密钥卡",
+                                               "稀有合金",
+                                               "能量核心",
+                                               "神经接口",
+                                               "量子镜片"
+                                           ],
+                             "crateWeights":  [
+                                                  0.3,
+                                                  0.16,
+                                                  0.13,
+                                                  0.1,
+                                                  0.08,
+                                                  0.08,
+                                                  0.05,
+                                                  0.045,
+                                                  0.025,
+                                                  0.02,
+                                                  0.01
+                                              ],
+                             "airdrop":  {
+                                             "minCount":  1,
+                                             "maxCount":  3,
+                                             "minGap":  45,
+                                             "money":  [
+                                                           180,
+                                                           480
+                                                       ],
+                                             "itemRolls":  [
+                                                               2,
+                                                               4
+                                                           ],
+                                             "perItem":  [
+                                                             1,
+                                                             3
+                                                         ],
+                                             "lootPool":  [
+                                                              "情报芯片",
+                                                              "军用电池",
+                                                              "生物样本",
+                                                              "加密数据",
+                                                              "稀有合金",
+                                                              "能量核心",
+                                                              "神经接口",
+                                                              "量子镜片",
+                                                              "研究记录芯片"
+                                                          ],
+                                             "lootWeights":  [
+                                                                 0.2,
+                                                                 0.16,
+                                                                 0.14,
+                                                                 0.14,
+                                                                 0.12,
+                                                                 0.09,
+                                                                 0.07,
+                                                                 0.05,
+                                                                 0.03
+                                                             ]
+                                         }
+                         },
+                "extraction":  {
+                                   "defaultHold":  5,
+                                   "radius":  30
+                               },
+                "environment":  {
+                                    "hypoxiaDamage":  1.8,
+                                    "vacuumEnergyMul":  2.0,
+                                    "sandstormAccuracyPenalty":  0.35,
+                                    "sandstormVisionMul":  0.55,
+                                    "coldStaminaPenalty":  0.25
+                                },
+                "threat":  {
+                               "growthPerMinute":  0.08,
+                               "maxMultiplier":  2.4
+                           }
+            },
+    "ai":  {
+               "suppression":  {
+                                   "decay":  0.22,
+                                   "nearMiss":  8,
+                                   "hit":  18,
+                                   "explosion":  40,
+                                   "threshold":  45,
+                                   "panicThreshold":  85,
+                                   "accuracyPenalty":  0.55,
+                                   "moralePenalty":  0.35
+                               },
+               "cover":  {
+                             "searchRadius":  24,
+                             "searchAngles":  16,
+                             "samples":  3,
+                             "minQuality":  0.15,
+                             "enemyLosWeight":  2.4,
+                             "distanceWeight":  0.035,
+                             "preferFewEnemies":  true,
+                             "moveWhileFiring":  true
+                         },
+               "morale":  {
+                              "base":  70,
+                              "casualty":  -18,
+                              "wounded":  -8,
+                              "suppressed":  -0.5,
+                              "leaderAura":  0.15,
+                              "victory":  12,
+                              "recover":  0.35,
+                              "breakThreshold":  22,
+                              "rallyThreshold":  45
+                          },
+               "ranges":  {
+                              "tooCloseFactor":  0.35,
+                              "retreatAmmoRatio":  0.0,
+                              "backupAmmoRatio":  0.15,
+                              "coverSprintDistance":  35
+                          },
+               "artillery":  {
+                                 "cooldown":  120,
+                                 "delay":  8,
+                                 "shells":  4,
+                                 "spread":  18,
+                                 "damage":  3000,
+                                 "R":  -30,
+                                 "radius":  14,
+                                 "minRange":  80,
+                                 "maxRange":  900,
+                                 "threatRatio":  1.6
+                             },
+               "enemy":  {
+                             "detectionMultiplier":  0.9,
+                             "aggression":  0.8,
+                             "hearingRadius":  260,
+                             "waveInterval":  55,
+                             "waveGrowth":  0.05
+                         },
+               "xp":  {
+                          "kill":  1.0,
+                          "assist":  0.35,
+                          "objective":  40,
+                          "extract":  30,
+                          "rankThresholds":  [
+                                                 0,
+                                                 100,
+                                                 260,
+                                                 520,
+                                                 900,
+                                                 1450
+                                             ]
+                      }
+           },
+    "mapgen":  {
+                   "_comment":  "地图按 500m 区块组织，世界块最小单位 1m×0.125m×1m；地形变化用 offset 增量储存。",
+                   "blockSize":  500,
+                   "verticalStep":  0.125,
+                   "water":  {
+                                 "coverage":  0.17,
+                                 "minDepth":  0.7,
+                                 "riverWidth":  [
+                                                    7,
+                                                    22
+                                                ],
+                                 "swampDepth":  0.5
+                             },
+                   "outposts":  {
+                                    "perBlock":  [
+                                                     0,
+                                                     2
+                                                 ],
+                                    "waterDistance":  50,
+                                    "retries":  16,
+                                    "buildings":  [
+                                                      3,
+                                                      8
+                                                  ],
+                                    "radius":  [
+                                                   16,
+                                                   42
+                                               ],
+                                    "enemyGuard":  [
+                                                       2,
+                                                       5
+                                                   ]
+                                },
+                   "roads":  {
+                                 "connectOutposts":  true,
+                                 "width":  6,
+                                 "costSlope":  8,
+                                 "costWater":  30,
+                                 "maxLinks":  8
+                             },
+                   "fields":  {
+                                  "chance":  0.55,
+                                  "size":  [
+                                               30,
+                                               70
+                                           ],
+                                  "nearOutpost":  120
+                              },
+                   "swamp":  {
+                                 "nearWater":  60,
+                                 "chance":  0.7
+                             },
+                   "bridges":  {
+                                   "maxWidth":  16,
+                                   "chance":  0.5
+                               },
+                   "ruins":  {
+                                 "density":  0.55,
+                                 "pieces":  [
+                                                20,
+                                                60
+                                            ],
+                                 "radius":  180
+                             },
+                   "biomes":  {
+                                  "temperate":  {
+                                                    "name":  "温带废墟",
+                                                    "grass":  "#5a6f45",
+                                                    "dirt":  "#6b5c44",
+                                                    "rock":  "#77736b",
+                                                    "water":  "#3a6ea5",
+                                                    "fog":  "#a8b6c0",
+                                                    "sky":  "#9fb4c8",
+                                                    "sandstorm":  0
+                                                },
+                                  "desert":  {
+                                                 "name":  "沙暴矿区",
+                                                 "grass":  "#a88a5a",
+                                                 "dirt":  "#b89a66",
+                                                 "rock":  "#8a7350",
+                                                 "water":  "#4a6a7a",
+                                                 "fog":  "#c9a86a",
+                                                 "sky":  "#c9a86a",
+                                                 "sandstorm":  0.55
+                                             },
+                                  "ruins":  {
+                                                "name":  "废弃城区",
+                                                "grass":  "#5c6252",
+                                                "dirt":  "#5a5048",
+                                                "rock":  "#6e6a66",
+                                                "water":  "#3a5a6e",
+                                                "fog":  "#8c949c",
+                                                "sky":  "#8c949c",
+                                                "sandstorm":  0
+                                            },
+                                  "vacuum":  {
+                                                 "name":  "真空前哨",
+                                                 "grass":  "#3e4148",
+                                                 "dirt":  "#464a52",
+                                                 "rock":  "#5a5e66",
+                                                 "water":  "#1c2a38",
+                                                 "fog":  "#1a1f2a",
+                                                 "sky":  "#05070c",
+                                                 "sandstorm":  0,
+                                                 "oxygen":  0.05
+                                             },
+                                  "night":  {
+                                                "name":  "夜间沼泽",
+                                                "grass":  "#3d4a3e",
+                                                "dirt":  "#454238",
+                                                "rock":  "#50524e",
+                                                "water":  "#24384a",
+                                                "fog":  "#2c3540",
+                                                "sky":  "#101820",
+                                                "sandstorm":  0
+                                            },
+                                  "ice":  {
+                                              "name":  "冰封荒废区",
+                                              "grass":  "#8fa9b8",
+                                              "dirt":  "#9aa7ad",
+                                              "rock":  "#6f7f89",
+                                              "water":  "#4d7f9f",
+                                              "fog":  "#c7d6df",
+                                              "sky":  "#a9c0cf",
+                                              "sandstorm":  0,
+                                              "oxygen":  1.0
+                                          }
+                              }
+               },
+    "drop":  {
+                 "_doc":  "投放舱 / 返回舱参数（可在运行时调整）。",
+                 "impactRadius":  15,
+                 "killAllInRadius":  true,
+                 "person":  {
+                                "inner":  2.5,
+                                "innerDamage":  300,
+                                "mid":  6,
+                                "midDamage":  120,
+                                "outer":  15,
+                                "outerDamage":  60
+                            },
+                 "block":  {
+                               "inner":  4,
+                               "innerDamage":  800,
+                               "radius":  15
+                           },
+                 "decorRadius":  15,
+                 "fallTime":  3.0,
+                 "squadStagger":  0.25,
+                 "returnPodHp":  6000,
+                 "returnPodFallTime":  2.5,
+                 "returnPodHold":  5,
+                 "returnPodEdgeMin":  0.6,
+                 "returnPodEdgeMax":  0.85,
+                 "returnPodCenterBan":  8
+             }
+}

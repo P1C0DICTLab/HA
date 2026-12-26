@@ -28,6 +28,7 @@ const finiteNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const MAX_STACK = 1e9;
 const nonNegInt = (v) => finiteNum(v) ? Math.max(0, Math.min(MAX_STACK, Math.floor(v))) : 0;
 const clampStack = (n) => Math.min(MAX_STACK, Math.floor(n));
+const clamp01to100 = (v, def = 70) => (finiteNum(v) ? Math.max(0, Math.min(100, v)) : def);
 
 function normalizeStackMap(map, strict = false) {
   const out = {};
@@ -77,37 +78,60 @@ export class Campaign {
     this.state = this.load() || this.newGame();
   }
 
-  /** 创建独立临时沙盒战役：不读写正式 localStorage，货币/资源视为无限，士兵全部就绪。 */
-  static createSandbox(data, source = null) {
+  /**
+   * 创建完全独立的临时沙盒战役：不读取、不写入玩家正式存档，也不继承正式战役的进度/伤情/仓库。
+   * 每次进入沙盒都是全新的测试场；配置阶段物资统一给足（近似无限）。
+   */
+  static createSandbox(data) {
     const c = new Campaign(data, null);
     c.sandbox = true;
     c.storage = null;
+    c.state = c.newGame();
     c.state.sandbox = true;
-    const baseState = source?.state;
-    if (baseState) {
-      try {
-        c.state = c.normalizeLoadedState(cloneDeep(baseState), { strict: false });
-      } catch { /* 保留默认状态 */ }
-    }
     c.state.started = false;
     c.state.ending = null;
-    c.state.sandbox = true;
-    if (!Array.isArray(c.state.roster)) c.state.roster = [];
+    // 沙盒中解锁全部行动与常用设施，方便直接测试不同阶段内容。
+    const missionIds = Object.keys(data?.missions || {}).filter(k => k && !k.startsWith('_') && (data.missions[k]?.id || data.missions[k]?.name));
+    c.state.unlocked = [...new Set(['tutorial', ...missionIds, ...(data?.missions?.procedural ? [] : [])])];
+    c.state.completed = [];
+    c.state.mainDone = [];
+    c.state.missionsDone = 0;
+    c.state.facilities = { ...(c.state.facilities || {}), trainingGround: 3, medBay: 3, workshop: 3 };
+    // 让 8 种克隆体型号在沙盒中都至少有 1 名就绪单位，便于对比测试。
+    const usedNames = new Set(c.state.roster.map(cl => cl.name));
+    const types = Object.keys(data?.units || {}).filter(t => /^IRI-\d+$/.test(t));
+    for (const type of types) {
+      if (c.state.roster.some(cl => cl.type === type)) continue;
+      const clone = c.makeClone(type, null, 'C' + (c.state.nextCloneId++), usedNames);
+      usedNames.add(clone.name);
+      c.state.roster.push(clone);
+    }
     for (const clone of c.state.roster) {
       clone.status = 'ready';
       clone.death = null;
       clone.recoveryMissions = 0;
       clone.wounds = {};
     }
-    c.state.nextCloneId = Math.max(
-      c.state.roster.length + 1,
-      ...c.state.roster.map(cl => cl.id?.startsWith('C') ? (parseInt(cl.id.slice(1), 10) || 0) + 1 : 0),
-      c.state.nextCloneId || 1
-    );
     c.state.warehouse = c.generousWarehouse();
     delete c.state.warehouseSlots;
+    c.state.warehouseSlots = c.warehouseStacks().map(s => ({ kind: s.kind, name: s.name, count: s.count }));
     c.save();
     return c;
+  }
+
+  /** 容器内单格堆叠上限。沙盒配置阶段近似无限；普通物品 64，特殊物品/武器/护甲沿用独立单格规则。 */
+  stackLimit(kind, name) {
+    if (this.sandbox) return MAX_STACK;
+    const cfg = this.data?.economy?.stackLimits || {};
+    const overrides = cfg.itemOverrides || {};
+    if (kind === 'items' && Object.prototype.hasOwnProperty.call(overrides, name)) {
+      return Math.max(1, Math.floor(Number(overrides[name]) || 1));
+    }
+    const raw = cfg[kind];
+    if (Number.isFinite(Number(raw)) && Number(raw) > 0) return Math.min(MAX_STACK, Math.floor(Number(raw)));
+    if (kind === 'weapons' || kind === 'armor') return 1;
+    if (kind === 'currency') return MAX_STACK;
+    return 64;
   }
 
   get defaultCurrency() {
@@ -127,13 +151,14 @@ export class Campaign {
   generousWarehouse() {
     const wh = this._blankWarehouse();
     const d = this.data;
-    for (const name of Object.keys(d.economy?.currencies || {})) if (!name.startsWith('_')) wh.currency[name] = 999999999;
-    for (const name of Object.keys(d.economy?.weaponPrices || {})) wh.weapons[name] = 99;
-    for (const name of Object.keys(d.economy?.armor || {})) if (!name.startsWith('_')) wh.armor[name] = 99;
-    for (const name of Object.keys(d.ammo || {})) if (!name.startsWith('_')) wh.ammo[name] = 999;
-    for (const name of Object.keys(d.medical?.treatments || {})) if (!name.startsWith('_')) wh.items[name] = 99;
-    for (const name of Object.keys(d.explosives || {})) if (!name.startsWith('_')) wh.items[name] = 99;
-    for (const name of Object.keys(d.economy?.lootItems || {})) if (!name.startsWith('_') && !(name in wh.items)) wh.items[name] = 99;
+    const INF = 999999999;
+    for (const name of Object.keys(d.economy?.currencies || {})) if (!name.startsWith('_')) wh.currency[name] = INF;
+    for (const name of Object.keys(d.economy?.weaponPrices || {})) wh.weapons[name] = INF;
+    for (const name of Object.keys(d.economy?.armor || {})) if (!name.startsWith('_')) wh.armor[name] = INF;
+    for (const name of Object.keys(d.ammo || {})) if (!name.startsWith('_')) wh.ammo[name] = INF;
+    for (const name of Object.keys(d.medical?.treatments || {})) if (!name.startsWith('_')) wh.items[name] = INF;
+    for (const name of Object.keys(d.explosives || {})) if (!name.startsWith('_')) wh.items[name] = INF;
+    for (const name of Object.keys(d.economy?.lootItems || {})) if (!name.startsWith('_') && !(name in wh.items)) wh.items[name] = INF;
     return wh;
   }
 
@@ -175,6 +200,7 @@ export class Campaign {
     const loadout = cloneDeep(def.defaultLoadout || {});
     return {
       id, name: name || this.randomName(type, usedNames), type, xp: 0, rank: 0,
+      mood: 70, lastHpRatio: 1,
       status: 'ready', death: null, recoveryMissions: 0,
       kit: this.defaultKitForType(type),
       equipment: {
@@ -189,7 +215,10 @@ export class Campaign {
     };
   }
 
-  /** 从 data/names.json 按克隆体型号读取各自的 A、B 词表：随机 A+B 拼接；重名时追加 -XXXX（4 位随机数）并重试。 */
+  /**
+   * 从 data/names 中按克隆体型号读取各自的 A、B 词表：随机 A+B 拼接。
+   * 重名时追加 -XXXX（4 位随机数），最多尝试 1000 次；仍冲突则重新抽取 A+B 从头再来。
+   */
   randomName(type = null, usedNames = null) {
     const all = this.data?.names || {};
     const pool = (type && all[type] && typeof all[type] === 'object') ? all[type] : all;
@@ -199,13 +228,20 @@ export class Campaign {
     const listB = B.length ? B : [''];
     const taken = new Set(usedNames || (this.state?.roster || []).map(c => c?.name).filter(Boolean));
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-    const base = pick(listA) + pick(listB);
-    if (!taken.has(base)) return base;
-    for (let i = 0; i < 20000; i++) {
-      const suffix = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
-      const candidate = `${base}-${suffix}`;
-      if (!taken.has(candidate)) return candidate;
+    const baseSpace = Math.max(1, listA.length * listB.length) * 10000;
+    // 在极端拥挤时也保证有界退出：最多重抽 min(1000, 组合容量) 轮 A+B。
+    const maxBases = Math.max(1, Math.min(1000, Math.ceil(baseSpace / 10000)));
+    for (let attempt = 0; attempt < maxBases; attempt++) {
+      const base = pick(listA) + pick(listB);
+      if (!taken.has(base)) return base;
+      for (let i = 0; i < 1000; i++) {
+        const suffix = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+        const candidate = `${base}-${suffix}`;
+        if (!taken.has(candidate)) return candidate;
+      }
     }
+    // 理论上不会走到这里（1000×1000 次尝试）；作为最后兜底仍返回一个唯一名字。
+    const base = pick(listA) + pick(listB);
     for (let n = 0; n < 100000; n++) {
       const candidate = `${base}-${String(n).padStart(4, '0')}`;
       if (!taken.has(candidate)) return candidate;
@@ -366,6 +402,8 @@ export class Campaign {
         name: typeof c.name === 'string' && c.name ? c.name : (this.data.units?.[c.type]?.label || c.id),
         xp: finiteNum(c.xp) ? Math.max(0, c.xp) : 0,
         rank: finiteNum(c.rank) ? Math.max(0, Math.floor(c.rank)) : 0,
+        mood: clamp01to100(c.mood, 70),
+        lastHpRatio: finiteNum(c.lastHpRatio) ? Math.max(0, Math.min(1, c.lastHpRatio)) : 1,
         status: rawStatus,
         death,
         recoveryMissions: rawStatus === 'recovering' ? nonNegInt(c.recoveryMissions) : 0,
@@ -509,6 +547,19 @@ export class Campaign {
 
   readyRoster() { return this.state.roster.filter(c => c.status === 'ready'); }
   getClone(id) { return this.state.roster.find(c => c.id === id) || null; }
+  /** 克隆体当前心情（0-100）：阵亡为 0，恢复中不超过 40，其余读取持久化心情。 */
+  cloneMood(clone) {
+    if (!clone) return 70;
+    if (clone.status === 'dead') return 0;
+    const raw = clamp01to100(clone.mood, 70);
+    return clone.status === 'recovering' ? Math.min(raw, 40) : raw;
+  }
+  setCloneMood(id, mood) {
+    const clone = this.getClone(id);
+    if (!clone) return this._fail('未找到该克隆体');
+    clone.mood = clamp01to100(Number(mood), 70);
+    return this._ok({ cloneId: id, mood: clone.mood });
+  }
 
   // ------------------------------------------------------------ warehouse core
   _ensureWarehouse() {
@@ -721,7 +772,9 @@ export class Campaign {
     if (!allowedKinds.includes(kind) || typeof name !== 'string' || !name || name.startsWith('_')) return null;
     const count = Number.isFinite(Number(e.count)) ? Math.floor(Number(e.count)) : 0;
     if (count <= 0) return null;
-    return { kind, name, count: Math.min(MAX_STACK, count) };
+    const limit = this.stackLimit(kind, name);
+    // 单格超限时只保留上限，余量由 _reconcileSlots 依据聚合映射拆成新堆，不会丢失。
+    return { kind, name, count: Math.min(limit, count, MAX_STACK) };
   }
 
   _sanitizeSlots(raw, allowedKinds) {
@@ -777,21 +830,50 @@ export class Campaign {
         if (need <= 0) continue;
         let diff = Math.floor(need) - (after[kind]?.[name] || 0);
         if (diff <= 0) continue;
+        const limit = this.stackLimit(kind, name);
         while (diff > 0) {
-          const part = Math.min(MAX_STACK, diff);
+          const part = Math.min(limit, diff);
           const idx = this._firstEmptySlotIndex(out);
           out[idx] = { kind, name, count: part };
           diff -= part;
         }
       }
     }
+    // 将历史存档中超过堆叠上限的旧格子拆成多堆，保证一格不超过上限。
+    for (let i = 0; i < out.length; i++) {
+      const s = out[i];
+      if (!s) continue;
+      const limit = this.stackLimit(s.kind, s.name);
+      if (s.count <= limit) continue;
+      let rem = s.count - limit;
+      s.count = limit;
+      while (rem > 0) {
+        const part = Math.min(limit, rem);
+        const idx = this._firstEmptySlotIndex(out);
+        out[idx] = { kind: s.kind, name: s.name, count: part };
+        rem -= part;
+      }
+    }
     return this._trimSlotArray(out);
+  }
+
+  _splitStacks(kind, name, total) {
+    const limit = Math.max(1, this.stackLimit(kind, name));
+    const out = [];
+    let left = Math.floor(total);
+    while (left > 0) {
+      const part = Math.min(limit, left);
+      out.push({ kind, name, count: part });
+      left -= part;
+    }
+    return out;
   }
 
   _ensureWarehouseSlots() {
     if (!this.state.warehouseSlots || !Array.isArray(this.state.warehouseSlots)) {
       const stacks = this.warehouseStacks();
-      const derived = stacks.map(s => ({ kind: s.kind, name: s.name, count: s.count }));
+      const derived = [];
+      for (const s of stacks) derived.push(...this._splitStacks(s.kind, s.name, s.count));
       this.state.warehouseSlots = derived;
       return this.state.warehouseSlots;
     }
@@ -806,7 +888,8 @@ export class Campaign {
     const maps = { ammo: eq.ammo || {}, items: eq.items || {} };
     if (!Array.isArray(clone.slots)) {
       const stacks = this.cloneStacks(clone);
-      const derived = stacks.map(s => ({ kind: s.kind, name: s.name, count: s.count }));
+      const derived = [];
+      for (const s of stacks) derived.push(...this._splitStacks(s.kind, s.name, s.count));
       clone.slots = derived;
       return clone.slots;
     }
@@ -1154,7 +1237,7 @@ export class Campaign {
       const names = Object.keys(sums[kind] || {}).sort((a, b) => a.localeCompare(b, 'zh-CN'));
       for (const name of names) {
         const total = sums[kind][name];
-        if (total > 0) merged.push({ kind, name, count: total });
+        if (total > 0) merged.push(...this._splitStacks(kind, name, total));
       }
     }
     this._syncWarehouseMapsFromSlots(merged);
@@ -1167,7 +1250,7 @@ export class Campaign {
         const names = Object.keys(bsums[kind] || {}).sort((a, b) => a.localeCompare(b, 'zh-CN'));
         for (const name of names) {
           const total = bsums[kind][name];
-          if (total > 0) mergedB.push({ kind, name, count: total });
+          if (total > 0) mergedB.push(...this._splitStacks(kind, name, total));
         }
       }
       clone.equipment = this._equipmentWithSlots(clone, mergedB);
@@ -1939,6 +2022,10 @@ export class Campaign {
       c.xp = Math.max(c.xp || 0, u.xp || 0);
       c.rank = this.rankForXp(c.xp);
       const hpRatio = u.hpRatio ?? 1;
+      c.lastHpRatio = Math.max(0, Math.min(1, hpRatio));
+      // 心情随战果与伤势波动：胜利且状态好上升，重伤/失败下降。
+      const moodDelta = (result.success ? 8 : -6) + (hpRatio >= 0.75 ? 4 : hpRatio < 0.35 ? -16 : -8);
+      c.mood = clamp01to100((c.mood ?? 70) + moodDelta, 70);
       if (hpRatio < 0.75) {
         c.status = 'recovering';
         c.recoveryMissions = hpRatio < 0.35 ? 2 : 1;
@@ -1955,6 +2042,7 @@ export class Campaign {
       result.deadNames.push(c.name);
       if (c.status === 'dead') continue;
       c.status = 'dead';
+      c.mood = 0;
       c.death = { missionId: result.missionId || null, at: Date.now() };
       c.recoveryMissions = 0;
     }
@@ -2048,6 +2136,8 @@ export class Campaign {
     clone.death = null;
     clone.recoveryMissions = 0;
     clone.wounds = {};
+    clone.mood = 42; // 刚从克隆机复原：情绪低落，行动中逐步恢复。
+    clone.lastHpRatio = 1;
     clone.reviveCount = (clone.reviveCount || 0) + 1;
     this.save();
     return this._ok({

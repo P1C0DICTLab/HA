@@ -178,26 +178,40 @@ export class UI {
     });
   }
 
-  showTutorial() {
+showTutorial() {
     const kb = keybindsFor(this.campaign.state.settings);
-    const sections = [
+    const st = this.tutorialState || (this.tutorialState = { cloneType: 'IRI-1', hp: 100, mood: 70, bark: '', barkCat: '', weapon: '', explosive: '' });
+    const unitTypes = Object.keys(this.data.units || {}).filter(t => /^IRI-\d+$/.test(t) && t !== 'partBases' && t !== 'partNames');
+    if (!unitTypes.includes(st.cloneType)) st.cloneType = unitTypes[0] || 'IRI-1';
+    const weaponNames = Object.keys(this.data.weapons || {}).filter(n => n && !n.startsWith('_') && this.data.weapons[n] && typeof this.data.weapons[n] === 'object' && this.data.weapons[n].damage !== undefined);
+    if (!st.weapon || !weaponNames.includes(st.weapon)) st.weapon = weaponNames[0] || '';
+    const explosiveNames = Object.keys(this.data.explosives || {}).filter(n => n && !n.startsWith('_'));
+    if (!st.explosive || !explosiveNames.includes(st.explosive)) st.explosive = explosiveNames[0] || '';
+    const tabs = [
+      ['basics', '基础与指挥', '部署、视野、接管与自主战术'],
+      ['roles', '角色与台词', '各型号属性、发言试听、血量/心情预览'],
+      ['weapons', '武器与音效', '武器试射、数值与爆炸物音效'],
+      ['medical', '医疗与撤离', '治疗物资与撤离流程'],
+      ['sandbox', '沙盒与配装', '独立测试场与无限配置说明']
+    ];
+    const tab = tabs.some(t => t[0] === this.tutorialTab) ? this.tutorialTab : 'basics';
+    this.tutorialTab = tab;
+
+    const basicsSections = [
       {
         title: '01 · 部署与套装',
         text: '在行动选择中打开部署界面。先选任务，再把克隆体编入小队。每名克隆体会按型号获得推荐套装；部署前系统会核对仓库库存，不足时询问是否购买。',
-        img: 'data/images/tutorial-deploy.svg',
-        alt: '部署与套装示意图'
+        img: 'data/images/tutorial-deploy.svg', alt: '部署与套装示意图'
       },
       {
         title: '02 · 视野与接敌',
         text: '普通单位拥有近距离全向视野、140°中距视野和 60°远距视野。携带射程 300 米以上远程武器的单位还会获得 20°超远视野。敌人必须真正看见你才会锁定；墙后和视野外是安全的。',
-        img: 'data/images/tutorial-vision.svg',
-        alt: '调试模式（视野与寻路路线）示意图'
+        img: 'data/images/tutorial-vision.svg', alt: '调试模式（视野与寻路路线）示意图'
       },
       {
         title: '03 · 指挥与接管',
         text: `左键永久用于点选/框选，右键按当前指令行动。${keyLabel(kb.modeMove)} 移动、${keyLabel(kb.modeMarch)} 急行军、${keyLabel(kb.modeForce)} 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。${keyLabel(kb.selectAll)} 全选，${keyLabel(kb.direct)} 接管单个单位，${keyLabel(kb.split)}/${keyLabel(kb.merge)} 拆分或合并小队。全部按键都可以在「设置 → 按键绑定」中查看和修改。`,
-        img: null,
-        alt: '指挥与接管示意图',
+        img: null, alt: '指挥与接管示意图',
         html: `<div class="tutorial-diagram">
           <div class="td-box"><div class="td-title">RTS 指挥</div>
             <div class="td-row"><b>左键</b> 点选 / 框选</div>
@@ -208,7 +222,7 @@ export class UI {
             <div class="td-row"><b>${keyLabel(kb.selectAll)}</b> 全选 · <b>${keyLabel(kb.direct)}</b> 接管</div>
             <div class="td-row"><b>${keyLabel(kb.split)}/${keyLabel(kb.merge)}</b> 拆分 / 合并小队</div>
             <div class="td-row"><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 减速 / 加速 / 复位</div>
-            <div class="td-row"><b>${keyLabel(kb.vision)}</b> 调试模式（视野+寻路） · <b>${keyLabel(kb.view)}</b> 视角</div>
+            <div class="td-row"><b>${keyLabel(kb.vision)}</b> 调试模式（视野+寻路+预规划路线） · <b>${keyLabel(kb.view)}</b> 视角</div>
           </div>
           <div class="td-box"><div class="td-title">直接接管</div>
             <div class="td-row"><b>${keyLabel(kb.directForward)}${keyLabel(kb.directLeft)}${keyLabel(kb.directBack)}${keyLabel(kb.directRight)}</b> 移动</div>
@@ -224,30 +238,211 @@ export class UI {
       {
         title: '04 · 医疗与撤离',
         text: '伤员会失血、疼痛并可能倒地。医疗兵会优先使用绷带、血浆和缝合线；倒地单位需要被拖回或现场急救。完成目标后前往绿色撤离点，坚持到倒计时结束。',
-        img: 'data/images/tutorial-medical.svg',
-        alt: '医疗与撤离示意图'
+        img: 'data/images/tutorial-medical.svg', alt: '医疗与撤离示意图'
       },
       {
         title: '05 · 自主战术',
         text: '你只负责决定路线与目标，细节交给克隆体。它们会自主选择掩体、分配火力、换武器、装填、投掷手雷、躲避炮火、救治伤员、回收附近补给，并在失联时向队长靠拢。',
-        img: null,
-        alt: '自主战术示意图',
+        img: null, alt: '自主战术示意图',
         html: `<div class="tutorial-diagram">
           <div class="td-box"><div class="td-title">玩家决定</div>
-            <div class="td-row">路线与集结点</div>
-            <div class="td-row">移动 / 急行军 / 强制令</div>
-            <div class="td-row">攻击哪个敌人</div>
-            <div class="td-row muted">左键框选 · 右键下令</div>
+            <div class="td-row">路线与集结点</div><div class="td-row">移动 / 急行军 / 强制令</div>
+            <div class="td-row">攻击哪个敌人</div><div class="td-row muted">左键框选 · 右键下令</div>
           </div>
           <div class="td-box"><div class="td-title">AI 自主处理</div>
-            <div class="td-row">掩体、火力分配、侧翼</div>
-            <div class="td-row">装填、换枪、手雷、躲避</div>
-            <div class="td-row">医疗、救援、回收补给</div>
-            <div class="td-row muted">失联时自动向队长靠拢</div>
+            <div class="td-row">掩体、火力分配、侧翼</div><div class="td-row">装填、换枪、手雷、躲避</div>
+            <div class="td-row">医疗、救援、回收补给</div><div class="td-row muted">失联时自动向队长靠拢</div>
           </div>
         </div>`
       }
     ];
+
+    let tabHtml = '';
+    if (tab === 'basics') {
+      tabHtml = `
+        <div class="tutorial-quick" style="margin-bottom:14px">
+          <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>${keyLabel(kb.modeMove)}/${keyLabel(kb.modeMarch)}/${keyLabel(kb.modeForce)}</b> 指令类型</span><span><b>${keyLabel(kb.selectAll)}</b> 全选</span><span><b>${keyLabel(kb.vision)}</b> 调试模式</span><span><b>${keyLabel(kb.direct)}</b> 接管</span><span><b>${keyLabel(kb.view)}</b> 视角</span><span><b>${keyLabel(kb.pause)}</b> 暂停</span><span><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 调速</span>
+        </div>
+        <div class="tutorial-grid">
+          ${basicsSections.map((sec, i) => `<div class="panel tutorial-card" data-sec="${i}">
+            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy">` : sec.html}
+            <h3>${esc(sec.title)}</h3>
+            <p>${esc(sec.text)}</p>
+          </div>`).join('')}
+        </div>`;
+    } else if (tab === 'roles') {
+      const type = st.cloneType;
+      const def = this.data.units[type] || {};
+      const barks = this.data.barks?.[type] || {};
+      const cats = Object.entries(barks).filter(([k, v]) => !k.startsWith('_') && Array.isArray(v) && v.length);
+      const allLines = cats.flatMap(([cat, arr]) => arr.map(line => ({ cat, line })));
+      const sampleLine = st.bark || (allLines[0]?.line || '……');
+      const moodStyle = this.moodVars(st.mood, st.hp / 100);
+      const roleText = { line: '步兵', marksman: '射手', radio: '通讯', commander: '指挥官' }[def.role] || def.role || '单位';
+      const typeOpts = unitTypes.map(t => `<option value="${esc(t)}" ${t === type ? 'selected' : ''}>${esc(t)} · ${esc(this.data.units[t]?.label || t)}</option>`).join('');
+      const barkCats = cats.map(([cat, arr]) => `<button class="small-btn tut-bark-btn" data-cat="${esc(cat)}" data-line="${esc(arr[Math.floor(Math.random() * arr.length)])}">${esc(cat)} <span class="muted">×${arr.length}</span></button>`).join('');
+      const sampleList = cats.map(([cat, arr]) => `<div class="tut-bark-line"><b>${esc(cat)}</b><span>${esc(arr.slice(0, 3).join(' / '))}${arr.length > 3 ? ' …' : ''}</span></div>`).join('');
+      tabHtml = `
+        <div class="tutorial-lab">
+          <div class="panel">
+            <div class="panel-title">角色与发言预览</div>
+            <div class="tut-form">
+              <label class="row between"><span>克隆体型号</span><select id="tut-clone-type">${typeOpts}</select></label>
+              <label class="row between"><span>生命值 <b id="tut-hp-val">${Math.round(st.hp)}%</b></span><input type="range" id="tut-hp" min="5" max="100" step="1" value="${Math.round(st.hp)}"></label>
+              <label class="row between"><span>心情 <b id="tut-mood-val">${Math.round(st.mood)}</b></span><input type="range" id="tut-mood" min="0" max="100" step="1" value="${Math.round(st.mood)}"></label>
+              <div class="tiny muted" style="line-height:1.8">心情越低，文字抖动越强；生命值越低，字体颜色越暗。拖到 20 以下 / 30 以下可明显观察效果。</div>
+            </div>
+            <div class="tut-role-preview" id="tut-role-preview">
+              <div class="tut-avatar" style="background:${esc(def.color || '#7fd4ff')}22;border-color:${esc(def.color || '#7fd4ff')}">${esc(def.label || type)}</div>
+              <div class="tut-role-info">
+                <div class="row between">
+                  <b class="mood-text" id="tut-role-name" style="${moodStyle}">${esc(type)} · ${esc(def.label || '')}</b>
+                  <span class="tiny muted">${esc(roleText)} · ${def.kind === 'robot' ? '机械' : '克隆体'}</span>
+                </div>
+                <div class="tut-bubble mood-text" id="tut-bark-text" style="${moodStyle}">${esc(sampleLine)}</div>
+                <div class="tiny muted" id="tut-bark-cat">${st.barkCat ? '台词分类：' + esc(st.barkCat) : '点击下方类别随机播放一条发言'}</div>
+              </div>
+            </div>
+            <div class="row" style="flex-wrap:wrap;gap:6px;margin:10px 0 4px">
+              <button class="small-btn primary" id="tut-bark-rand">随机发言</button>
+              ${barkCats || '<span class="tiny muted">该型号暂无台词数据</span>'}
+            </div>
+            <div class="tut-bark-list">${sampleList}</div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">属性与定位</div>
+            <div class="tut-stat-grid">
+              <div><span>型号</span><b>${esc(type)}</b></div>
+              <div><span>定位</span><b>${esc(roleText)}</b></div>
+              <div><span>基础命中</span><b>${def.accuracy != null ? Math.round(def.accuracy * 100) + '%' : '—'}</b></div>
+              <div><span>速度</span><b>${def.speed != null ? def.speed + ' m/s' : '—'}</b></div>
+              <div><span>负重上限</span><b>${def.capacity != null ? def.capacity + ' kg' : '—'}</b></div>
+              <div><span>稳定性</span><b>${def.stability != null ? def.stability : '—'}</b></div>
+              <div><span>默认主武器</span><b>${esc(def.defaultLoadout?.primary || '无')}</b></div>
+              <div><span>默认护甲</span><b>${esc(def.defaultLoadout?.armor || '无')}</b></div>
+            </div>
+            <div class="small muted" style="line-height:1.8;margin-top:10px">${esc(def.description || '')}</div>
+            <div class="panel-title" style="margin-top:14px">默认携带</div>
+            <div class="tiny muted" style="line-height:1.8">主武器：${esc(def.defaultLoadout?.primary || '无')} · 副武器：${esc(def.defaultLoadout?.sidearm || '无')}<br>
+            弹药：${Object.entries(def.defaultLoadout?.ammo || {}).map(([k, n]) => `${esc(k)}×${n}`).join('、') || '无'}<br>
+            物品：${Object.entries(def.defaultLoadout?.items || {}).map(([k, n]) => `${esc(k)}×${n}`).join('、') || '无'}</div>
+          </div>
+        </div>`;
+    } else if (tab === 'weapons') {
+      const wName = st.weapon;
+      const w = this.data.weapons[wName] || {};
+      const eName = st.explosive;
+      const ex = this.data.explosives[eName] || {};
+      const weaponOpts = weaponNames.map(n => `<option value="${esc(n)}" ${n === wName ? 'selected' : ''}>${esc(n)} · ${esc(this.data.weapons[n]?.class || '')}</option>`).join('');
+      const expOpts = explosiveNames.map(n => `<option value="${esc(n)}" ${n === eName ? 'selected' : ''}>${esc(n)} · ${esc(this.data.explosives[n]?.kind || '')}</option>`).join('');
+      const pellets = Number(w.pellets) || 1;
+      const burst = Number(w.burst) || 1;
+      const cd = Number(w.cooldown) || 0.2;
+      const dps = Math.round((Number(w.damage) || 0) * pellets * burst / Math.max(0.05, cd));
+      const fireModeText = (w.fireModes || []).map(m => ({ single: '单发', auto: '全自动', burst: '点射' }[m] || m)).join(' / ') || '单发';
+      tabHtml = `
+        <div class="tutorial-lab">
+          <div class="panel">
+            <div class="panel-title">武器试射与音效</div>
+            <div class="tut-form">
+              <label class="row between"><span>武器</span><select id="tut-weapon">${weaponOpts}</select></label>
+            </div>
+            <div class="tut-weapon-stage" id="tut-weapon-stage">
+              <div class="tut-muzzle" id="tut-muzzle">✦</div>
+              <div class="tut-target"><i></i><i></i><i></i></div>
+              <div class="tut-shot-tag" id="tut-shot-tag">待命</div>
+            </div>
+            <div class="row" style="gap:8px;margin:10px 0">
+              <button class="primary" id="tut-fire-btn">试射（${burst > 1 ? burst + ' 连发' : '单发'}）</button>
+              <button id="tut-reload-btn">装填音效</button>
+              <span class="tiny muted" id="tut-fire-status">点击试射查看枪口焰、后坐力与音效</span>
+            </div>
+            <div class="tut-stat-grid">
+              <div><span>伤害</span><b>${w.damage ?? '—'}${pellets > 1 ? ` ×${pellets} 弹丸` : ''}</b></div>
+              <div><span>射击间隔</span><b>${w.cooldown ?? '—'} s</b></div>
+              <div><span>理论 DPS</span><b>${dps}</b></div>
+              <div><span>弹匣</span><b>${w.mag ?? '—'} 发</b></div>
+              <div><span>装填时间</span><b>${w.reload ?? '—'} s</b></div>
+              <div><span>射程</span><b>${w.range ?? '—'} m</b></div>
+              <div><span>散布</span><b>${w.spread ?? '—'}</b></div>
+              <div><span>射击模式</span><b>${esc(fireModeText)}</b></div>
+              <div><span>弹药</span><b>${esc(w.ammo || '—')}</b></div>
+              <div><span>耐久</span><b>${w.durability ?? '—'}</b></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">爆炸物与效果</div>
+            <div class="tut-form">
+              <label class="row between"><span>爆炸物</span><select id="tut-explosive">${expOpts}</select></label>
+            </div>
+            <div class="tut-explosion-stage" id="tut-explosion-stage">
+              <div class="tut-blast" id="tut-blast" style="--blast-color:${esc(ex.color || '#ffcf6a')}"></div>
+              <div class="tiny muted" id="tut-explosion-label">点击按钮播放爆炸音效与范围预览</div>
+            </div>
+            <div class="row" style="gap:8px;margin:10px 0">
+              <button class="primary" id="tut-boom-btn">触发爆炸预览</button>
+            </div>
+            <div class="tut-stat-grid">
+              <div><span>伤害</span><b>${ex.damage ?? '—'}</b></div>
+              <div><span>类型</span><b>${esc(ex.damageType || '—')}</b></div>
+              <div><span>半径</span><b>${ex.radius ?? '—'} m</b></div>
+              <div><span>延迟</span><b>${ex.delay ?? '—'} s</b></div>
+              <div><span>投掷距离</span><b>${ex.throwRange ?? '—'} m</b></div>
+              <div><span>压制</span><b>${ex.suppression ?? '—'}</b></div>
+              <div><span>质量</span><b>${ex.mass ?? '—'} kg</b></div>
+              <div><span>价格</span><b>${ex.price ?? '—'}</b></div>
+            </div>
+            <div class="tiny muted" style="line-height:1.8;margin-top:10px">${ex.fire ? `燃烧：每 ${ex.fire.interval}s 造成 ${ex.fire.tickDamage} 伤害，持续 ${ex.fire.duration}s。` : '冲击波伤害随距离衰减；EMP 对机械/电子目标效果更强。'}</div>
+          </div>
+        </div>`;
+    } else if (tab === 'medical') {
+      const treatments = Object.entries(this.data.medical?.treatments || {}).filter(([k]) => !k.startsWith('_'));
+      tabHtml = `
+        <div class="grid cols-2">
+          <div class="panel">
+            <div class="panel-title">医疗物资</div>
+            <div class="tut-table">
+              ${treatments.map(([name, t]) => `<div class="tut-table-row"><b>${esc(name)}</b><span>${esc(t.desc || t.description || '')}</span><button class="small-btn" data-med-sfx="${esc(name)}">试听</button></div>`).join('')}
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">医疗与撤离要点</div>
+            <div class="small muted" style="line-height:2">
+              · 失血、疼痛、血压与血氧会持续影响行动；医疗兵会自动使用绷带、血浆、缝合线等物资。<br>
+              · 倒地单位仍可被拖拽或急救；失去通讯链路的小队会向队长或中继靠拢。<br>
+              · 完成主要目标后撤离点才会激活；抵达绿色区域并停留倒计时结束即可带回战利品与克隆体。<br>
+              · 任务中生命值低于 75% 的克隆体撤回后需要休整 1–2 次任务；阵亡者需在克隆机手动复原（保留 50% 经验并消耗资源）。
+            </div>
+            <img src="data/images/tutorial-medical.svg" alt="医疗与撤离示意图" style="width:100%;margin-top:12px;border:1px solid var(--line);border-radius:6px">
+          </div>
+        </div>`;
+    } else {
+      tabHtml = `
+        <div class="grid cols-2">
+          <div class="panel">
+            <div class="panel-title">沙盒模式：独立测试场</div>
+            <div class="small muted" style="line-height:2">
+              · <b>完全独立：</b>沙盒不读取、不写入正式战役存档，也不继承正式进度、伤情与仓库。<br>
+              · <b>无限物资：</b>沙盒仓库所有物品与货币显示为 ∞，配置阶段取用不消耗实际库存。<br>
+              · <b>全型号可用：</b>每次进入沙盒都会生成 8 种 IRI 克隆体各 1 名就绪单位，并解锁设施与行动。<br>
+              · <b>可调参数：</b>可设置地图生态、尺寸（600–4000m）、沙暴强度、敌军规模/等级、主要目标与火力支援。<br>
+              · <b>无结算：</b>沙盒任务没有空投费用与战役奖励，退出后不会影响正式兵营。
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">配装与物品栏规则</div>
+            <div class="small muted" style="line-height:2">
+              · 仓库与背包为散乱格位：物品可拿起自由摆放，<b>不会自动合并</b>；右上角「一键整理」按同名合并并紧凑排序。<br>
+              · 堆叠上限：常规物品与弹药 <b>64</b> 个/格；武器、护甲、手榴弹、炸药等特殊物品保持 <b>1</b> 个/格；货币可在大容量格内堆叠。<br>
+              · 货币可以在仓库内拿起摆放，但不能放进角色背包。<br>
+              · 沙盒中从仓库拖出物品时，每次给出适合配装的数量（弹药 60、常规物品 1），避免一次拿走上亿导致超重。<br>
+              · 正式战役中战利品、空投箱与任务奖励都会进入共享仓库。
+            </div>
+            <div class="row" style="margin-top:14px"><button class="primary" id="tut-open-sandbox">前往沙盒模式 →</button></div>
+          </div>
+        </div>`;
+    }
+
     const html = `
       <div class="screen"><div class="screen-inner tutorial-screen">
         <div class="screen-head">
@@ -258,19 +453,13 @@ export class UI {
           <div class="panel-title">欢迎来到伊利卡拉</div>
           <div class="small muted" style="line-height:1.9">
             你指挥的不是无敌的英雄，而是一批会被子弹、失血和恐惧击倒的克隆体。先学会观察，再学会开火；先学会撤离，再学会胜利。
-            点击任意教学图片可放大查看。
+            在分类实验页可以直接试听角色台词、调整生命/心情观察文字变化，以及试射武器和播放爆炸音效。
           </div>
-          <div class="tutorial-quick">
-            <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>${keyLabel(kb.modeMove)}/${keyLabel(kb.modeMarch)}/${keyLabel(kb.modeForce)}</b> 指令类型</span><span><b>${keyLabel(kb.selectAll)}</b> 全选</span><span><b>${keyLabel(kb.vision)}</b> 调试模式</span><span><b>${keyLabel(kb.direct)}</b> 接管</span><span><b>${keyLabel(kb.view)}</b> 视角</span><span><b>${keyLabel(kb.pause)}</b> 暂停</span><span><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 调速</span>
+          <div class="tutorial-tabs">
+            ${tabs.map(([id, label, desc]) => `<button class="tut-tab${id === tab ? ' active' : ''}" data-tut-tab="${id}" title="${esc(desc)}"><b>${esc(label)}</b><small>${esc(desc)}</small></button>`).join('')}
           </div>
         </div>
-        <div class="tutorial-grid">
-          ${sections.map(sec => `<div class="panel tutorial-card">
-            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy">` : sec.html}
-            <h3>${esc(sec.title)}</h3>
-            <p>${esc(sec.text)}</p>
-          </div>`).join('')}
-        </div>
+        ${tabHtml}
         <div class="row" style="justify-content:center;margin-top:22px">
           <button class="primary" id="tutorial-back">返回主菜单 →</button>
         </div>
@@ -279,21 +468,99 @@ export class UI {
       this.bindBack(() => this.showMainMenu());
       root.querySelector('[data-a="settings"]').onclick = () => this.showSettings();
       root.querySelector('#tutorial-back').onclick = () => this.showMainMenu();
-      root.querySelectorAll('.tutorial-card').forEach((card, i) => {
-        const sec = sections[i];
-        card.onclick = () => this.modal(`
-          <div class="modal panel tutorial-lightbox">
-            <h2>${esc(sec.title)}</h2>
-            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}">` : sec.html}
-            <p class="muted small" style="line-height:1.9">${esc(sec.text)}</p>
-            <div class="row" style="justify-content:flex-end"><button data-x="close">关闭</button></div>
-          </div>`, (m) => {
-          m.querySelector('[data-x="close"]').onclick = () => this.closeModal();
-        });
+      root.querySelectorAll('[data-tut-tab]').forEach(btn => btn.onclick = () => {
+        this.tutorialTab = btn.dataset.tutTab;
+        this.showTutorial();
       });
+      if (tab === 'basics') {
+        root.querySelectorAll('.tutorial-card').forEach(card => {
+          const sec = basicsSections[Number(card.dataset.sec)];
+          if (!sec) return;
+          card.onclick = () => this.modal(`
+            <div class="modal panel tutorial-lightbox">
+              <h2>${esc(sec.title)}</h2>
+              ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}">` : sec.html}
+              <p class="muted small" style="line-height:1.9">${esc(sec.text)}</p>
+              <div class="row" style="justify-content:flex-end"><button data-x="close">关闭</button></div>
+            </div>`, (m) => { m.querySelector('[data-x="close"]').onclick = () => this.closeModal(); });
+        });
+      } else if (tab === 'roles') {
+        const preview = root.querySelector('#tut-role-preview');
+        const applyPreview = () => {
+          const style = this.moodVars(st.mood, st.hp / 100);
+          root.querySelector('#tut-role-name')?.setAttribute('style', style);
+          root.querySelector('#tut-bark-text')?.setAttribute('style', style);
+          const hpVal = root.querySelector('#tut-hp-val'); if (hpVal) hpVal.textContent = Math.round(st.hp) + '%';
+          const moodVal = root.querySelector('#tut-mood-val'); if (moodVal) moodVal.textContent = Math.round(st.mood);
+        };
+        root.querySelector('#tut-clone-type').onchange = (ev) => {
+          st.cloneType = ev.target.value; st.bark = ''; st.barkCat = '';
+          this.showTutorial();
+        };
+        root.querySelector('#tut-hp').oninput = (ev) => { st.hp = Number(ev.target.value) || 100; applyPreview(); };
+        root.querySelector('#tut-mood').oninput = (ev) => { st.mood = Number(ev.target.value) || 0; applyPreview(); };
+        const setBark = (line, cat) => {
+          st.bark = line; st.barkCat = cat || '';
+          const el = root.querySelector('#tut-bark-text'); if (el) el.textContent = line;
+          const catEl = root.querySelector('#tut-bark-cat'); if (catEl) catEl.textContent = cat ? '台词分类：' + cat : '随机发言';
+          const bubble = root.querySelector('#tut-bark-text');
+          if (bubble) { bubble.classList.remove('pop'); void bubble.offsetWidth; bubble.classList.add('pop'); }
+          this.app.audio?.playSfx('ui-click');
+        };
+        root.querySelectorAll('.tut-bark-btn').forEach(btn => btn.onclick = () => setBark(btn.dataset.line, btn.dataset.cat));
+        root.querySelector('#tut-bark-rand').onclick = () => {
+          const barks = this.data.barks?.[st.cloneType] || {};
+          const cats = Object.entries(barks).filter(([k, v]) => !k.startsWith('_') && Array.isArray(v) && v.length);
+          if (!cats.length) return;
+          const [cat, arr] = cats[Math.floor(Math.random() * cats.length)];
+          setBark(arr[Math.floor(Math.random() * arr.length)], cat);
+        };
+        void preview;
+      } else if (tab === 'weapons') {
+        root.querySelector('#tut-weapon').onchange = (ev) => { st.weapon = ev.target.value; this.showTutorial(); };
+        root.querySelector('#tut-explosive').onchange = (ev) => { st.explosive = ev.target.value; this.showTutorial(); };
+        const stage = root.querySelector('#tut-weapon-stage');
+        const status = root.querySelector('#tut-fire-status');
+        const shoot = () => {
+          const w = this.data.weapons[st.weapon] || {};
+          const burst = Math.max(1, Number(w.burst) || 1);
+          const pellets = Math.max(1, Number(w.pellets) || 1);
+          status.textContent = `开火：${st.weapon} · ${burst > 1 ? burst + ' 连发' : '单发'}${pellets > 1 ? ` · ${pellets} 弹丸` : ''}`;
+          let i = 0;
+          const one = () => {
+            stage.classList.remove('firing'); void stage.offsetWidth; stage.classList.add('firing');
+            this.app.audio?.playSfx(w.class === 'launcher' || w.class === 'rocket' ? 'explosion' : 'weapon-fire');
+            const tag = root.querySelector('#tut-shot-tag'); if (tag) tag.textContent = `Bang! ${i + 1}/${burst}`;
+            i++;
+            if (i < burst) setTimeout(one, Math.max(60, (Number(w.cooldown) || 0.12) * 1000));
+          };
+          one();
+        };
+        root.querySelector('#tut-fire-btn').onclick = shoot;
+        root.querySelector('#tut-reload-btn').onclick = () => {
+          this.app.audio?.playSfx('ui-confirm');
+          const tag = root.querySelector('#tut-shot-tag'); if (tag) tag.textContent = `装填 ${this.data.weapons[st.weapon]?.reload ?? '—'}s`;
+          status.textContent = '装填音效（占位音效时使用合成提示音）';
+          setTimeout(() => { if (tag) tag.textContent = '待命'; }, 900);
+        };
+        root.querySelector('#tut-boom-btn').onclick = () => {
+          const ex = this.data.explosives[st.explosive] || {};
+          const blast = root.querySelector('#tut-blast');
+          const label = root.querySelector('#tut-explosion-label');
+          if (blast) {
+            blast.style.setProperty('--blast-size', Math.min(200, 60 + (Number(ex.radius) || 12) * 5) + 'px');
+            blast.classList.remove('boom'); void blast.offsetWidth; blast.classList.add('boom');
+          }
+          if (label) label.textContent = `${st.explosive} 爆炸 · 半径 ${ex.radius ?? '—'}m · 伤害 ${ex.damage ?? '—'} · 延迟 ${ex.delay ?? '—'}s`;
+          this.app.audio?.playSfx('explosion');
+        };
+      } else if (tab === 'medical') {
+        root.querySelectorAll('[data-med-sfx]').forEach(btn => btn.onclick = () => this.app.audio?.playSfx('medical'));
+      } else if (tab === 'sandbox') {
+        root.querySelector('#tut-open-sandbox')?.addEventListener('click', () => this.showSandbox());
+      }
     });
   }
-
   showSandbox() {
     this.restoreOfficialCampaign();
     const proc = this.data.missions.procedural;
@@ -305,7 +572,7 @@ export class UI {
         <div class="screen-head"><h1>沙盒模式<small>SANDBOX / TEST RANGE</small></h1><div class="head-actions">${this.money()}${this.backButton()}</div></div>
         <div class="panel" style="margin-bottom:16px">
           <div class="small muted" style="line-height:1.9">
-            沙盒不会扣除空投费用、不会消耗仓库物资，也不会写入战役战果。用于测试地图、敌军规模、AI 与武器手感。
+            沙盒是与正式存档<b>完全独立</b>的测试场：不读取、不写入正式战役，也不继承正式兵营的伤情/仓库。配置阶段仓库所有物品与货币均为 ∞，可自由取用；每次进入都会生成 8 种克隆体各 1 名就绪单位并解锁全部行动与设施。
             开始后仍需在部署界面选择参战克隆体。
           </div>
         </div>
@@ -345,7 +612,7 @@ export class UI {
                   <option value="survive">坚守阵地</option>
                 </select>
               </label>
-              <div class="tiny muted" style="line-height:1.8;margin-top:8px">地图尺寸 600–4000 m，按 200 m 精细度调整；超大地图会自动使用更粗的寻路网格。<br>沙盒会使用当前兵营中“就绪”的克隆体；伤员不会参战。</div>
+              <div class="tiny muted" style="line-height:1.8;margin-top:8px">地图尺寸 600–4000 m，按 200 m 精细度调整；超大地图会自动使用更粗的寻路网格。<br>沙盒使用独立的 8 型号就绪克隆体，不消耗正式存档资源；可在配装界面用 ∞ 仓库测试任意装备。</div>
             </div>
           </div>
         </div>
@@ -659,9 +926,10 @@ export class UI {
       const def = this.data.units[c.type];
       const inSquad = dep.squads.find(s => s.units.some(u => u.rosterId === c.id));
       const disabled = !inSquad && (selectedSquadFull || totalSelected >= maxRoster);
+      const moodVars = this.moodVars(this.campaign.cloneMood(c), c.lastHpRatio ?? 1);
       return `<div class="clone-row ${dep.selectedCloneId === c.id ? 'selected' : ''} ${disabled ? 'disabled' : ''}" data-clone="${c.id}">
         <input type="checkbox" ${inSquad ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
-        <div class="clone-name"><b>${esc(c.name)}</b><small>${esc(def.label)} · ${c.xp} 经验 · ${inSquad ? '小队 ' + inSquad.id : '待命'}</small></div>
+        <div class="clone-name"><b class="mood-text" style="${moodVars}">${esc(c.name)}</b><small>${esc(def.label)} · ${c.xp} 经验 · ${inSquad ? '小队 ' + inSquad.id : '待命'}</small></div>
         <span class="tiny muted">${c.status === 'recovering' ? '恢复中' : ''}</span>
       </div>`;
     }).join('') || '<div class="empty-note">没有可部署的克隆体。去兵营招募。</div>';
@@ -1281,6 +1549,17 @@ showDropSelect(map, onConfirm, onPick) {
   }
 
   // ------------------------------------------------------------------- roster
+  /** 心情越低文字抖动越强；生命比例越低字体颜色越暗。返回供内联 style 使用的 CSS 变量。 */
+  moodVars(mood = 70, hpRatio = 1) {
+    const m = Math.max(0, Math.min(100, Number(mood) || 0));
+    const hp = Math.max(0.08, Math.min(1, Number.isFinite(Number(hpRatio)) ? Number(hpRatio) : 1));
+    const amp = Math.max(0, (55 - m) / 55) * 2.8;
+    const dur = (0.85 + (m / 100) * 0.95).toFixed(2);
+    const f = 0.40 + 0.60 * hp;
+    const rgb = `${Math.round(215 * f)},${Math.round(230 * f)},${Math.round(238 * f)}`;
+    return `--shake:${amp.toFixed(2)}px;--shake-dur:${dur}s;--mood-color:rgb(${rgb})`;
+  }
+
   xpBarHtml(c) {
     const info = this.campaign.cloneXpInfo(c);
     const pct = Math.round(info.progress * 100);
@@ -1312,8 +1591,9 @@ showDropSelect(map, onConfirm, onPick) {
       const actions = dead
         ? `<button class="small-btn primary" data-revive="${esc(c.id)}">克隆机复原</button>`
         : `<button class="small-btn" data-equip="${esc(c.id)}">配装</button>`;
+      const moodVars = this.moodVars(this.campaign.cloneMood(c), c.lastHpRatio ?? 1);
       return `<div class="roster-row${dead ? ' dead' : ''}" style="${dead ? 'opacity:.82' : ''}">
-        <span><b>${esc(c.name)}</b><br><span class="tiny muted">${c.id}</span></span>
+        <span><b class="mood-text" style="${moodVars}">${esc(c.name)}</b><br><span class="tiny muted">${c.id} · 心情 ${Math.round(this.campaign.cloneMood(c))}</span></span>
         <span>${esc(def?.label || c.type)}</span>
         <span>${this.xpBarHtml(c)}</span>
         <span class="tiny muted">${esc(e.primary || '无主武器')} / ${esc(e.sidearm || '无副武器')} / ${esc(e.armor)}<br>负重 ${mass.toFixed(1)}/${cap.toFixed(1)}kg</span>

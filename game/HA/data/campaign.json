@@ -1,0 +1,1003 @@
+{
+    "economy":  {
+                    "defaultCurrency":  "通用货币",
+                    "currencies":  {
+                                       "通用货币":  {
+                                                    "name":  "通用货币",
+                                                    "symbol":  "₡",
+                                                    "mass":  0,
+                                                    "desc":  "跨区域通用结算货币，存放于共享仓库。"
+                                                }
+                                   },
+                    "startingResources":  {
+                                              "通用货币":  1000
+                                          },
+                    "cloneVat":  {
+                                     "xpKeep":  0.5,
+                                     "holdMs":  1500,
+                                     "cost":  {
+                                                  "currency":  {
+                                                                   "通用货币":  300
+                                                               }
+                                              }
+                                 },
+                    "cloneXp":  {
+                                    "rankVisionPerLevel":  0.03,
+                                    "rankAccuracyPerLevel":  0.02,
+                                    "perks":  {
+                                                  "scrapAmmo":  {
+                                                                    "name":  "废料复装",
+                                                                    "facility":  "trainingGround",
+                                                                    "facilityLevel":  1,
+                                                                    "minXp":  300,
+                                                                    "intervalSec":  8,
+                                                                    "perLevelReduce":  2,
+                                                                    "minInterval":  3,
+                                                                    "maxPortableMags":  2,
+                                                                    "desc":  "达到 300 经验后，自动利用战场废料为当前武器缓慢生产备弹（每 8 秒 1 发，训练场每级缩短 2 秒，备弹上限约 2 个弹匣）。"
+                                                                }
+                                              }
+                                },
+                    "facilities":  {
+                                       "trainingGround":  {
+                                                              "name":  "训练场",
+                                                              "max":  3,
+                                                              "price":  240,
+                                                              "step":  280,
+                                                              "desc":  "解锁克隆体经验被动「废料复装」：经验达到 300 后可用废料自动生产备弹；每级缩短生产间隔 2 秒。"
+                                                          }
+                                   },
+                    "startingRoster":  [
+                                           {
+                                               "type":  "IRI-3",
+                                               "name":  "灰隼"
+                                           },
+                                           {
+                                               "type":  "IRI-4",
+                                               "name":  "紫噪"
+                                           },
+                                           {
+                                               "type":  "IRI-1",
+                                               "name":  "铁屑"
+                                           },
+                                           {
+                                               "type":  "IRI-1",
+                                               "name":  "灰烬"
+                                           },
+                                           {
+                                               "type":  "IRI-2",
+                                               "name":  "白绷带"
+                                           },
+                                           {
+                                               "type":  "IRI-6",
+                                               "name":  "夯土"
+                                           }
+                                       ],
+                    "squadSize":  8,
+                    "maxSquads":  2,
+                    "rosterLimit":  24,
+                    "recoveryBase":  45,
+                    "extractionBonus":  0,
+                    "armor":  {
+                                  "轻型护甲":  {
+                                               "name":  "轻型护甲",
+                                               "mass":  2.0,
+                                               "price":  72,
+                                               "reduction":  0.05,
+                                               "sealed":  false,
+                                               "speedMul":  1.0,
+                                               "desc":  "轻便，几乎不增加负重。"
+                                           },
+                                  "标准护甲":  {
+                                               "name":  "标准护甲",
+                                               "mass":  6.0,
+                                               "price":  144,
+                                               "reduction":  0.1,
+                                               "sealed":  false,
+                                               "speedMul":  0.97,
+                                               "desc":  "制式复合护甲。"
+                                           },
+                                  "重型护甲":  {
+                                               "name":  "重型护甲",
+                                               "mass":  12.0,
+                                               "price":  272,
+                                               "reduction":  0.18,
+                                               "sealed":  false,
+                                               "speedMul":  0.9,
+                                               "desc":  "牺牲机动换取生存。"
+                                           },
+                                  "真空护甲":  {
+                                               "name":  "真空护甲",
+                                               "mass":  9.0,
+                                               "price":  336,
+                                               "reduction":  0.1,
+                                               "sealed":  true,
+                                               "speedMul":  0.92,
+                                               "desc":  "密封外骨骼，可在真空/缺氧环境作战。"
+                                           },
+                                  "侦察护甲":  {
+                                               "name":  "侦察护甲",
+                                               "mass":  3.5,
+                                               "price":  192,
+                                               "reduction":  0.06,
+                                               "sealed":  true,
+                                               "speedMul":  1.04,
+                                               "desc":  "轻量密封，适合侦察兵。"
+                                           }
+                              },
+                    "weaponPrices":  {
+                                         "手枪":  48,
+                                         "制式步枪":  192,
+                                         "狙击步枪":  416,
+                                         "冲锋枪":  152,
+                                         "霰弹枪":  168,
+                                         "磁轨步枪":  496,
+                                         "激光步枪":  544,
+                                         "激光狙击枪":  784,
+                                         "榴弹发射器":  608,
+                                         "火箭发射器":  880
+                                     },
+                    "upgrades":  {
+                                     "marksmanship":  {
+                                                          "name":  "武器操作",
+                                                          "max":  5,
+                                                          "price":  176,
+                                                          "step":  208,
+                                                          "desc":  "瞄准与装填速度 +8%/级；不提高伤害或基础命中率"
+                                                      },
+                                     "plating":  {
+                                                     "name":  "护甲适配",
+                                                     "max":  5,
+                                                     "price":  208,
+                                                     "step":  240,
+                                                     "desc":  "护甲移动惩罚 -12%/级；不提高生命值或减伤"
+                                                 },
+                                     "medical":  {
+                                                     "name":  "医疗操作",
+                                                     "max":  4,
+                                                     "price":  160,
+                                                     "step":  192,
+                                                     "desc":  "治疗速度 +15%/级，部署时额外绷带；不提高生命上限"
+                                                 },
+                                     "radio":  {
+                                                   "name":  "通讯设备",
+                                                   "max":  3,
+                                                   "price":  192,
+                                                   "step":  224,
+                                                   "desc":  "腐化接收者的指挥范围与抗干扰 +1 级；不提高单位属性"
+                                               },
+                                     "artillery":  {
+                                                       "name":  "火控协调",
+                                                       "max":  3,
+                                                       "price":  256,
+                                                       "step":  304,
+                                                       "desc":  "炮击冷却 -15%/级，弹数 +1/级；不提高单位属性"
+                                                   },
+                                     "carry":  {
+                                                   "name":  "负重管理",
+                                                   "max":  4,
+                                                   "price":  144,
+                                                   "step":  176,
+                                                   "desc":  "负重上限 +5kg/级；不提高生命或伤害"
+                                               },
+                                     "squad":  {
+                                                   "name":  "编制管理",
+                                                   "max":  3,
+                                                   "price":  320,
+                                                   "step":  400,
+                                                   "desc":  "每小队人数 +1/级；不提高单位属性"
+                                               }
+                                 },
+                    "lootItems":  {
+                                      "废料":  {
+                                                 "name":  "废料",
+                                                 "mass":  0.4,
+                                                 "price":  12,
+                                                 "desc":  "可回收的金属与零件。"
+                                             },
+                                      "情报芯片":  {
+                                                   "name":  "情报芯片",
+                                                   "mass":  0.05,
+                                                   "price":  85,
+                                                   "desc":  "加密的战场数据，指挥部愿意收购。"
+                                               },
+                                      "军用电池":  {
+                                                   "name":  "军用电池",
+                                                   "mass":  1.2,
+                                                   "price":  60,
+                                                   "desc":  "仍有余电的军用电源。"
+                                               },
+                                      "生物样本":  {
+                                                   "name":  "生物样本",
+                                                   "mass":  0.2,
+                                                   "price":  140,
+                                                   "desc":  "来自半生物机兵的组织样本。"
+                                               },
+                                      "加密数据":  {
+                                                   "name":  "加密数据",
+                                                   "mass":  0.05,
+                                                   "price":  220,
+                                                   "desc":  "高价值的情报包。"
+                                               },
+                                      "研究记录芯片":  {
+                                                     "name":  "研究记录芯片",
+                                                     "price":  450,
+                                                     "mass":  0.1,
+                                                     "desc":  "帝国研究部门的加密记录。带回母舰后可解锁研究。"
+                                                 },
+                                      "医疗凝胶":  {
+                                                   "name":  "医疗凝胶",
+                                                   "price":  95,
+                                                   "mass":  0.2,
+                                                   "desc":  "快速止血与组织修复用凝胶，也可直接回收。"
+                                               },
+                                      "加密密钥卡":  {
+                                                    "name":  "加密密钥卡",
+                                                    "price":  180,
+                                                    "mass":  0.02,
+                                                    "desc":  "存放着局部权限密钥的薄卡，边角已有磨损。"
+                                                },
+                                      "稀有合金":  {
+                                                   "name":  "稀有合金",
+                                                   "price":  320,
+                                                   "mass":  1.5,
+                                                   "desc":  "高密度舰体合金，是升级设施与装备的重要原料。"
+                                               },
+                                      "能量核心":  {
+                                                   "name":  "能量核心",
+                                                   "price":  410,
+                                                   "mass":  1.8,
+                                                   "desc":  "半生物机兵的动力核心，仍残留微弱脉冲。"
+                                               },
+                                      "神经接口":  {
+                                                   "name":  "神经接口",
+                                                   "price":  560,
+                                                   "mass":  0.3,
+                                                   "desc":  "连接克隆体意识与机体的神经总线，极难完整拆下。"
+                                               },
+                                      "量子镜片":  {
+                                                   "name":  "量子镜片",
+                                                   "price":  720,
+                                                   "mass":  0.05,
+                                                   "desc":  "精密光学阵列的核心镜片，完好无损。"
+                                               }
+                                  },
+                    "missionRewards":  {
+                                           "tutorial":  {
+                                                            "money":  260
+                                                        },
+                                           "ruins":  {
+                                                         "money":  520
+                                                     },
+                                           "sandstorm":  {
+                                                             "money":  760
+                                                         },
+                                           "vacuum":  {
+                                                          "money":  980
+                                                      },
+                                           "rebel":  {
+                                                         "money":  1400
+                                                     }
+                                       },
+                    "airdropBase":  20,
+                    "airdropPerPerson":  5,
+                    "returnPodBase":  60,
+                    "returnPodPerPerson":  0,
+                    "items":  {
+                                  "催化剂":  {
+                                              "name":  "催化剂",
+                                              "price":  72,
+                                              "mass":  0.05,
+                                              "desc":  "溶解射线的反应催化剂。携带时射线伤害提高，耗尽后仍可射击但效率降低。"
+                                          }
+                              },
+                    "returnPodCapacity":  10,
+                    "stackLimits":  {
+                                        "weapons":  1,
+                                        "armor":  1,
+                                        "currency":  1000000000,
+                                        "ammo":  64,
+                                        "items":  64,
+                                        "itemOverrides":  {
+                                                              "进攻手榴弹":  1,
+                                                              "防御手榴弹":  1,
+                                                              "FCG-emp":  1,
+                                                              "炸药块":  1,
+                                                              "土制炸药":  1,
+                                                              "雷球":  1,
+                                                              "燃烧瓶":  1,
+                                                              "研究记录芯片":  1,
+                                                              "神经接口":  1,
+                                                              "量子镜片":  1
+                                                          }
+                                    }
+                },
+    "missions":  {
+                     "_comment":  "任务模板。地图由 seed 确定性生成；enemies 为初始/驻军/波次配置。",
+                     "tutorial":  {
+                                      "id":  "tutorial",
+                                      "name":  "锈蚀的降落点",
+                                      "difficulty":  1,
+                                      "briefing":  "第一批克隆体降落在一座废弃哨站附近。确认周边安全，回收补给，然后撤离。这是你们第一次呼吸这片空气。",
+                                      "map":  {
+                                                  "size":  600,
+                                                  "biome":  "ruins",
+                                                  "seed":  20241,
+                                                  "waterCoverage":  0.13,
+                                                  "outposts":  2,
+                                                  "ruins":  0.6
+                                              },
+                                      "environment":  {
+                                                          "oxygen":  1.0,
+                                                          "sandstorm":  0.0,
+                                                          "temperature":  12,
+                                                          "wind":  3
+                                                      },
+                                      "support":  {
+                                                      "artillery":  false,
+                                                      "orbital":  false
+                                                  },
+                                      "objectives":  [
+                                                         {
+                                                             "type":  "recon",
+                                                             "id":  "recon1",
+                                                             "label":  "侦察旧哨站",
+                                                             "radius":  38,
+                                                             "count":  1,
+                                                             "marker":  0
+                                                         },
+                                                         {
+                                                             "type":  "loot",
+                                                             "id":  "loot1",
+                                                             "label":  "回收 2 个补给箱",
+                                                             "count":  2
+                                                         }
+                                                     ],
+                                      "extraction":  {
+                                                         "auto":  true,
+                                                         "radius":  36,
+                                                         "hold":  5
+                                                     },
+                                      "enemies":  {
+                                                      "initial":  [
+                                                                      {
+                                                                          "type":  "ScrapBot",
+                                                                          "count":  4
+                                                                      }
+                                                                  ],
+                                                      "garrison":  [
+                                                                       {
+                                                                           "type":  "ScrapBot",
+                                                                           "count":  2
+                                                                       },
+                                                                       {
+                                                                           "type":  "RogueBot",
+                                                                           "count":  1
+                                                                       }
+                                                                   ],
+                                                      "waves":  [
+                                                                    {
+                                                                        "time":  240,
+                                                                        "types":  [
+                                                                                      "ScrapBot"
+                                                                                  ],
+                                                                        "count":  3,
+                                                                        "growth":  0.1
+                                                                    }
+                                                                ]
+                                                  },
+                                      "reward":  {
+                                                     "money":  260,
+                                                     "unlock":  [
+                                                                    "ruins"
+                                                                ]
+                                                 },
+                                      "limits":  {
+                                                     "squads":  1,
+                                                     "roster":  6
+                                                 }
+                                  },
+                     "ruins":  {
+                                   "id":  "ruins",
+                                   "name":  "无声的街区",
+                                   "difficulty":  2,
+                                   "briefing":  "废弃城区里还有一台仍在广播的指挥机。找到它，清除它，顺手带回任何能证明这里曾经发生过什么的东西。",
+                                   "map":  {
+                                               "size":  1000,
+                                               "biome":  "temperate",
+                                               "seed":  77123,
+                                               "waterCoverage":  0.16,
+                                               "outposts":  4,
+                                               "ruins":  0.75
+                                           },
+                                   "environment":  {
+                                                       "oxygen":  1.0,
+                                                       "sandstorm":  0.0,
+                                                       "temperature":  18,
+                                                       "wind":  5
+                                                   },
+                                   "support":  {
+                                                   "artillery":  true,
+                                                   "orbital":  false
+                                               },
+                                   "objectives":  [
+                                                      {
+                                                          "type":  "recon",
+                                                          "id":  "recon1",
+                                                          "label":  "侦察广播源",
+                                                          "radius":  45,
+                                                          "count":  1,
+                                                          "marker":  0
+                                                      },
+                                                      {
+                                                          "type":  "eliminate",
+                                                          "id":  "hvt1",
+                                                          "label":  "消灭指挥机 HVT",
+                                                          "target":  "HVT",
+                                                          "count":  1
+                                                      },
+                                                      {
+                                                          "type":  "loot",
+                                                          "id":  "loot1",
+                                                          "label":  "回收 3 个补给箱",
+                                                          "count":  3
+                                                      }
+                                                  ],
+                                   "extraction":  {
+                                                      "auto":  true,
+                                                      "radius":  38,
+                                                      "hold":  5
+                                                  },
+                                   "enemies":  {
+                                                   "initial":  [
+                                                                   {
+                                                                       "type":  "ScrapBot",
+                                                                       "count":  5
+                                                                   },
+                                                                   {
+                                                                       "type":  "RogueBot",
+                                                                       "count":  2
+                                                                   }
+                                                               ],
+                                                   "garrison":  [
+                                                                    {
+                                                                        "type":  "ScrapBot",
+                                                                        "count":  3
+                                                                    },
+                                                                    {
+                                                                        "type":  "RogueBot",
+                                                                        "count":  2
+                                                                    },
+                                                                    {
+                                                                        "type":  "SplinterBot",
+                                                                        "count":  1
+                                                                    }
+                                                                ],
+                                                   "waves":  [
+                                                                 {
+                                                                     "time":  300,
+                                                                     "types":  [
+                                                                                   "ScrapBot",
+                                                                                   "RogueBot"
+                                                                               ],
+                                                                     "count":  5,
+                                                                     "growth":  0.15
+                                                                 }
+                                                             ]
+                                               },
+                                   "reward":  {
+                                                  "money":  520,
+                                                  "unlock":  [
+                                                                 "sandstorm",
+                                                                 "iceRelay"
+                                                             ]
+                                              },
+                                   "limits":  {
+                                                  "squads":  2,
+                                                  "roster":  10
+                                              }
+                               },
+                     "sandstorm":  {
+                                       "id":  "sandstorm",
+                                       "name":  "沙暴中的信标",
+                                       "difficulty":  3,
+                                       "briefing":  "沙暴遮蔽了轨道观测。叛军与雇佣兵正在争夺一座矿区中继站。占领它，坚持到撤离窗口打开。",
+                                       "map":  {
+                                                   "size":  1200,
+                                                   "biome":  "desert",
+                                                   "seed":  99017,
+                                                   "waterCoverage":  0.08,
+                                                   "outposts":  5,
+                                                   "ruins":  0.3
+                                               },
+                                       "environment":  {
+                                                           "oxygen":  0.95,
+                                                           "sandstorm":  0.7,
+                                                           "temperature":  41,
+                                                           "wind":  22
+                                                       },
+                                       "support":  {
+                                                       "artillery":  false,
+                                                       "orbital":  false
+                                                   },
+                                       "objectives":  [
+                                                          {
+                                                              "type":  "control",
+                                                              "id":  "ctrl1",
+                                                              "label":  "控制中继站 120 秒",
+                                                              "radius":  45,
+                                                              "seconds":  120,
+                                                              "marker":  0
+                                                          },
+                                                          {
+                                                              "type":  "loot",
+                                                              "id":  "loot1",
+                                                              "label":  "回收 4 个补给箱",
+                                                              "count":  4
+                                                          }
+                                                      ],
+                                       "extraction":  {
+                                                          "auto":  true,
+                                                          "radius":  40,
+                                                          "hold":  6
+                                                      },
+                                       "enemies":  {
+                                                       "initial":  [
+                                                                       {
+                                                                           "type":  "Mercenary",
+                                                                           "count":  3
+                                                                       },
+                                                                       {
+                                                                           "type":  "Rebel",
+                                                                           "count":  4
+                                                                       }
+                                                                   ],
+                                                       "garrison":  [
+                                                                        {
+                                                                            "type":  "Mercenary",
+                                                                            "count":  3
+                                                                        },
+                                                                        {
+                                                                            "type":  "Rebel",
+                                                                            "count":  4
+                                                                        },
+                                                                        {
+                                                                            "type":  "RogueBot",
+                                                                            "count":  2
+                                                                        }
+                                                                    ],
+                                                       "waves":  [
+                                                                     {
+                                                                         "time":  260,
+                                                                         "types":  [
+                                                                                       "Rebel",
+                                                                                       "Mercenary"
+                                                                                   ],
+                                                                         "count":  6,
+                                                                         "growth":  0.2
+                                                                     }
+                                                                 ]
+                                                   },
+                                       "reward":  {
+                                                      "money":  760,
+                                                      "unlock":  [
+                                                                     "vacuum"
+                                                                 ]
+                                                  },
+                                       "limits":  {
+                                                      "squads":  2,
+                                                      "roster":  14
+                                                  }
+                                   },
+                     "vacuum":  {
+                                    "id":  "vacuum",
+                                    "name":  "没有空气的前哨",
+                                    "difficulty":  4,
+                                    "briefing":  "前哨站的生命维持系统已经停机。没有密封护甲的克隆体撑不了多久。EMP 武器对这里的机兵效果显著。",
+                                    "map":  {
+                                                "size":  1000,
+                                                "biome":  "vacuum",
+                                                "seed":  314159,
+                                                "waterCoverage":  0.02,
+                                                "outposts":  4,
+                                                "ruins":  0.5
+                                            },
+                                    "environment":  {
+                                                        "oxygen":  0.03,
+                                                        "sandstorm":  0.0,
+                                                        "temperature":  -58,
+                                                        "wind":  0
+                                                    },
+                                    "support":  {
+                                                    "artillery":  true,
+                                                    "orbital":  false
+                                                },
+                                    "objectives":  [
+                                                       {
+                                                           "type":  "recon",
+                                                           "id":  "recon1",
+                                                           "label":  "侦察生命维持中心",
+                                                           "radius":  45,
+                                                           "count":  1,
+                                                           "marker":  0
+                                                       },
+                                                       {
+                                                           "type":  "eliminate",
+                                                           "id":  "hvt1",
+                                                           "label":  "摧毁指挥机 HVT",
+                                                           "target":  "HVT",
+                                                           "count":  1
+                                                       },
+                                                       {
+                                                           "type":  "loot",
+                                                           "id":  "loot1",
+                                                           "label":  "回收 4 个补给箱",
+                                                           "count":  4
+                                                       }
+                                                   ],
+                                    "extraction":  {
+                                                       "auto":  true,
+                                                       "radius":  42,
+                                                       "hold":  6
+                                                   },
+                                    "enemies":  {
+                                                    "initial":  [
+                                                                    {
+                                                                        "type":  "RogueBot",
+                                                                        "count":  3
+                                                                    },
+                                                                    {
+                                                                        "type":  "SplinterBot",
+                                                                        "count":  2
+                                                                    }
+                                                                ],
+                                                    "garrison":  [
+                                                                     {
+                                                                         "type":  "SplinterBot",
+                                                                         "count":  3
+                                                                     },
+                                                                     {
+                                                                         "type":  "Hybrid",
+                                                                         "count":  1
+                                                                     },
+                                                                     {
+                                                                         "type":  "RogueBot",
+                                                                         "count":  2
+                                                                     }
+                                                                 ],
+                                                    "waves":  [
+                                                                  {
+                                                                      "time":  300,
+                                                                      "types":  [
+                                                                                    "RogueBot",
+                                                                                    "SplinterBot"
+                                                                                ],
+                                                                      "count":  5,
+                                                                      "growth":  0.18
+                                                                  }
+                                                              ]
+                                                },
+                                    "reward":  {
+                                                   "money":  980,
+                                                   "unlock":  [
+                                                                  "rebel"
+                                                              ]
+                                               },
+                                    "limits":  {
+                                                   "squads":  2,
+                                                   "roster":  16
+                                               }
+                                },
+                     "rebel":  {
+                                   "id":  "rebel",
+                                   "name":  "叛军据点",
+                                   "difficulty":  5,
+                                   "briefing":  "叛军把一座旧工业区改成了据点。指挥部批准了轨道火力支援。清除指挥节点，控制中央区域，把能带走的都带走。",
+                                   "map":  {
+                                               "size":  1400,
+                                               "biome":  "temperate",
+                                               "seed":  888888,
+                                               "waterCoverage":  0.14,
+                                               "outposts":  6,
+                                               "ruins":  0.9
+                                           },
+                                   "environment":  {
+                                                       "oxygen":  1.0,
+                                                       "sandstorm":  0.0,
+                                                       "temperature":  24,
+                                                       "wind":  8
+                                                   },
+                                   "support":  {
+                                                   "artillery":  true,
+                                                   "orbital":  true
+                                               },
+                                   "objectives":  [
+                                                      {
+                                                          "type":  "eliminate",
+                                                          "id":  "hvt1",
+                                                          "label":  "消灭叛军指挥机",
+                                                          "target":  "HVT",
+                                                          "count":  1
+                                                      },
+                                                      {
+                                                          "type":  "control",
+                                                          "id":  "ctrl1",
+                                                          "label":  "控制中央工业区 180 秒",
+                                                          "radius":  55,
+                                                          "seconds":  180,
+                                                          "marker":  0
+                                                      },
+                                                      {
+                                                          "type":  "loot",
+                                                          "id":  "loot1",
+                                                          "label":  "回收 5 个补给箱",
+                                                          "count":  5
+                                                      }
+                                                  ],
+                                   "extraction":  {
+                                                      "auto":  true,
+                                                      "radius":  44,
+                                                      "hold":  6
+                                                  },
+                                   "enemies":  {
+                                                   "initial":  [
+                                                                   {
+                                                                       "type":  "Rebel",
+                                                                       "count":  6
+                                                                   },
+                                                                   {
+                                                                       "type":  "Mercenary",
+                                                                       "count":  3
+                                                                   }
+                                                               ],
+                                                   "garrison":  [
+                                                                    {
+                                                                        "type":  "Rebel",
+                                                                        "count":  5
+                                                                    },
+                                                                    {
+                                                                        "type":  "Mercenary",
+                                                                        "count":  3
+                                                                    },
+                                                                    {
+                                                                        "type":  "SplinterBot",
+                                                                        "count":  2
+                                                                    },
+                                                                    {
+                                                                        "type":  "HVT",
+                                                                        "count":  1
+                                                                    }
+                                                                ],
+                                                   "waves":  [
+                                                                 {
+                                                                     "time":  240,
+                                                                     "types":  [
+                                                                                   "Rebel",
+                                                                                   "Mercenary"
+                                                                               ],
+                                                                     "count":  7,
+                                                                     "growth":  0.22
+                                                                 }
+                                                             ]
+                                               },
+                                   "reward":  {
+                                                  "money":  1400,
+                                                  "unlock":  [
+
+                                                             ]
+                                              },
+                                   "limits":  {
+                                                  "squads":  2,
+                                                  "roster":  20
+                                              }
+                               },
+                     "procedural":  {
+                                        "biomes":  [
+                                                       "temperate",
+                                                       "desert",
+                                                       "ruins",
+                                                       "vacuum",
+                                                       "night"
+                                                   ],
+                                        "objectivePool":  [
+                                                              "recon",
+                                                              "eliminate",
+                                                              "control",
+                                                              "loot",
+                                                              "survive"
+                                                          ],
+                                        "enemyPools":  {
+                                                           "1":  [
+                                                                     "ScrapBot",
+                                                                     "Rebel"
+                                                                 ],
+                                                           "2":  [
+                                                                     "ScrapBot",
+                                                                     "RogueBot",
+                                                                     "Rebel",
+                                                                     "Mercenary"
+                                                                 ],
+                                                           "3":  [
+                                                                     "RogueBot",
+                                                                     "Mercenary",
+                                                                     "Rebel",
+                                                                     "SplinterBot"
+                                                                 ],
+                                                           "4":  [
+                                                                     "SplinterBot",
+                                                                     "Hybrid",
+                                                                     "RogueBot",
+                                                                     "Mercenary"
+                                                                 ],
+                                                           "5":  [
+                                                                     "SplinterBot",
+                                                                     "Hybrid",
+                                                                     "Mercenary",
+                                                                     "HVT"
+                                                                 ]
+                                                       },
+                                        "sizeByDifficulty":  [
+                                                                 600,
+                                                                 800,
+                                                                 1000,
+                                                                 1200,
+                                                                 1400
+                                                             ],
+                                        "rewardByDifficulty":  [
+                                                                   280,
+                                                                   480,
+                                                                   720,
+                                                                   1000,
+                                                                   1350
+                                                               ]
+                                    },
+                     "iceRelay":  {
+                                      "name":  "冰封中继站",
+                                      "briefing":  "叛军占领了冰层下的中继站。取回研究记录芯片，并从北侧广场或南侧车站撤离。地下干扰会让命令延迟，最近的空地可能处于防空火力覆盖下。",
+                                      "map":  {
+                                                  "size":  1200,
+                                                  "biome":  "ice",
+                                                  "seed":  612501,
+                                                  "waterCoverage":  0.18,
+                                                  "outposts":  5,
+                                                  "ruins":  0.65
+                                              },
+                                      "environment":  {
+                                                          "oxygen":  1.0,
+                                                          "sandstorm":  0.0,
+                                                          "temperature":  -42,
+                                                          "wind":  14,
+                                                          "interference":  0.5
+                                                      },
+                                      "limits":  {
+                                                     "squads":  2,
+                                                     "roster":  20
+                                                 },
+                                      "reward":  {
+                                                     "money":  1100,
+                                                     "unlock":  [
+                                                                    "sandstorm"
+                                                                ]
+                                                 },
+                                      "support":  {
+                                                      "artillery":  true,
+                                                      "orbital":  false
+                                                  },
+                                      "objectives":  [
+                                                         {
+                                                             "type":  "recon",
+                                                             "id":  "recon_ice",
+                                                             "label":  "侦察冰下中继入口",
+                                                             "radius":  42
+                                                         },
+                                                         {
+                                                             "type":  "loot",
+                                                             "id":  "chip",
+                                                             "label":  "取回研究记录芯片",
+                                                             "count":  1,
+                                                             "item":  "研究记录芯片"
+                                                         },
+                                                         {
+                                                             "type":  "eliminate",
+                                                             "id":  "clear",
+                                                             "label":  "清除档案室守军",
+                                                             "count":  6,
+                                                             "target":  "rebel"
+                                                         }
+                                                     ],
+                                      "enemies":  {
+                                                      "initial":  [
+                                                                      {
+                                                                          "type":  "Rebel",
+                                                                          "count":  6
+                                                                      },
+                                                                      {
+                                                                          "type":  "Mercenary",
+                                                                          "count":  3
+                                                                      },
+                                                                      {
+                                                                          "type":  "ScrapBot",
+                                                                          "count":  3
+                                                                      }
+                                                                  ],
+                                                      "garrison":  [
+                                                                       {
+                                                                           "type":  "Rebel",
+                                                                           "count":  4
+                                                                       },
+                                                                       {
+                                                                           "type":  "Mercenary",
+                                                                           "count":  2
+                                                                       },
+                                                                       {
+                                                                           "type":  "ScrapBot",
+                                                                           "count":  2
+                                                                       },
+                                                                       {
+                                                                           "type":  "HVT",
+                                                                           "count":  1
+                                                                       }
+                                                                   ],
+                                                      "waves":  [
+                                                                    {
+                                                                        "time":  360,
+                                                                        "types":  [
+                                                                                      "Rebel",
+                                                                                      "Mercenary"
+                                                                                  ],
+                                                                        "count":  4,
+                                                                        "growth":  0.15
+                                                                    }
+                                                                ],
+                                                      "hvt":  true,
+                                                      "hvtType":  "HVT"
+                                                  },
+                                      "id":  "iceRelay",
+                                      "extraction":  {
+                                                         "radius":  40,
+                                                         "hold":  5,
+                                                         "antiAir":  true
+                                                     }
+                                  }
+                 },
+    "about":  {
+                  "title":  "伊利卡拉",
+                  "subtitle":  "RTS × 搜打撤 战术仿真",
+                  "version":  "1.2.1",
+                  "description":  "指挥伊利卡拉克隆人小队，在废墟、沙暴与真空前哨中完成侦察、清除与控制任务，回收资源并从撤离点带走一切。",
+                  "authors":  [
+                                  {
+                                      "name":  "伊利卡拉",
+                                      "role":  "世界观 / 设定",
+                                      "desc":  "伊利卡拉世界观、势力与克隆人设定原案。"
+                                  },
+                                  {
+                                      "name":  "Sig",
+                                      "role":  "主程序 / 系统设计",
+                                      "desc":  "核心仿真、指挥系统、渲染与整体架构实现。"
+                                  },
+                                  {
+                                      "name":  "OpenHands",
+                                      "role":  "程序协作",
+                                      "desc":  "参与部分系统实现、工具链与代码协作。"
+                                  }
+                              ],
+                  "contributors":  [
+                                       {
+                                           "name":  "策划",
+                                           "role":  "系统与数值策划",
+                                           "desc":  "克隆体经验、训练场设施、经济与战利品循环设计。"
+                                       },
+                                       {
+                                           "name":  "参与测试的玩家",
+                                           "role":  "测试 / 反馈",
+                                           "desc":  "人工试玩、缺陷复现与手感反馈，帮助持续打磨交互与战斗表现。"
+                                       }
+                                   ],
+                  "specialThanks":  [
+                                        "所有为伊利卡拉提供设定、意见与测试反馈的人",
+                                        "three.js 与开源社区"
+                                    ],
+                  "extra":  "操作：左键点选 / 框选 · 右键执行移动 / 急行军 / 强制令或攻击 · M/N/L 切换右键指令 · Q 全选 · V 接管 · F/J 拆分合并 · F1 视野锥 · B 视角 · P 暂停 · , . / 调速。装填、医疗、掩体、手雷、躲避炮火与目标分配由 AI 自主完成。"
+              }
+}

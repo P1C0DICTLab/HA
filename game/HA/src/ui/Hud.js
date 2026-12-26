@@ -189,6 +189,15 @@ export class Hud {
 
   refreshUnitPanel() { this._panelDirty = true; }
 
+  moodVars(mood = 70, hpRatio = 1) {
+    const m = Math.max(0, Math.min(100, Number(mood) || 0));
+    const hp = Math.max(0.08, Math.min(1, Number.isFinite(Number(hpRatio)) ? Number(hpRatio) : 1));
+    const amp = Math.max(0, (55 - m) / 55) * 2.8;
+    const dur = (0.85 + (m / 100) * 0.95).toFixed(2);
+    const f = 0.40 + 0.60 * hp;
+    return `--shake:${amp.toFixed(2)}px;--shake-dur:${dur}s;--mood-color:rgb(${Math.round(215 * f)},${Math.round(230 * f)},${Math.round(238 * f)})`;
+  }
+
   addBark(b) {
     const campaign = this.app.currentCampaign?.() || this.app.campaign;
     if (campaign?.state?.settings?.showBarks === false) return;
@@ -198,14 +207,21 @@ export class Hud {
       const old = this.barks.shift();
       if (old?.el) old.el.remove();
     }
+    const h = entity.get('health');
+    const ai = entity.get('ai');
+    const hpR = h ? Math.max(0, h.total / Math.max(1, h.maxTotal)) : 1;
+    const mv = this.moodVars(ai?.morale ?? 70, hpR);
     const el = document.createElement('div');
     el.className = 'bark';
     el.style.borderColor = b.color || '#7fe3ff';
     el.style.color = b.color || '#d7e6ee';
     const who = document.createElement('span');
-    who.className = 'who';
+    who.className = 'who mood-text';
+    who.style.cssText = mv;
     who.textContent = entity.get('team')?.name || '';
     const txt = document.createElement('span');
+    txt.className = 'mood-text';
+    txt.style.cssText = mv;
     txt.textContent = b.text || '';
     el.appendChild(who); el.appendChild(txt);
     document.getElementById('barks').appendChild(el);
@@ -291,9 +307,10 @@ export class Hud {
         const blood = med ? Math.max(0, med.BL / med.B) : -1;
         const ammo = ammoState(e);
         const aw = activeWeapon(e);
+        const mv = this.moodVars(ai?.morale ?? 70, hp);
         const status = this.unitStatus(e);
         html += `<div class="unit-card ${this.app.selected.has(e) ? 'selected' : ''} ${h?.downed ? 'downed' : ''}" data-unit="${e.id}">
-          <div class="uc-top"><span>${e.get('team').name}</span><span class="uc-type">${ROLE_TEXT[def.role] || def.label}</span></div>
+          <div class="uc-top"><span class="mood-text" style="${mv}">${e.get('team').name}</span><span class="uc-type">${ROLE_TEXT[def.role] || def.label}</span></div>
           <div class="bar"><i style="width:${hp * 100}%;background:${hp > .5 ? '#7dffb0' : hp > .25 ? '#ffc46a' : '#ff6a6a'}"></i></div>
           ${blood >= 0 ? `<div class="bar blood"><i style="width:${Math.min(100, blood * 100)}%"></i></div>` : ''}
           <div class="uc-bottom"><span>${aw ? weaponAmmoSummary(e) : '无武器'}</span><span class="status ${status.cls}">${status.text}</span></div>

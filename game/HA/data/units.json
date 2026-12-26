@@ -1,645 +1,1636 @@
 {
-  "_comment": "部位 HP 基数来自 Human/部分兵种设计.md。protection 顺序: physical, burn, impact, emp。",
-  "partBases": {
-    "head": 60,
-    "chest": 160,
-    "handL": 80,
-    "handR": 80,
-    "wingL": 60,
-    "wingR": 60,
-    "abdomen": 140,
-    "legL": 100,
-    "legR": 100
-  },
-  "partNames": {
-    "head": "头部",
-    "chest": "躯干",
-    "handL": "左手",
-    "handR": "右手",
-    "wingL": "左翅",
-    "wingR": "右翅",
-    "abdomen": "腹部",
-    "legL": "左腿",
-    "legR": "右腿"
-  },
-  "IRI-1": {
-    "name": "IRI-1",
-    "label": "普通",
-    "kind": "clone",
-    "role": "line",
-    "accuracy": 0.84,
-    "multiplier": 1.0,
-    "stability": 0.9,
-    "protection": [
-      0.9,
-      0.8,
-      0.8,
-      0.8
-    ],
-    "mass": 65,
-    "capacity": 40,
-    "speed": 4.4,
-    "color": "#7fd4ff",
-    "barkColor": "#9fe3ff",
-    "description": "基础消耗兵力，制作稍强，适合补足人数。",
-    "cost": 120,
-    "defaultLoadout": {
-      "primary": "制式步枪",
-      "sidearm": "手枪",
-      "armor": "标准护甲",
-      "ammo": {
-        "步枪弹": 168,
-        "手枪弹": 45
-      },
-      "items": {
-        "绷带": 2,
-        "进攻手榴弹": 1
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3
-    }
-  },
-  "IRI-2": {
-    "name": "IRI-2",
-    "label": "萤火",
-    "kind": "clone",
-    "role": "medic",
-    "accuracy": 0.82,
-    "multiplier": 1.25,
-    "stability": 0.8,
-    "protection": [
-      0.8,
-      0.8,
-      0.8,
-      0.8
-    ],
-    "mass": 65,
-    "capacity": 45,
-    "speed": 4.2,
-    "color": "#f2d06b",
-    "barkColor": "#ffe58a",
-    "description": "擅长医疗器械，能减缓队友冻伤与士气损失；离开保护范围时提醒。",
-    "cost": 210,
-    "medicSkill": 1.0,
-    "defaultLoadout": {
-      "primary": "冲锋枪",
-      "sidearm": "手枪",
-      "armor": "标准护甲",
-      "ammo": {
-        "手枪弹": 114
-      },
-      "items": {
-        "绷带": 5,
-        "缝合线": 2,
-        "血浆": 2,
-        "生理盐水": 2,
-        "止血剂": 2,
-        "促凝剂": 1
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3,
-      "coldGuard": 30
-    }
-  },
-  "IRI-3": {
-    "name": "IRI-3",
-    "label": "精英",
-    "kind": "clone",
-    "role": "commander",
-    "accuracy": 0.9,
-    "multiplier": 1.5,
-    "stability": 0.8,
-    "protection": [
-      0.8,
-      0.8,
-      0.8,
-      0.8
-    ],
-    "mass": 65,
-    "capacity": 35,
-    "speed": 4.3,
-    "color": "#a7b6c2",
-    "barkColor": "#c9d6e0",
-    "description": "认知与作战优秀，携带通讯芯片；直接接令时延迟最低。",
-    "cost": 320,
-    "commandSkill": 1.0,
-    "defaultLoadout": {
-      "primary": "制式步枪",
-      "sidearm": "手枪",
-      "armor": "标准护甲",
-      "ammo": {
-        "步枪弹": 126,
-        "手枪弹": 45
-      },
-      "items": {
-        "绷带": 2,
-        "进攻手榴弹": 1
-      }
-    },
-    "comms": {
-      "receiver": true,
-      "relay": true,
-      "delay": 0.0,
-      "elite": true
-    }
-  },
-  "IRI-4": {
-    "name": "IRI-4",
-    "label": "腐化",
-    "kind": "clone",
-    "role": "radio",
-    "accuracy": 0.86,
-    "multiplier": 1.25,
-    "stability": 0.8,
-    "protection": [
-      0.8,
-      0.9,
-      0.8,
-      1.0
-    ],
-    "mass": 65,
-    "capacity": 35,
-    "speed": 4.2,
-    "color": "#7b4bb7",
-    "barkColor": "#b98cff",
-    "description": "无需全员植入芯片即可提供生物接收能力，但极虚弱、延迟极高。",
-    "cost": 300,
-    "radio": true,
-    "defaultLoadout": {
-      "primary": "制式步枪",
-      "sidearm": "手枪",
-      "armor": "标准护甲",
-      "ammo": {
-        "步枪弹": 126,
-        "手枪弹": 45
-      },
-      "items": {
-        "绷带": 2,
-        "烟雾信号弹": 1
-      }
-    },
-    "comms": {
-      "receiver": true,
-      "relay": true,
-      "delay": 2.0,
-      "bio": true
-    }
-  },
-  "IRI-5": {
-    "name": "IRI-5",
-    "label": "天翼",
-    "kind": "clone",
-    "role": "scout",
-    "accuracy": 0.87,
-    "multiplier": 1.0,
-    "stability": 0.9,
-    "protection": [
-      1.0,
-      1.0,
-      1.0,
-      0.8
-    ],
-    "mass": 45,
-    "capacity": 15,
-    "speed": 7.0,
-    "flight": true,
-    "color": "#7ff0e0",
-    "barkColor": "#a8fff3",
-    "description": "灵活脆弱，能滑翔和有限飞行；视野与速度极佳，但防护很低。",
-    "cost": 190,
-    "defaultLoadout": {
-      "primary": "冲锋枪",
-      "sidearm": null,
-      "armor": "轻型护甲",
-      "ammo": {
-        "手枪弹": 114
-      },
-      "items": {
-        "绷带": 1
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3
-    }
-  },
-  "IRI-6": {
-    "name": "IRI-6",
-    "label": "蜘蛛",
-    "kind": "clone",
-    "role": "heavy",
-    "accuracy": 0.83,
-    "multiplier": 2.0,
-    "stability": 0.95,
-    "protection": [
-      0.8,
-      0.6,
-      0.8,
-      0.8
-    ],
-    "mass": 80,
-    "capacity": 60,
-    "speed": 3.6,
-    "size": 1.25,
-    "color": "#f09a4a",
-    "barkColor": "#ffb870",
-    "description": "生命值与负重较高，碰撞体大；适合携带物资，容易被狭窄通道卡住。",
-    "cost": 380,
-    "defaultLoadout": {
-      "primary": "磁轨步枪",
-      "sidearm": "手枪",
-      "armor": "重型护甲",
-      "ammo": {
-        "合金弹芯": 246,
-        "手枪弹": 45
-      },
-      "items": {
-        "绷带": 2,
-        "进攻手榴弹": 2
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3
-    }
-  },
-  "IRI-7": {
-    "name": "IRI-7",
-    "label": "幻星",
-    "kind": "clone",
-    "role": "marksman",
-    "accuracy": 0.93,
-    "multiplier": 2.5,
-    "stability": 0.95,
-    "protection": [
-      0.8,
-      0.6,
-      0.8,
-      0.8
-    ],
-    "mass": 80,
-    "capacity": 80,
-    "speed": 3.9,
-    "size": 1.15,
-    "color": "#d95f5f",
-    "barkColor": "#ff8a8a",
-    "description": "植入生物机械基因，外形独特，作战较强；不受其他生物控制。",
-    "cost": 460,
-    "defaultLoadout": {
-      "primary": "狙击步枪",
-      "sidearm": "手枪",
-      "armor": "重型护甲",
-      "ammo": {
-        "狙击弹": 54,
-        "手枪弹": 45
-      },
-      "items": {
-        "绷带": 2,
-        "进攻手榴弹": 1
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3
-    }
-  },
-  "IRI-8": {
-    "name": "IRI-8",
-    "label": "溶解",
-    "kind": "clone",
-    "role": "laser",
-    "accuracy": 0.89,
-    "multiplier": 2.0,
-    "stability": 0.95,
-    "protection": [
-      0.9,
-      0.4,
-      0.8,
-      1.0
-    ],
-    "mass": 70,
-    "capacity": 50,
-    "speed": 4.0,
-    "color": "#6ee07a",
-    "barkColor": "#a8ffb0",
-    "description": "射线耗电，可腐蚀几乎所有单位；几乎不用其他武器。",
-    "cost": 430,
-    "canUseGuns": false,
-    "builtinWeapon": "溶解射线",
-    "defaultLoadout": {
-      "primary": "溶解射线",
-      "sidearm": null,
-      "armor": "标准护甲",
-      "ammo": {},
-      "items": {
-        "绷带": 2,
-        "中型电池": 0,
-        "催化剂": 1
-      }
-    },
-    "comms": {
-      "receiver": false,
-      "relay": true,
-      "delay": 0.3
-    }
-  },
-  "ScrapBot": {
-    "name": "废铁机器人",
-    "label": "废铁机器人",
-    "kind": "robot",
-    "faction": "scrap",
-    "hp": 600,
-    "protection": [
-      0.9,
-      0.9,
-      0.9,
-      0.3
-    ],
-    "mass": 90,
-    "speed": 3.4,
-    "size": 0.9,
-    "color": "#b08a5a",
-    "barkColor": "#d7b17a",
-    "weapon": "土制手枪",
-    "weaponChoices": [
-      "土制手枪",
-      "猎枪",
-      "土制手铳"
-    ],
-    "description": "失去维护的旧式机器人，火力低劣但数量众多。EMP 对其有效。",
-    "xp": 25,
-    "loot": {
-      "money": [
-        8,
-        22
-      ],
-      "items": {
-        "废料": [
-          1,
-          2
-        ]
-      }
-    }
-  },
-  "RogueBot": {
-    "name": "失控机器人",
-    "label": "失控机器人",
-    "kind": "robot",
-    "faction": "rogue",
-    "hp": 1200,
-    "protection": [
-      0.85,
-      0.85,
-      0.85,
-      0.35
-    ],
-    "mass": 130,
-    "speed": 3.8,
-    "size": 1.05,
-    "color": "#c46a3a",
-    "barkColor": "#ff9a5a",
-    "weapon": "34之仇",
-    "weaponChoices": [
-      "34之仇",
-      "塞格尼森",
-      "莫辛纳甘"
-    ],
-    "description": "脱离控制的战斗机器人，仍保留完整的武器系统。",
-    "xp": 60,
-    "loot": {
-      "money": [
-        20,
-        50
-      ],
-      "items": {
-        "废料": [
-          2,
-          4
-        ],
-        "中型电池": [
-          0,
-          1
-        ]
-      }
-    }
-  },
-  "SplinterBot": {
-    "name": "分裂者机兵",
-    "label": "分裂者机兵",
-    "kind": "robot",
-    "faction": "splinter",
-    "hp": 1600,
-    "protection": [
-      0.8,
-      0.8,
-      0.8,
-      0.4
-    ],
-    "mass": 150,
-    "speed": 4.0,
-    "size": 1.15,
-    "color": "#9a5ad0",
-    "barkColor": "#c79aff",
-    "weapon": "齿鬼二",
-    "weaponChoices": [
-      "齿鬼二",
-      "禁卫者",
-      "M303机枪"
-    ],
-    "description": "帝国分裂势力留下的制式机兵，火力与装甲都远胜废铁。",
-    "xp": 100,
-    "loot": {
-      "money": [
-        40,
-        90
-      ],
-      "items": {
-        "合金弹芯": [
-          10,
-          20
-        ],
-        "中型电池": [
-          1,
-          2
-        ]
-      }
-    }
-  },
-  "Hybrid": {
-    "name": "半生物机兵",
-    "label": "半生物机兵",
-    "kind": "hybrid",
-    "faction": "splinter",
-    "hp": 2200,
-    "protection": [
-      0.85,
-      0.7,
-      0.8,
-      0.5
-    ],
-    "mass": 170,
-    "speed": 4.2,
-    "size": 1.25,
-    "color": "#d05a8a",
-    "barkColor": "#ff9ac0",
-    "weapon": "赤焰",
-    "weaponChoices": [
-      "赤焰",
-      "漠河之星",
-      "狂暴者"
-    ],
-    "description": "生物组织与机械骨架的混合体，拥有自我修复能力。",
-    "xp": 160,
-    "regen": 2,
-    "loot": {
-      "money": [
-        70,
-        140
-      ],
-      "items": {
-        "大型电池": [
-          0,
-          1
-        ],
-        "血浆": [
-          0,
-          1
-        ]
-      }
-    }
-  },
-  "Mercenary": {
-    "name": "雇佣兵克隆人",
-    "label": "雇佣兵克隆人",
-    "kind": "clone",
-    "faction": "mercenary",
-    "hp": 900,
-    "protection": [
-      0.85,
-      0.85,
-      0.85,
-      0.9
-    ],
-    "mass": 70,
-    "speed": 4.4,
-    "size": 1.0,
-    "color": "#e8c44a",
-    "barkColor": "#ffe27a",
-    "weapon": "34之仇",
-    "weaponChoices": [
-      "34之仇",
-      "狂暴者",
-      "AAA冷知识枪械最长名称15字"
-    ],
-    "description": "被雇佣的同类。会找掩体、会压制、会撤退。",
-    "xp": 120,
-    "loot": {
-      "money": [
-        50,
-        110
-      ],
-      "items": {
-        "步枪弹": [
-          20,
-          40
-        ],
-        "绷带": [
-          0,
-          2
-        ]
-      }
-    }
-  },
-  "Rebel": {
-    "name": "叛军",
-    "label": "叛军",
-    "kind": "clone",
-    "faction": "rebel",
-    "hp": 700,
-    "protection": [
-      0.9,
-      0.9,
-      0.8,
-      0.9
-    ],
-    "mass": 68,
-    "speed": 4.2,
-    "size": 1.0,
-    "color": "#c9a06a",
-    "barkColor": "#e8c9a0",
-    "weapon": "莫辛纳甘",
-    "weaponChoices": [
-      "莫辛纳甘",
-      "猎枪",
-      "土制手枪"
-    ],
-    "description": "装备简陋但熟悉地形的叛军。",
-    "xp": 70,
-    "loot": {
-      "money": [
-        25,
-        60
-      ],
-      "items": {
-        "步枪弹": [
-          10,
-          25
-        ],
-        "绷带": [
-          0,
-          1
-        ]
-      }
-    }
-  },
-  "HVT": {
-    "name": "指挥机 HVT",
-    "label": "指挥机 HVT",
-    "kind": "robot",
-    "faction": "splinter",
-    "hp": 5000,
-    "protection": [
-      0.75,
-      0.7,
-      0.75,
-      0.3
-    ],
-    "mass": 240,
-    "speed": 3.2,
-    "size": 1.7,
-    "color": "#ff3b5c",
-    "barkColor": "#ff7a90",
-    "weapon": "M303机枪",
-    "weaponChoices": [
-      "M303机枪",
-      "北极星"
-    ],
-    "description": "区域指挥节点。击杀它是许多任务的核心目标。",
-    "xp": 500,
-    "loot": {
-      "money": [
-        300,
-        500
-      ],
-      "items": {
-        "大型电池": [
-          2,
-          3
-        ],
-        "合金弹芯": [
-          30,
-          60
-        ]
-      }
-    }
-  }
+    "units":  {
+                  "_comment":  "部位 HP 基数来自 Human/部分兵种设计.md。protection 顺序: physical, burn, impact, emp。",
+                  "partBases":  {
+                                    "head":  60,
+                                    "chest":  160,
+                                    "handL":  80,
+                                    "handR":  80,
+                                    "wingL":  60,
+                                    "wingR":  60,
+                                    "abdomen":  140,
+                                    "legL":  100,
+                                    "legR":  100
+                                },
+                  "partNames":  {
+                                    "head":  "头部",
+                                    "chest":  "躯干",
+                                    "handL":  "左手",
+                                    "handR":  "右手",
+                                    "wingL":  "左翅",
+                                    "wingR":  "右翅",
+                                    "abdomen":  "腹部",
+                                    "legL":  "左腿",
+                                    "legR":  "右腿"
+                                },
+                  "IRI-1":  {
+                                "name":  "IRI-1",
+                                "label":  "普通",
+                                "kind":  "clone",
+                                "role":  "line",
+                                "accuracy":  0.84,
+                                "multiplier":  1.0,
+                                "stability":  0.9,
+                                "protection":  [
+                                                   0.9,
+                                                   0.8,
+                                                   0.8,
+                                                   0.8
+                                               ],
+                                "mass":  65,
+                                "capacity":  40,
+                                "speed":  4.4,
+                                "color":  "#7fd4ff",
+                                "barkColor":  "#9fe3ff",
+                                "description":  "基础消耗兵力，制作稍强，适合补足人数。",
+                                "cost":  120,
+                                "defaultLoadout":  {
+                                                       "primary":  "制式步枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "标准护甲",
+                                                       "ammo":  {
+                                                                    "步枪弹":  168,
+                                                                    "手枪弹":  45
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "进攻手榴弹":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3
+                                          }
+                            },
+                  "IRI-2":  {
+                                "name":  "IRI-2",
+                                "label":  "萤火",
+                                "kind":  "clone",
+                                "role":  "medic",
+                                "accuracy":  0.82,
+                                "multiplier":  1.25,
+                                "stability":  0.8,
+                                "protection":  [
+                                                   0.8,
+                                                   0.8,
+                                                   0.8,
+                                                   0.8
+                                               ],
+                                "mass":  65,
+                                "capacity":  45,
+                                "speed":  4.2,
+                                "color":  "#f2d06b",
+                                "barkColor":  "#ffe58a",
+                                "description":  "擅长医疗器械，能减缓队友冻伤与士气损失；离开保护范围时提醒。",
+                                "cost":  210,
+                                "medicSkill":  1.0,
+                                "defaultLoadout":  {
+                                                       "primary":  "冲锋枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "标准护甲",
+                                                       "ammo":  {
+                                                                    "手枪弹":  114
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  5,
+                                                                     "缝合线":  2,
+                                                                     "血浆":  2,
+                                                                     "生理盐水":  2,
+                                                                     "止血剂":  2,
+                                                                     "促凝剂":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3,
+                                              "coldGuard":  30
+                                          }
+                            },
+                  "IRI-3":  {
+                                "name":  "IRI-3",
+                                "label":  "精英",
+                                "kind":  "clone",
+                                "role":  "commander",
+                                "accuracy":  0.9,
+                                "multiplier":  1.5,
+                                "stability":  0.8,
+                                "protection":  [
+                                                   0.8,
+                                                   0.8,
+                                                   0.8,
+                                                   0.8
+                                               ],
+                                "mass":  65,
+                                "capacity":  35,
+                                "speed":  4.3,
+                                "color":  "#a7b6c2",
+                                "barkColor":  "#c9d6e0",
+                                "description":  "认知与作战优秀，携带通讯芯片；直接接令时延迟最低。",
+                                "cost":  320,
+                                "commandSkill":  1.0,
+                                "defaultLoadout":  {
+                                                       "primary":  "制式步枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "标准护甲",
+                                                       "ammo":  {
+                                                                    "步枪弹":  126,
+                                                                    "手枪弹":  45
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "进攻手榴弹":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  true,
+                                              "relay":  true,
+                                              "delay":  0.0,
+                                              "elite":  true
+                                          }
+                            },
+                  "IRI-4":  {
+                                "name":  "IRI-4",
+                                "label":  "腐化",
+                                "kind":  "clone",
+                                "role":  "radio",
+                                "accuracy":  0.86,
+                                "multiplier":  1.25,
+                                "stability":  0.8,
+                                "protection":  [
+                                                   0.8,
+                                                   0.9,
+                                                   0.8,
+                                                   1.0
+                                               ],
+                                "mass":  65,
+                                "capacity":  35,
+                                "speed":  4.2,
+                                "color":  "#7b4bb7",
+                                "barkColor":  "#b98cff",
+                                "description":  "无需全员植入芯片即可提供生物接收能力，但极虚弱、延迟极高。",
+                                "cost":  300,
+                                "radio":  true,
+                                "defaultLoadout":  {
+                                                       "primary":  "制式步枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "标准护甲",
+                                                       "ammo":  {
+                                                                    "步枪弹":  126,
+                                                                    "手枪弹":  45
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "烟雾信号弹":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  true,
+                                              "relay":  true,
+                                              "delay":  2.0,
+                                              "bio":  true
+                                          }
+                            },
+                  "IRI-5":  {
+                                "name":  "IRI-5",
+                                "label":  "天翼",
+                                "kind":  "clone",
+                                "role":  "scout",
+                                "accuracy":  0.87,
+                                "multiplier":  1.0,
+                                "stability":  0.9,
+                                "protection":  [
+                                                   1.0,
+                                                   1.0,
+                                                   1.0,
+                                                   0.8
+                                               ],
+                                "mass":  45,
+                                "capacity":  15,
+                                "speed":  7.0,
+                                "flight":  true,
+                                "color":  "#7ff0e0",
+                                "barkColor":  "#a8fff3",
+                                "description":  "灵活脆弱，能滑翔和有限飞行；视野与速度极佳，但防护很低。",
+                                "cost":  190,
+                                "defaultLoadout":  {
+                                                       "primary":  "冲锋枪",
+                                                       "sidearm":  null,
+                                                       "armor":  "轻型护甲",
+                                                       "ammo":  {
+                                                                    "手枪弹":  114
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3
+                                          }
+                            },
+                  "IRI-6":  {
+                                "name":  "IRI-6",
+                                "label":  "蜘蛛",
+                                "kind":  "clone",
+                                "role":  "heavy",
+                                "accuracy":  0.83,
+                                "multiplier":  2.0,
+                                "stability":  0.95,
+                                "protection":  [
+                                                   0.8,
+                                                   0.6,
+                                                   0.8,
+                                                   0.8
+                                               ],
+                                "mass":  80,
+                                "capacity":  60,
+                                "speed":  3.6,
+                                "size":  1.25,
+                                "color":  "#f09a4a",
+                                "barkColor":  "#ffb870",
+                                "description":  "生命值与负重较高，碰撞体大；适合携带物资，容易被狭窄通道卡住。",
+                                "cost":  380,
+                                "defaultLoadout":  {
+                                                       "primary":  "磁轨步枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "重型护甲",
+                                                       "ammo":  {
+                                                                    "合金弹芯":  246,
+                                                                    "手枪弹":  45
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "进攻手榴弹":  2
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3
+                                          }
+                            },
+                  "IRI-7":  {
+                                "name":  "IRI-7",
+                                "label":  "幻星",
+                                "kind":  "clone",
+                                "role":  "marksman",
+                                "accuracy":  0.93,
+                                "multiplier":  2.5,
+                                "stability":  0.95,
+                                "protection":  [
+                                                   0.8,
+                                                   0.6,
+                                                   0.8,
+                                                   0.8
+                                               ],
+                                "mass":  80,
+                                "capacity":  80,
+                                "speed":  3.9,
+                                "size":  1.15,
+                                "color":  "#d95f5f",
+                                "barkColor":  "#ff8a8a",
+                                "description":  "植入生物机械基因，外形独特，作战较强；不受其他生物控制。",
+                                "cost":  460,
+                                "defaultLoadout":  {
+                                                       "primary":  "狙击步枪",
+                                                       "sidearm":  "手枪",
+                                                       "armor":  "重型护甲",
+                                                       "ammo":  {
+                                                                    "狙击弹":  54,
+                                                                    "手枪弹":  45
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "进攻手榴弹":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3
+                                          }
+                            },
+                  "IRI-8":  {
+                                "name":  "IRI-8",
+                                "label":  "溶解",
+                                "kind":  "clone",
+                                "role":  "laser",
+                                "accuracy":  0.89,
+                                "multiplier":  2.0,
+                                "stability":  0.95,
+                                "protection":  [
+                                                   0.9,
+                                                   0.4,
+                                                   0.8,
+                                                   1.0
+                                               ],
+                                "mass":  70,
+                                "capacity":  50,
+                                "speed":  4.0,
+                                "color":  "#6ee07a",
+                                "barkColor":  "#a8ffb0",
+                                "description":  "射线耗电，可腐蚀几乎所有单位；几乎不用其他武器。",
+                                "cost":  430,
+                                "canUseGuns":  false,
+                                "builtinWeapon":  "溶解射线",
+                                "defaultLoadout":  {
+                                                       "primary":  "溶解射线",
+                                                       "sidearm":  null,
+                                                       "armor":  "标准护甲",
+                                                       "ammo":  {
+
+                                                                },
+                                                       "items":  {
+                                                                     "绷带":  2,
+                                                                     "中型电池":  0,
+                                                                     "催化剂":  1
+                                                                 }
+                                                   },
+                                "comms":  {
+                                              "receiver":  false,
+                                              "relay":  true,
+                                              "delay":  0.3
+                                          }
+                            },
+                  "ScrapBot":  {
+                                   "name":  "废铁机器人",
+                                   "label":  "废铁机器人",
+                                   "kind":  "robot",
+                                   "faction":  "scrap",
+                                   "hp":  600,
+                                   "protection":  [
+                                                      0.9,
+                                                      0.9,
+                                                      0.9,
+                                                      0.3
+                                                  ],
+                                   "mass":  90,
+                                   "speed":  3.4,
+                                   "size":  0.9,
+                                   "color":  "#b08a5a",
+                                   "barkColor":  "#d7b17a",
+                                   "weapon":  "土制手枪",
+                                   "weaponChoices":  [
+                                                         "土制手枪",
+                                                         "猎枪",
+                                                         "土制手铳"
+                                                     ],
+                                   "description":  "失去维护的旧式机器人，火力低劣但数量众多。EMP 对其有效。",
+                                   "xp":  25,
+                                   "loot":  {
+                                                "money":  [
+                                                              8,
+                                                              22
+                                                          ],
+                                                "items":  {
+                                                              "废料":  [
+                                                                         1,
+                                                                         2
+                                                                     ]
+                                                          }
+                                            }
+                               },
+                  "RogueBot":  {
+                                   "name":  "失控机器人",
+                                   "label":  "失控机器人",
+                                   "kind":  "robot",
+                                   "faction":  "rogue",
+                                   "hp":  1200,
+                                   "protection":  [
+                                                      0.85,
+                                                      0.85,
+                                                      0.85,
+                                                      0.35
+                                                  ],
+                                   "mass":  130,
+                                   "speed":  3.8,
+                                   "size":  1.05,
+                                   "color":  "#c46a3a",
+                                   "barkColor":  "#ff9a5a",
+                                   "weapon":  "34之仇",
+                                   "weaponChoices":  [
+                                                         "34之仇",
+                                                         "塞格尼森",
+                                                         "莫辛纳甘"
+                                                     ],
+                                   "description":  "脱离控制的战斗机器人，仍保留完整的武器系统。",
+                                   "xp":  60,
+                                   "loot":  {
+                                                "money":  [
+                                                              20,
+                                                              50
+                                                          ],
+                                                "items":  {
+                                                              "废料":  [
+                                                                         2,
+                                                                         4
+                                                                     ],
+                                                              "中型电池":  [
+                                                                           0,
+                                                                           1
+                                                                       ]
+                                                          }
+                                            }
+                               },
+                  "SplinterBot":  {
+                                      "name":  "分裂者机兵",
+                                      "label":  "分裂者机兵",
+                                      "kind":  "robot",
+                                      "faction":  "splinter",
+                                      "hp":  1600,
+                                      "protection":  [
+                                                         0.8,
+                                                         0.8,
+                                                         0.8,
+                                                         0.4
+                                                     ],
+                                      "mass":  150,
+                                      "speed":  4.0,
+                                      "size":  1.15,
+                                      "color":  "#9a5ad0",
+                                      "barkColor":  "#c79aff",
+                                      "weapon":  "齿鬼二",
+                                      "weaponChoices":  [
+                                                            "齿鬼二",
+                                                            "禁卫者",
+                                                            "M303机枪"
+                                                        ],
+                                      "description":  "帝国分裂势力留下的制式机兵，火力与装甲都远胜废铁。",
+                                      "xp":  100,
+                                      "loot":  {
+                                                   "money":  [
+                                                                 40,
+                                                                 90
+                                                             ],
+                                                   "items":  {
+                                                                 "合金弹芯":  [
+                                                                              10,
+                                                                              20
+                                                                          ],
+                                                                 "中型电池":  [
+                                                                              1,
+                                                                              2
+                                                                          ]
+                                                             }
+                                               }
+                                  },
+                  "Hybrid":  {
+                                 "name":  "半生物机兵",
+                                 "label":  "半生物机兵",
+                                 "kind":  "hybrid",
+                                 "faction":  "splinter",
+                                 "hp":  2200,
+                                 "protection":  [
+                                                    0.85,
+                                                    0.7,
+                                                    0.8,
+                                                    0.5
+                                                ],
+                                 "mass":  170,
+                                 "speed":  4.2,
+                                 "size":  1.25,
+                                 "color":  "#d05a8a",
+                                 "barkColor":  "#ff9ac0",
+                                 "weapon":  "赤焰",
+                                 "weaponChoices":  [
+                                                       "赤焰",
+                                                       "漠河之星",
+                                                       "狂暴者"
+                                                   ],
+                                 "description":  "生物组织与机械骨架的混合体，拥有自我修复能力。",
+                                 "xp":  160,
+                                 "regen":  2,
+                                 "loot":  {
+                                              "money":  [
+                                                            70,
+                                                            140
+                                                        ],
+                                              "items":  {
+                                                            "大型电池":  [
+                                                                         0,
+                                                                         1
+                                                                     ],
+                                                            "血浆":  [
+                                                                       0,
+                                                                       1
+                                                                   ]
+                                                        }
+                                          }
+                             },
+                  "Mercenary":  {
+                                    "name":  "雇佣兵克隆人",
+                                    "label":  "雇佣兵克隆人",
+                                    "kind":  "clone",
+                                    "faction":  "mercenary",
+                                    "hp":  900,
+                                    "protection":  [
+                                                       0.85,
+                                                       0.85,
+                                                       0.85,
+                                                       0.9
+                                                   ],
+                                    "mass":  70,
+                                    "speed":  4.4,
+                                    "size":  1.0,
+                                    "color":  "#e8c44a",
+                                    "barkColor":  "#ffe27a",
+                                    "weapon":  "34之仇",
+                                    "weaponChoices":  [
+                                                          "34之仇",
+                                                          "狂暴者",
+                                                          "AAA冷知识枪械最长名称15字"
+                                                      ],
+                                    "description":  "被雇佣的同类。会找掩体、会压制、会撤退。",
+                                    "xp":  120,
+                                    "loot":  {
+                                                 "money":  [
+                                                               50,
+                                                               110
+                                                           ],
+                                                 "items":  {
+                                                               "步枪弹":  [
+                                                                           20,
+                                                                           40
+                                                                       ],
+                                                               "绷带":  [
+                                                                          0,
+                                                                          2
+                                                                      ]
+                                                           }
+                                             }
+                                },
+                  "Rebel":  {
+                                "name":  "叛军",
+                                "label":  "叛军",
+                                "kind":  "clone",
+                                "faction":  "rebel",
+                                "hp":  700,
+                                "protection":  [
+                                                   0.9,
+                                                   0.9,
+                                                   0.8,
+                                                   0.9
+                                               ],
+                                "mass":  68,
+                                "speed":  4.2,
+                                "size":  1.0,
+                                "color":  "#c9a06a",
+                                "barkColor":  "#e8c9a0",
+                                "weapon":  "莫辛纳甘",
+                                "weaponChoices":  [
+                                                      "莫辛纳甘",
+                                                      "猎枪",
+                                                      "土制手枪"
+                                                  ],
+                                "description":  "装备简陋但熟悉地形的叛军。",
+                                "xp":  70,
+                                "loot":  {
+                                             "money":  [
+                                                           25,
+                                                           60
+                                                       ],
+                                             "items":  {
+                                                           "步枪弹":  [
+                                                                       10,
+                                                                       25
+                                                                   ],
+                                                           "绷带":  [
+                                                                      0,
+                                                                      1
+                                                                  ]
+                                                       }
+                                         }
+                            },
+                  "HVT":  {
+                              "name":  "指挥机 HVT",
+                              "label":  "指挥机 HVT",
+                              "kind":  "robot",
+                              "faction":  "splinter",
+                              "hp":  5000,
+                              "protection":  [
+                                                 0.75,
+                                                 0.7,
+                                                 0.75,
+                                                 0.3
+                                             ],
+                              "mass":  240,
+                              "speed":  3.2,
+                              "size":  1.7,
+                              "color":  "#ff3b5c",
+                              "barkColor":  "#ff7a90",
+                              "weapon":  "M303机枪",
+                              "weaponChoices":  [
+                                                    "M303机枪",
+                                                    "北极星"
+                                                ],
+                              "description":  "区域指挥节点。击杀它是许多任务的核心目标。",
+                              "xp":  500,
+                              "loot":  {
+                                           "money":  [
+                                                         300,
+                                                         500
+                                                     ],
+                                           "items":  {
+                                                         "大型电池":  [
+                                                                      2,
+                                                                      3
+                                                                  ],
+                                                         "合金弹芯":  [
+                                                                      30,
+                                                                      60
+                                                                  ]
+                                                     }
+                                       }
+                          }
+              },
+    "factions":  {
+                     "player":  {
+                                    "name":  "伊利卡拉",
+                                    "color":  "#7fd4ff",
+                                    "relation":  {
+                                                     "enemy":  "hostile"
+                                                 },
+                                    "description":  "机械帝国培育的克隆体部队。以可替换的个体完成高风险任务。"
+                                },
+                     "scrap":  {
+                                   "name":  "废铁群",
+                                   "color":  "#b08a5a",
+                                   "relation":  {
+                                                    "player":  "hostile"
+                                                }
+                               },
+                     "rogue":  {
+                                   "name":  "失控集群",
+                                   "color":  "#c46a3a",
+                                   "relation":  {
+                                                    "player":  "hostile"
+                                                }
+                               },
+                     "splinter":  {
+                                      "name":  "分裂者",
+                                      "color":  "#9a5ad0",
+                                      "relation":  {
+                                                       "player":  "hostile"
+                                                   }
+                                  },
+                     "mercenary":  {
+                                       "name":  "雇佣兵",
+                                       "color":  "#e8c44a",
+                                       "relation":  {
+                                                        "player":  "hostile"
+                                                    }
+                                   },
+                     "rebel":  {
+                                   "name":  "叛军",
+                                   "color":  "#c9a06a",
+                                   "relation":  {
+                                                    "player":  "hostile"
+                                                }
+                               }
+                 },
+    "barks":  {
+                  "_comment":  "单位语音气泡。{target}=目标类型，{dir}=方向，{n}=数量。颜色取单位 barkColor。",
+                  "IRI-1":  {
+                                "idle":  [
+                                             "……风里有铁锈味。",
+                                             "还在呼吸。还行。",
+                                             "检查弹药。",
+                                             "这地方真安静。"
+                                         ],
+                                "contact":  [
+                                                "发现目标！{dir}方向！",
+                                                "有动静，{dir}！",
+                                                "敌人！{n}个左右！"
+                                            ],
+                                "engage":  [
+                                               "压制他！",
+                                               "打！",
+                                               "瞄准了，开火！"
+                                           ],
+                                "suppressed":  [
+                                                   "火力太猛！找掩体！",
+                                                   "被压制了！",
+                                                   "抬不起头！"
+                                               ],
+                                "reload":  [
+                                               "换弹！掩护我！",
+                                               "弹匣空了！"
+                                           ],
+                                "noammo":  [
+                                               "没子弹了！",
+                                               "弹药耗尽，撤！"
+                                           ],
+                                "wounded":  [
+                                                "我中弹了……",
+                                                "伤口在流血。",
+                                                "还能撑。"
+                                            ],
+                                "downed":  [
+                                               "我不行了……",
+                                               "谁……拉我一把……"
+                                           ],
+                                "kill":  [
+                                             "目标倒下。",
+                                             "干掉一个。",
+                                             "确认击杀。"
+                                         ],
+                                "advance":  [
+                                                "前进。",
+                                                "跟上。",
+                                                "移动到指定位置。"
+                                            ],
+                                "retreat":  [
+                                                "撤！往回撤！",
+                                                "打不过，走！"
+                                            ],
+                                "cover":  [
+                                              "这里能挡。",
+                                              "进掩体。"
+                                          ],
+                                "grenade":  [
+                                                "手榴弹！",
+                                                "小心爆炸！"
+                                            ],
+                                "medic":  [
+                                              "医疗兵！",
+                                              "需要止血！"
+                                          ],
+                                "artillery":  [
+                                                  "呼叫炮火！坐标已发！",
+                                                  "后方，覆盖这里！"
+                                              ],
+                                "extract":  [
+                                                "到达撤离点。",
+                                                "准备登船。"
+                                            ],
+                                "orderDenied":  [
+                                                    "……收不到指令。",
+                                                    "无线电没回应。"
+                                                ],
+                                "moraleLow":  [
+                                                  "我不想死在这……",
+                                                  "撤吧，求你了。"
+                                              ]
+                            },
+                  "IRI-2":  {
+                                "idle":  [
+                                             "医疗包还有余量。",
+                                             "谁有伤口就说话。",
+                                             "我在看你们的血氧。"
+                                         ],
+                                "contact":  [
+                                                "发现敌人，{dir}方向！",
+                                                "注意，{n}个目标！"
+                                            ],
+                                "engage":  [
+                                               "掩护射击！",
+                                               "别让他们靠近伤员！"
+                                           ],
+                                "suppressed":  [
+                                                   "火力压制！低姿！",
+                                                   "都趴下！"
+                                               ],
+                                "reload":  [
+                                               "换弹，掩护！",
+                                               "弹匣空了！"
+                                           ],
+                                "noammo":  [
+                                               "弹药没了，我优先救人！",
+                                               "没子弹了！"
+                                           ],
+                                "wounded":  [
+                                                "我自己能处理。",
+                                                "小伤，别管我。"
+                                            ],
+                                "downed":  [
+                                               "需要血浆……",
+                                               "快……止血……"
+                                           ],
+                                "kill":  [
+                                             "目标清除。",
+                                             "别过来。"
+                                         ],
+                                "advance":  [
+                                                "跟着我，保持间隔。",
+                                                "前进，注意伤员。"
+                                            ],
+                                "retreat":  [
+                                                "带上伤员，撤！",
+                                                "后撤！我殿后！"
+                                            ],
+                                "cover":  [
+                                              "这里可以做临时救护点。",
+                                              "进掩体，我来包扎。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸物！散开！",
+                                                "手榴弹！"
+                                            ],
+                                "medic":  [
+                                              "正在处理！",
+                                              "按住伤口，我来。"
+                                          ],
+                                "artillery":  [
+                                                  "炮火呼叫已转发。",
+                                                  "注意弹着点！"
+                                              ],
+                                "extract":  [
+                                                "伤员优先登船。",
+                                                "撤离点安全。"
+                                            ],
+                                "orderDenied":  [
+                                                    "通讯断了……我自己判断。",
+                                                    "听不到指挥部。"
+                                                ],
+                                "moraleLow":  [
+                                                  "再撑一会儿……",
+                                                  "别放弃。"
+                                              ]
+                            },
+                  "IRI-3":  {
+                                "idle":  [
+                                             "数据链同步完成。",
+                                             "各员报位置。",
+                                             "目标优先级已更新。"
+                                         ],
+                                "contact":  [
+                                                "接触！{dir}方向，{n}个目标。",
+                                                "数据链确认敌情。",
+                                                "全体注意，接敌。"
+                                            ],
+                                "engage":  [
+                                               "分配目标，别浪费火力。",
+                                               "左翼压制，右翼包抄。",
+                                               "开火。"
+                                           ],
+                                "suppressed":  [
+                                                   "被压制，转入掩体机动！",
+                                                   "别硬顶，找遮挡！"
+                                               ],
+                                "reload":  [
+                                               "装填，保持火力间歇。",
+                                               "换弹，交替掩护。"
+                                           ],
+                                "noammo":  [
+                                               "弹药见底，准备后撤。",
+                                               "没有弹药了，收缩防线。"
+                                           ],
+                                "wounded":  [
+                                                "指挥链仍然完整。",
+                                                "我还能继续。"
+                                            ],
+                                "downed":  [
+                                               "接管指挥……",
+                                               "数据链……交给你们……"
+                                           ],
+                                "kill":  [
+                                             "目标消除，重新分配。",
+                                             "命中，继续。"
+                                         ],
+                                "advance":  [
+                                                "按预定路线推进。",
+                                                "保持队形。"
+                                            ],
+                                "retreat":  [
+                                                "全队后撤，交替掩护！",
+                                                "撤到下一个掩体。"
+                                            ],
+                                "cover":  [
+                                              "选择掩体：优先敌视线少的位置。",
+                                              "进入掩体，横向机动。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸物！",
+                                                "注意破片！"
+                                            ],
+                                "medic":  [
+                                              "医疗兵，处理伤员。",
+                                              "有人负伤。"
+                                          ],
+                                "artillery":  [
+                                                  "IRI-4，呼叫后方火力。",
+                                                  "炮击坐标已确认。"
+                                              ],
+                                "extract":  [
+                                                "任务完成，向撤离点收拢。",
+                                                "撤离程序启动。"
+                                            ],
+                                "orderDenied":  [
+                                                    "没有无线电中继，无法接受指令。",
+                                                    "指挥部失联。"
+                                                ],
+                                "moraleLow":  [
+                                                  "保持纪律。",
+                                                  "我们还能打。"
+                                              ]
+                            },
+                  "IRI-4":  {
+                                "idle":  [
+                                             "无线电静默。",
+                                             "信号清晰。",
+                                             "指挥部，收到请回答。"
+                                         ],
+                                "contact":  [
+                                                "敌情已上报！{dir}方向！",
+                                                "数据链上传完成。"
+                                            ],
+                                "engage":  [
+                                               "火力呼叫准备！",
+                                               "目标坐标已同步！"
+                                           ],
+                                "suppressed":  [
+                                                   "干扰太强！",
+                                                   "信号被压制！"
+                                               ],
+                                "reload":  [
+                                               "换弹，保持通讯！",
+                                               "装填中！"
+                                           ],
+                                "noammo":  [
+                                               "弹药耗尽！请求指示！",
+                                               "没有子弹了！"
+                                           ],
+                                "wounded":  [
+                                                "天线受损……还能发。",
+                                                "我中弹了，通讯优先。"
+                                            ],
+                                "downed":  [
+                                               "通讯……中断……",
+                                               "指挥部……听得到吗……"
+                                           ],
+                                "kill":  [
+                                             "确认战果，已上报。",
+                                             "目标清除。"
+                                         ],
+                                "advance":  [
+                                                "收到，前进。",
+                                                "指令确认。"
+                                            ],
+                                "retreat":  [
+                                                "收到后撤指令！",
+                                                "全队撤离！"
+                                            ],
+                                "cover":  [
+                                              "通讯掩体就位。",
+                                              "进入位置，信号良好。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸！",
+                                                "注意！"
+                                            ],
+                                "medic":  [
+                                              "伤员呼叫！",
+                                              "需要医疗支援！"
+                                          ],
+                                "artillery":  [
+                                                  "炮击请求已发出！八秒后弹着！",
+                                                  "后方火力，覆盖目标区域！"
+                                              ],
+                                "extract":  [
+                                                "撤离坐标已发送。",
+                                                "运输船确认接收。"
+                                            ],
+                                "orderDenied":  [
+                                                    "通讯中继已失效！",
+                                                    "无法联系指挥部！"
+                                                ],
+                                "moraleLow":  [
+                                                  "请求撤离……",
+                                                  "信号里全是杂音。"
+                                              ]
+                            },
+                  "IRI-5":  {
+                                "idle":  [
+                                             "空中观察。",
+                                             "视野良好。",
+                                             "我在高处。"
+                                         ],
+                                "contact":  [
+                                                "看到了！{dir}方向，{n}个！",
+                                                "空中发现目标！"
+                                            ],
+                                "engage":  [
+                                               "俯冲射击！",
+                                               "打了就跑！"
+                                           ],
+                                "suppressed":  [
+                                                   "被瞄上了！拉升！",
+                                                   "火力太密！"
+                                               ],
+                                "reload":  [
+                                               "换弹！",
+                                               "弹药！"
+                                           ],
+                                "noammo":  [
+                                               "没弹了，我撤！",
+                                               "弹药耗尽！"
+                                           ],
+                                "wounded":  [
+                                                "翅膀受损……",
+                                                "机体报警！"
+                                            ],
+                                "downed":  [
+                                               "要坠了……",
+                                               "控制失效……"
+                                           ],
+                                "kill":  [
+                                             "命中！",
+                                             "目标掉下去了。"
+                                         ],
+                                "advance":  [
+                                                "空中跟进。",
+                                                "移动到观察位。"
+                                            ],
+                                "retreat":  [
+                                                "脱离接触！",
+                                                "撤出火力范围！"
+                                            ],
+                                "cover":  [
+                                              "找低空遮挡。",
+                                              "下降高度。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸！",
+                                                "躲避！"
+                                            ],
+                                "medic":  [
+                                              "需要落地处理！",
+                                              "机体损伤！"
+                                          ],
+                                "artillery":  [
+                                                  "目标标记完成！",
+                                                  "坐标已上传！"
+                                              ],
+                                "extract":  [
+                                                "到达撤离点空域。",
+                                                "准备降落。"
+                                            ],
+                                "orderDenied":  [
+                                                    "收不到信号……",
+                                                    "通讯中断！"
+                                                ],
+                                "moraleLow":  [
+                                                  "我先撤了……",
+                                                  "撑不住。"
+                                              ]
+                            },
+                  "IRI-6":  {
+                                "idle":  [
+                                             "装甲检查完毕。",
+                                             "重装就位。",
+                                             "弹药充足。"
+                                         ],
+                                "contact":  [
+                                                "重装接敌！{dir}方向！",
+                                                "发现敌人！"
+                                            ],
+                                "engage":  [
+                                               "压制！",
+                                               "火力全开！"
+                                           ],
+                                "suppressed":  [
+                                                   "装甲扛得住！继续！",
+                                                   "有点疼，但没事！"
+                                               ],
+                                "reload":  [
+                                               "换弹！",
+                                               "弹链空了！"
+                                           ],
+                                "noammo":  [
+                                               "弹药耗尽！",
+                                               "打光了！"
+                                           ],
+                                "wounded":  [
+                                                "装甲破损……",
+                                                "还能动。"
+                                            ],
+                                "downed":  [
+                                               "机体……停机……",
+                                               "动不了了……"
+                                           ],
+                                "kill":  [
+                                             "目标粉碎。",
+                                             "下一个。"
+                                         ],
+                                "advance":  [
+                                                "重装推进。",
+                                                "让开道路。"
+                                            ],
+                                "retreat":  [
+                                                "后撤，保持装甲朝向！",
+                                                "撤！"
+                                            ],
+                                "cover":  [
+                                              "这堵墙够厚。",
+                                              "进掩体。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸！",
+                                                "破片！"
+                                            ],
+                                "medic":  [
+                                              "需要维修……不，医疗。",
+                                              "有人受伤！"
+                                          ],
+                                "artillery":  [
+                                                  "炮火覆盖！",
+                                                  "坐标确认！"
+                                              ],
+                                "extract":  [
+                                                "到达撤离点。",
+                                                "登船。"
+                                            ],
+                                "orderDenied":  [
+                                                    "听不见指挥部。",
+                                                    "通讯坏了。"
+                                                ],
+                                "moraleLow":  [
+                                                  "……撤吧。",
+                                                  "没必要死撑。"
+                                              ]
+                            },
+                  "IRI-7":  {
+                                "idle":  [
+                                             "别来烦我。",
+                                             "我在找目标。",
+                                             "距离够远。"
+                                         ],
+                                "contact":  [
+                                                "目标出现，{dir}。",
+                                                "锁定。"
+                                            ],
+                                "engage":  [
+                                               "一枪一个。",
+                                               "别抢我的目标。"
+                                           ],
+                                "suppressed":  [
+                                                   "火力覆盖……转移。",
+                                                   "被盯上了。"
+                                               ],
+                                "reload":  [
+                                               "换弹。",
+                                               "弹匣。"
+                                           ],
+                                "noammo":  [
+                                               "子弹没了。",
+                                               "撤。"
+                                           ],
+                                "wounded":  [
+                                                "……小伤。",
+                                                "不影响射击。"
+                                            ],
+                                "downed":  [
+                                               "……别管我。",
+                                               "该死……"
+                                           ],
+                                "kill":  [
+                                             "确认。",
+                                             "下一个。"
+                                         ],
+                                "advance":  [
+                                                "我自己走。",
+                                                "别跟着我。"
+                                            ],
+                                "retreat":  [
+                                                "脱离。",
+                                                "撤。"
+                                            ],
+                                "cover":  [
+                                              "独立射击位。",
+                                              "这里视野好。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸。",
+                                                "散开。"
+                                            ],
+                                "medic":  [
+                                              "不需要。",
+                                              "……好吧。"
+                                          ],
+                                "artillery":  [
+                                                  "坐标。",
+                                                  "炸那里。"
+                                              ],
+                                "extract":  [
+                                                "到了。",
+                                                "走吧。"
+                                            ],
+                                "orderDenied":  [
+                                                    "收不到。",
+                                                    "随便。"
+                                                ],
+                                "moraleLow":  [
+                                                  "……",
+                                                  "没意义了。"
+                                              ]
+                            },
+                  "IRI-8":  {
+                                "idle":  [
+                                             "射线充能完毕。",
+                                             "没有枪，也不需要。",
+                                             "目标？"
+                                         ],
+                                "contact":  [
+                                                "目标锁定，{dir}。",
+                                                "发现敌人。"
+                                            ],
+                                "engage":  [
+                                               "溶解。",
+                                               "射线照射。"
+                                           ],
+                                "suppressed":  [
+                                                   "压制无效……找掩体。",
+                                                   "火力太强。"
+                                               ],
+                                "reload":  [
+                                               "电池更换。",
+                                               "能量下降。"
+                                           ],
+                                "noammo":  [
+                                               "能量耗尽。",
+                                               "需要电池。"
+                                           ],
+                                "wounded":  [
+                                                "外壳熔损……",
+                                                "灼烧警告。"
+                                            ],
+                                "downed":  [
+                                               "冷却液泄漏……",
+                                               "关机……"
+                                           ],
+                                "kill":  [
+                                             "目标溶解。",
+                                             "清除。"
+                                         ],
+                                "advance":  [
+                                                "推进。",
+                                                "射线就绪。"
+                                            ],
+                                "retreat":  [
+                                                "脱离。",
+                                                "后撤充能。"
+                                            ],
+                                "cover":  [
+                                              "掩体。",
+                                              "遮挡就位。"
+                                          ],
+                                "grenade":  [
+                                                "爆炸。",
+                                                "躲避。"
+                                            ],
+                                "medic":  [
+                                              "需要冷却。",
+                                              "机体损伤。"
+                                          ],
+                                "artillery":  [
+                                                  "目标标记。",
+                                                  "坐标发送。"
+                                              ],
+                                "extract":  [
+                                                "到达。",
+                                                "撤离。"
+                                            ],
+                                "orderDenied":  [
+                                                    "无信号。",
+                                                    "自行判断。"
+                                                ],
+                                "moraleLow":  [
+                                                  "能量不足……",
+                                                  "撤。"
+                                              ]
+                            },
+                  "enemy":  {
+                                "contact":  [
+                                                "检测到入侵者。",
+                                                "目标确认。",
+                                                "开火。"
+                                            ],
+                                "suppressed":  [
+                                                   "压制……",
+                                                   "寻找掩体。"
+                                               ],
+                                "kill":  [
+                                             "目标清除。"
+                                         ],
+                                "grenade":  [
+                                                "爆炸物！"
+                                            ],
+                                "retreat":  [
+                                                "撤离。",
+                                                "重新部署。"
+                                            ],
+                                "artillery":  [
+                                                  "炮击警告。"
+                                              ]
+                            }
+              },
+    "names":  {
+                  "IRI-1":  {
+                                "A":  [
+                                          "灰",
+                                          "铁",
+                                          "冷",
+                                          "旧",
+                                          "沉",
+                                          "荒",
+                                          "粗",
+                                          "钝",
+                                          "锈",
+                                          "夯",
+                                          "土",
+                                          "铅",
+                                          "厚",
+                                          "闷",
+                                          "劳",
+                                          "白"
+                                      ],
+                                "B":  [
+                                          "石",
+                                          "钉",
+                                          "锚",
+                                          "灯",
+                                          "尘",
+                                          "砾",
+                                          "土",
+                                          "桩",
+                                          "辘",
+                                          "桶",
+                                          "铲",
+                                          "哨",
+                                          "栓",
+                                          "砖",
+                                          "轨",
+                                          "槛"
+                                      ]
+                            },
+                  "IRI-2":  {
+                                "A":  [
+                                          "萤",
+                                          "微",
+                                          "焰",
+                                          "星",
+                                          "烛",
+                                          "灼",
+                                          "暖",
+                                          "橘",
+                                          "磷",
+                                          "荧",
+                                          "丹",
+                                          "曙",
+                                          "曦",
+                                          "熔",
+                                          "熠",
+                                          "煌"
+                                      ],
+                                "B":  [
+                                          "火",
+                                          "灯",
+                                          "光",
+                                          "芯",
+                                          "芒",
+                                          "烟",
+                                          "烬",
+                                          "蕊",
+                                          "笼",
+                                          "盏",
+                                          "点",
+                                          "晖",
+                                          "烁",
+                                          "烛",
+                                          "荧",
+                                          "尾"
+                                      ]
+                            },
+                  "IRI-3":  {
+                                "A":  [
+                                          "钢",
+                                          "锋",
+                                          "锐",
+                                          "玄",
+                                          "苍",
+                                          "肃",
+                                          "凛",
+                                          "硬",
+                                          "直",
+                                          "决",
+                                          "锆",
+                                          "钛",
+                                          "钨",
+                                          "寒",
+                                          "断",
+                                          "峻"
+                                      ],
+                                "B":  [
+                                          "刃",
+                                          "鹰",
+                                          "鸦",
+                                          "盾",
+                                          "脊",
+                                          "牙",
+                                          "钩",
+                                          "枪",
+                                          "徽",
+                                          "冠",
+                                          "斧",
+                                          "戟",
+                                          "甲",
+                                          "锷",
+                                          "刺",
+                                          "鎏"
+                                      ]
+                            },
+                  "IRI-4":  {
+                                "A":  [
+                                          "腐",
+                                          "溃",
+                                          "蚀",
+                                          "暗",
+                                          "烂",
+                                          "瘟",
+                                          "霉",
+                                          "裂",
+                                          "畸",
+                                          "污",
+                                          "浊",
+                                          "瘴",
+                                          "斑",
+                                          "脓",
+                                          "蛀",
+                                          "枯"
+                                      ],
+                                "B":  [
+                                          "痂",
+                                          "雾",
+                                          "棘",
+                                          "蛇",
+                                          "孢",
+                                          "菌",
+                                          "泥",
+                                          "沫",
+                                          "蔓",
+                                          "巢",
+                                          "囊",
+                                          "刺",
+                                          "淤",
+                                          "瘢",
+                                          "膏",
+                                          "疫"
+                                      ]
+                            },
+                  "IRI-5":  {
+                                "A":  [
+                                          "天",
+                                          "风",
+                                          "羽",
+                                          "苍",
+                                          "云",
+                                          "翔",
+                                          "浮",
+                                          "高",
+                                          "远",
+                                          "轻",
+                                          "霜",
+                                          "晴",
+                                          "雁",
+                                          "霄",
+                                          "岚",
+                                          "飞"
+                                      ],
+                                "B":  [
+                                          "翼",
+                                          "鸢",
+                                          "隼",
+                                          "翎",
+                                          "帆",
+                                          "影",
+                                          "鸣",
+                                          "鹏",
+                                          "鹤",
+                                          "燕",
+                                          "鸿",
+                                          "翳",
+                                          "翅",
+                                          "翮",
+                                          "翕",
+                                          "举"
+                                      ]
+                            },
+                  "IRI-6":  {
+                                "A":  [
+                                          "蛛",
+                                          "网",
+                                          "银",
+                                          "铜",
+                                          "织",
+                                          "丝",
+                                          "缠",
+                                          "悬",
+                                          "节",
+                                          "甲",
+                                          "钳",
+                                          "螯",
+                                          "暗",
+                                          "湿",
+                                          "窄",
+                                          "盘"
+                                      ],
+                                "B":  [
+                                          "足",
+                                          "网",
+                                          "钳",
+                                          "螯",
+                                          "巢",
+                                          "线",
+                                          "钩",
+                                          "结",
+                                          "缚",
+                                          "窠",
+                                          "络",
+                                          "罗",
+                                          "鬃",
+                                          "须",
+                                          "爪",
+                                          "囊"
+                                      ]
+                            },
+                  "IRI-7":  {
+                                "A":  [
+                                          "幻",
+                                          "星",
+                                          "曜",
+                                          "虚",
+                                          "镜",
+                                          "辰",
+                                          "量",
+                                          "光",
+                                          "紫",
+                                          "晶",
+                                          "梦",
+                                          "烁",
+                                          "幽",
+                                          "弦",
+                                          "霓",
+                                          "极"
+                                      ],
+                                "B":  [
+                                          "辉",
+                                          "尘",
+                                          "镜",
+                                          "辰",
+                                          "粒",
+                                          "波",
+                                          "弦",
+                                          "棱",
+                                          "梭",
+                                          "环",
+                                          "璇",
+                                          "芒",
+                                          "闪",
+                                          "轨",
+                                          "瞬",
+                                          "晕"
+                                      ]
+                            },
+                  "IRI-8":  {
+                                "A":  [
+                                          "溶",
+                                          "蚀",
+                                          "酸",
+                                          "霜",
+                                          "液",
+                                          "滴",
+                                          "潮",
+                                          "沫",
+                                          "流",
+                                          "黏",
+                                          "融",
+                                          "沥",
+                                          "浸",
+                                          "泡",
+                                          "渗",
+                                          "淅"
+                                      ],
+                                "B":  [
+                                          "珠",
+                                          "液",
+                                          "泡",
+                                          "雾",
+                                          "浆",
+                                          "涎",
+                                          "凝",
+                                          "冻",
+                                          "漫",
+                                          "滴",
+                                          "痕",
+                                          "洼",
+                                          "波",
+                                          "沫",
+                                          "潮",
+                                          "流"
+                                      ]
+                            }
+              }
 }

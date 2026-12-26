@@ -548,8 +548,10 @@ export class InventoryUI {
     if (opts.slot) attrs.push(`data-slot="${esc(opts.slot)}"`);
     const label = slot ? (slot.label || slot.name || '') : '';
     if (slot) attrs.push(`data-label="${esc(label)}"`);
+    const unlimited = this.campaign?.sandbox && source === 'warehouse' && count >= 1000000;
+    const shownCount = unlimited ? '∞' : count;
     const title = slot
-      ? `${label}${source === 'slot' ? '' : ` ×${count}`}${slot.desc ? ' · ' + slot.desc : ''}`
+      ? `${label}${source === 'slot' ? '' : ` ×${shownCount}`}${slot.desc ? ' · ' + slot.desc : ''}`
       : (opts.emptyHint || '空');
     attrs.push(`title="${esc(title)}"`);
     if (!slot) {
@@ -557,7 +559,7 @@ export class InventoryUI {
       return `<div ${attrs.join(' ')}>${hint}</div>`;
     }
     const icon = iconFor(kind, name, label || name);
-    const badge = source === 'slot' ? '' : `<span class="inv-count">${count}</span>`;
+    const badge = source === 'slot' ? '' : `<span class="inv-count">${shownCount}</span>`;
     return `<div ${attrs.join(' ')}>
       <span class="inv-icon">${icon.svg}</span>
       ${badge}
@@ -686,9 +688,17 @@ export class InventoryUI {
     this.pick(info, n, ev);
   }
 
+  sandboxUnlimitedCount(info) {
+    return !!(this.campaign?.sandbox && info.source === 'warehouse' && (info.count || 0) >= 1000000);
+  }
+
   pick(info, count, ev) {
     const total = Math.max(1, Math.floor(info.count || 1));
-    const n = Math.max(1, Math.min(total, Math.floor(count) || total));
+    let n = Math.max(1, Math.min(total, Math.floor(count) || total));
+    // 沙盒仓库显示为 ∞：每次拿取给出适合配置的数量，避免一次拿走上亿发弹药导致超重或被拒绝。
+    if (this.sandboxUnlimitedCount(info)) {
+      n = info.kind === 'ammo' ? Math.min(total, 60) : info.kind === 'currency' ? Math.min(total, 1000) : 1;
+    }
     this.clearHover();
     this.hand = {
       source: info.source, kind: info.kind, name: info.name, count: n,
@@ -751,6 +761,14 @@ export class InventoryUI {
       const clone = this.selectedClone();
       if (!clone) return bad('请先选择克隆体');
       if (info.kind === 'currency') return bad('货币不能转移到角色背包，可拿起自由移动或使用一键整理');
+      // 沙盒无限堆：快速转移只取合理数量，避免超重失败。
+      if (this.sandboxUnlimitedCount(info) && info.kind !== 'weapons' && info.kind !== 'armor') {
+        const take = info.kind === 'ammo' ? 60 : 1;
+        r = this.campaign.transferToClone(clone.id, info.kind, info.name, take);
+        if (r && r.ok) { this.ui.toast(`已转移 ${info.name} ×${take}`, 'good'); this.refresh(); }
+        else bad(r?.reason);
+        return r;
+      }
       if (info.kind === 'weapons') r = this.campaign.equipFromWarehouse(clone.id, 'primary', info.name);
       else if (info.kind === 'armor') r = this.campaign.equipFromWarehouse(clone.id, 'armor', info.name);
       else if (Number.isInteger(info.index)) r = this.campaign.warehouseToBackpackAuto(clone.id, info.index, info.count);

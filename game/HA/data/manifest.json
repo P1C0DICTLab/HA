@@ -1,0 +1,53 @@
+{
+    "version":  1,
+    "description":  "伊利卡拉数据清单：按主题合并，加载器展开为 data.\u003ckey\u003e",
+    "modules":  [
+                    {
+                        "label":  "核心规则",
+                        "keys":  [
+                                     "sim",
+                                     "ai",
+                                     "mapgen",
+                                     "drop"
+                                 ],
+                        "file":  "core.json"
+                    },
+                    {
+                        "label":  "战斗与装备",
+                        "keys":  [
+                                     "weapons",
+                                     "ammo",
+                                     "explosives",
+                                     "medical",
+                                     "kits"
+                                 ],
+                        "file":  "combat.json"
+                    },
+                    {
+                        "label":  "单位与台词",
+                        "keys":  [
+                                     "units",
+                                     "factions",
+                                     "barks",
+                                     "names"
+                                 ],
+                        "file":  "units.json"
+                    },
+                    {
+                        "label":  "战役与经济",
+                        "keys":  [
+                                     "economy",
+                                     "missions",
+                                     "about"
+                                 ],
+                        "file":  "campaign.json"
+                    },
+                    {
+                        "label":  "世界方块",
+                        "keys":  [
+                                     "blocks"
+                                 ],
+                        "file":  "world.json"
+                    }
+                ]
+}
