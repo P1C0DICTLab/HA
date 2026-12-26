@@ -996,25 +996,17 @@ syncPods() {
       }
     }
     if (!this.sand) return;
-    const pos = this.sand.geometry.attributes.position;
     const wind = env.wind || 8;
     const cam = (this.mode === 'rts' && this.rts?.target)
       ? { x: this.rts.target.x, y: 0, z: this.rts.target.z }
       : this.getCamera().position;
     const box = this._sandBox || 160, half = box / 2;
-    const wrap = (v, center) => {
-      let d = (v - center) % box;
-      if (d < -half) d += box; else if (d > half) d -= box;
-      return center + d;
-    };
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i) + wind * dt * 1.6;
-      let z = pos.getZ(i) + wind * dt * 0.4;
-      x = wrap(x, cam.x);
-      z = wrap(z, cam.z);
-      pos.setX(i, x); pos.setZ(i, z);
-    }
-    pos.needsUpdate = true;
+    // 直接移动 Points 整体并循环回绕（不再逐帧改写 2200 个顶点，CPU 成本接近 0）。
+    this._sandWindX = ((this._sandWindX || 0) + wind * dt * 1.6) % box;
+    this._sandWindZ = ((this._sandWindZ || 0) + wind * dt * 0.4) % box;
+    const offX = (this._sandWindX + box) % box - half;
+    const offZ = (this._sandWindZ + box) % box - half;
+    this.sand.position.set(cam.x + offX, 0, cam.z + offZ);
   }
 
   syncFeatures() {

@@ -183,6 +183,10 @@ export function emitGunshot(world, shooter, weaponDef) {
     const d = dist2(st.x, st.z, lt.x, lt.z);
     if (d > radius) continue;
     wakeEntity(world, listener, 12, 'warm');
+    const ai = listener.get('ai');
+    // 连射时同一监听者 0.3s 内只记录一次枪声观察/惊动，避免 dataLine 被每秒几十条重复条目灌满。
+    if (ai && world.time - (ai._lastGunshotAt || -999) < 0.3) continue;
+    if (ai) ai._lastGunshotAt = world.time;
     const err = d * hearing.positionErrorRatio;
     const obs = {
       source: listener.id, sourceFaction: listener.get('team').faction,
@@ -192,7 +196,6 @@ export function emitGunshot(world, shooter, weaponDef) {
       timestamp: world.time, confidence: Math.max(0.25, 1 - d / radius)
     };
     world.addObservation(obs);
-    const ai = listener.get('ai');
     if (ai) {
       ai.alert = Math.max(ai.alert, 0.6);
       if (!ai.suspectedPos) ai.suspectedPos = { x: obs.position.x, z: obs.position.z };

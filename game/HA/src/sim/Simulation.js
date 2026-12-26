@@ -10,6 +10,7 @@ export class Simulation {
   tick(dt) {
     this.world.tick++;
     this.world.time += dt;
+    this.world.clearTickCache?.();
     if (!this.world.perfStats) this.world.perfStats = new Map();
     const now = () => (globalThis.performance?.now?.() ?? Date.now());
     this.world.pathService?.beginTick?.(this.world.config.sim?.pathNodeBudget || 12000);

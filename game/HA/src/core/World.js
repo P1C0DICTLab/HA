@@ -31,9 +31,14 @@ export class World {
     this.stats = { shots: 0, hits: 0, kills: 0, playerKills: 0, damage: 0, explosions: 0 };
     this.perfStats = new Map();
     this.logLines = [];
+    this._tickCache = new Map();
   }
 
+  /** 每个模拟 tick 开始时清空；同 tick 内复用 queryTeam/querySquad 等结果，避免重复全表扫描。 */
+  clearTickCache() { this._tickCache.clear(); }
+
   spawn(entity) {
+    this._tickCache.clear();
     if (!entity.id) entity.id = 'E' + (this._nextId++);
     entity.world = this;
     entity.createdAt = this.time;
@@ -41,7 +46,7 @@ export class World {
     return entity;
   }
 
-  remove(id) { this.entities.delete(id); }
+  remove(id) { this._tickCache.clear(); this.entities.delete(id); }
 
   get(id) { return this.entities.get(id); }
 
@@ -52,14 +57,26 @@ export class World {
   }
 
   queryTeam(faction) {
-    return this.query(e => e.get('team')?.faction === faction && !!e.get('unit'));
+    const k = 'qt:' + faction;
+    let v = this._tickCache.get(k);
+    if (!v) {
+      v = this.query(e => e.get('team')?.faction === faction && !!e.get('unit'));
+      this._tickCache.set(k, v);
+    }
+    return v;
   }
 
   querySquad(squadId, faction = null) {
-    return this.query(e => {
-      const t = e.get('team');
-      return t && t.squadId === squadId && (!faction || t.faction === faction);
-    });
+    const k = 'qs:' + squadId + ':' + (faction || '');
+    let v = this._tickCache.get(k);
+    if (!v) {
+      v = this.query(e => {
+        const t = e.get('team');
+        return t && t.squadId === squadId && (!faction || t.faction === faction);
+      });
+      this._tickCache.set(k, v);
+    }
+    return v;
   }
 
   alivePlayers() { return this.queryTeam('player'); }
@@ -130,33 +147,52 @@ export class World {
   }
 
   squadMembers(squadId) {
-    return this.querySquad(squadId, 'player').filter(e => !e.get('health')?.downed);
+    const k = 'sm:' + squadId;
+    let v = this._tickCache.get(k);
+    if (!v) {
+      v = this.querySquad(squadId, 'player').filter(e => !e.get('health')?.downed);
+      this._tickCache.set(k, v);
+    }
+    return v;
   }
 
   squadCaptain(squadId) {
     const members = this.squadMembers(squadId);
     if (!members.length) return null;
+    const ck = 'sc:' + squadId;
+    if (this._tickCache.has(ck)) return this._tickCache.get(ck);
     let captain = this.get(this.squadCaptains.get(squadId));
     if (!captain || !captain.alive || captain.get('health')?.downed || captain.get('team')?.squadId !== squadId) {
       captain = members[0];
       this.squadCaptains.set(squadId, captain.id);
     }
+    this._tickCache.set(ck, captain);
     return captain;
   }
 
   squadReceiver(squadId) {
+    const k = 'sr:' + squadId;
+    if (this._tickCache.has(k)) return this._tickCache.get(k);
     const members = this.squadMembers(squadId);
-    if (!members.length) return null;
-    const localRadio = members.find(e =>
-      e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver && !e.get('health')?.downed);
-    if (localRadio) return { entity: localRadio, relay: false, degraded: false };
-    // 没有 IRI-4 时仍可指挥，但只能走低速备用链路；附近 IRI-4 可作中继。
-    const relay = this.nearbyReceiver(members, 'radio');
-    if (relay) return { entity: relay, relay: true, degraded: false };
-    const captain = this.squadCaptain(squadId);
-    return captain && !captain.get('health')?.downed
-      ? { entity: captain, relay: false, captain: true, degraded: true }
-      : null;
+    let out = null;
+    if (members.length) {
+      const localRadio = members.find(e =>
+        e.get('unit')?.def?.role === 'radio' && e.get('unit')?.def?.comms?.receiver && !e.get('health')?.downed);
+      if (localRadio) out = { entity: localRadio, relay: false, degraded: false };
+      else {
+        // 没有 IRI-4 时仍可指挥，但只能走低速备用链路；附近 IRI-4 可作中继。
+        const relay = this.nearbyReceiver(members, 'radio');
+        if (relay) out = { entity: relay, relay: true, degraded: false };
+        else {
+          const captain = this.squadCaptain(squadId);
+          out = captain && !captain.get('health')?.downed
+            ? { entity: captain, relay: false, captain: true, degraded: true }
+            : null;
+        }
+      }
+    }
+    this._tickCache.set(k, out);
+    return out;
   }
 
   nearbyReceiver(members, role = null) {
@@ -198,6 +234,10 @@ export class World {
   }
 
   squadCommander(squadId) {
-    return this.querySquad(squadId, 'player').find(e => e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed) || null;
+    const k = 'scm:' + squadId;
+    if (this._tickCache.has(k)) return this._tickCache.get(k);
+    const cmdr = this.querySquad(squadId, 'player').find(e => e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed) || null;
+    this._tickCache.set(k, cmdr);
+    return cmdr;
   }
 }
