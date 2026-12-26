@@ -13,7 +13,7 @@ let KEYBIND_DEFS = [], keybindsFor = () => ({}), keyLabel = (k) => String(k || '
 
 const DATA_MODULE_LABELS = {
   'core.json': '核心规则', 'combat.json': '战斗与装备', 'units.json': '单位与台词',
-  'campaign.json': '战役与经济', 'world.json': '世界方块'
+  'campaign.json': '战役与经济', 'about.json': '关于与作者', 'world.json': '世界方块'
 };
 const BOOT_EXTRA_STEPS = 4;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

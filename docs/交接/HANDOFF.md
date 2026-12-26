@@ -114,3 +114,5 @@
 - 主菜单加入动态网格/光晕/雷达/扫描光带/粒子背景、流光标题、面板与按钮入场及悬停动效。`index.html` 升至 `?v=72`。
 ## v73 更新（关于页人员列表）
 - 关于页人员由独立卡片改为「头衔：名称列表」分组紧凑行，同头衔合并去重，特别感谢改为单行列表；去掉左侧重复名单。`index.html` 升至 `?v=73`。
+## v74 更新（about.json 独立）
+- 关于页数据从 `campaign.json` 拆到 `data/about.json`（`credits:[{role,names,desc?}]` 直接对应「头衔：名称列表」）；`manifest.json` 增加 about 模块，`campaign.json` 仅保留 economy/missions；UI 兼容旧 authors/contributors。`index.html` 升至 `?v=74`。

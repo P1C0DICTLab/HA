@@ -37,10 +37,16 @@
                         "label":  "战役与经济",
                         "keys":  [
                                      "economy",
-                                     "missions",
-                                     "about"
+                                     "missions"
                                  ],
                         "file":  "campaign.json"
+                    },
+                    {
+                        "label":  "关于与作者",
+                        "keys":  [
+                                     "about"
+                                 ],
+                        "file":  "about.json"
                     },
                     {
                         "label":  "世界方块",

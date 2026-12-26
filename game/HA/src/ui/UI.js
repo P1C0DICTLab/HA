@@ -2214,6 +2214,7 @@ showDropSelect(map, onConfirm, onPick) {
     const contributors = Array.isArray(a.contributors) ? a.contributors : [];
     const thanks = Array.isArray(a.specialThanks) ? a.specialThanks : [];
     // 按“头衔”分组，渲染为「头衔：名称、名称、…」的紧凑列表，人数很多时也不会撑爆页面。
+    // 优先读取 about.json 的 credits:[{ role, names:[...], desc? }]；同时兼容旧的 authors/contributors 结构。
     const groups = new Map();
     const addPerson = (p, fallbackRole) => {
       if (!p) return;
@@ -2222,16 +2223,34 @@ showDropSelect(map, onConfirm, onPick) {
       if (!name) return;
       const rawRole = typeof p === 'string' ? fallbackRole : (p.role || p.title || fallbackRole);
       const role = String(rawRole || '参与者').trim().replace(/[:：]+$/, '') || '参与者';
-      if (!groups.has(role)) groups.set(role, []);
-      const list = groups.get(role);
-      if (!list.includes(name)) list.push(name);
+      if (!groups.has(role)) groups.set(role, { names: [], desc: '' });
+      const g = groups.get(role);
+      if (!g.names.includes(name)) g.names.push(name);
+      if (!g.desc && typeof p === 'object' && p.desc) g.desc = String(p.desc);
     };
-    authors.forEach(p => addPerson(p, '作者'));
-    contributors.forEach(p => addPerson(p, '参与者'));
-    const creditLine = (role, names) => `<div class="about-credit-line"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names">${names.map(esc).join('、')}</span></div>`;
+    const creditGroups = Array.isArray(a.credits) ? a.credits : (Array.isArray(a.creditGroups) ? a.creditGroups : null);
+    if (creditGroups) {
+      for (const g of creditGroups) {
+        if (!g) continue;
+        const role = String(g.role || g.title || '参与者').trim().replace(/[:：]+$/, '') || '参与者';
+        const names = Array.isArray(g.names) ? g.names : (typeof g.name === 'string' ? [g.name] : []);
+        if (!groups.has(role)) groups.set(role, { names: [], desc: '' });
+        const bucket = groups.get(role);
+        for (const raw of names) {
+          const name = String(raw || '').trim();
+          if (name && !bucket.names.includes(name)) bucket.names.push(name);
+        }
+        if (!bucket.desc && g.desc) bucket.desc = String(g.desc);
+      }
+    } else {
+      authors.forEach(p => addPerson(p, '作者'));
+      contributors.forEach(p => addPerson(p, '参与者'));
+    }
+    const creditLine = (role, names, desc = '') => `<div class="about-credit-line"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names"${desc ? ` title="${esc(desc)}"` : ''}>${names.map(esc).join('、')}</span></div>`;
+    const thanksNames = thanks.map(x => typeof x === 'string' ? x : (x?.name || x?.title || '')).filter(Boolean);
     const creditLines = [
-      ...[...groups.entries()].map(([role, names]) => creditLine(role, names)),
-      ...(thanks.length ? [creditLine('特别感谢', thanks.map(x => typeof x === 'string' ? x : (x?.name || x?.title || '')))] : [])
+      ...[...groups.entries()].filter(([, g]) => g.names.length).map(([role, g]) => creditLine(role, g.names, g.desc)),
+      ...(thanksNames.length ? [creditLine('特别感谢', thanksNames)] : [])
     ].join('');
     const peoplePanel = `
       <div class="panel">
