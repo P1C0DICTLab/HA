@@ -250,3 +250,9 @@ game/HA/
 - 兵营/部署/HUD 名牌随心情抖动、随低生命变暗；教程页新增角色台词/血量心情/武器音效/爆炸预览等交互实验页。
 ## v67 更新
 - 教程「基础与指挥」页改为左侧操作列表（7 个具体操作）点击切换右侧对应详情，支持当前项高亮与图片放大。
+## v68 更新（初始加载流程重构：自包含首屏 + 全动态模块）
+- `index.html` 重写为**自包含启动壳**：加载界面样式、DOM、启动逻辑全部内联；首屏不再外链 CSS、不静态加载 `main.js`、不请求 Tally 脚本（改为启动完成后延迟注入）；仅保留内联压缩 importmap（`?v=68`）。
+- 新加载界面：深色战术终端风格，环形/条形进度、当前阶段与提示、四格统计（已接收字节 / 实时速度 / 用时 / 预计剩余）、启动日志终端、错误详情与重试按钮；首帧立即绘制，后续动态导入全部在首帧之后进行。
+- `App.js` 去掉全部静态 import，改为分阶段动态导入：`boot` 只先加载数据 + 轻量核心运行库（math / Keybinds / Campaign / legacy / AudioManager）与界面模块（UI / SaveZip），主菜单阶段不再加载 Three.js / WorldView / Hud / GameSession / 模拟系统。
+- 进入任务时 `startMission` 改为 async，通过 `_ensureMissionModules` 按需加载渲染与模拟模块，复用全屏加载壳显示「正在进入战场」进度；`UI.startFromDeployment` 改为 async/await 并在失败时正确回滚部署；所有内部模块经 importmap 带 `?v=68` 版本参数。
+- 启动壳 API（`window.__HA_LOADER__`）支持 `setProgress / addBytes / setTotalBytes / log / fail / finish / beginTask / endTask`，加载/任务遮罩计时器互相清理，避免隐藏竞态。

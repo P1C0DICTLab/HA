@@ -1,24 +1,15 @@
-import { Campaign } from '../campaign/Campaign.js';
-import { legacySave } from '../campaign/legacy/index.js';
-import { GameSession } from '../campaign/GameSession.js';
-import { WorldView } from '../render/WorldView.js';
-import { UI } from '../ui/UI.js';
-import { Hud } from '../ui/Hud.js';
-import { GameLoop } from './GameLoop.js';
-import {
-  issueMove, issueAttack, cancelSquadQueue
-} from '../sim/command/SquadCommand.js';
-import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
-import { startTreatment } from '../sim/systems/MedicalSystem.js';
-import { throwExplosive } from '../sim/systems/ProjectileSystem.js';
-import { spawnClone, spawnEnemy, spawnZone } from '../sim/EntityFactory.js';
-import { finishMission, callReturnPod, extractionPromptSite } from '../sim/systems/MissionSystem.js';
-import { confirmDrop, finishDrop, dropConfig, resolveDropPoint } from '../sim/systems/DropSystem.js';
-import { activeWeapon } from '../sim/components/index.js';
-import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
-import { clamp, normAngle, yawTo } from '../core/math.js';
-import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
-import { AudioManager, SfxRouter } from '../audio/AudioManager.js';
+// 所有运行期模块均按需动态导入：主程序本身不静态拉取渲染/模拟/Three.js，保证初始壳秒开。
+let Campaign = null, legacySave = null, GameSession = null, WorldView = null, UI = null, Hud = null, GameLoop = null;
+let AudioManager = null, SfxRouter = null;
+let issueMove = null, issueAttack = null, cancelSquadQueue = null;
+let startReload = null, switchWeapon = null, startTreatment = null, throwExplosive = null;
+let spawnClone = null, spawnEnemy = null, spawnZone = null;
+let finishMission = null, callReturnPod = null, extractionPromptSite = null;
+let confirmDrop = null, finishDrop = null, dropConfig = null, resolveDropPoint = null;
+let activeWeapon = null, canSeeEntity = null;
+let clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+let normAngle = (a) => a, yawTo = () => 0;
+let KEYBIND_DEFS = [], keybindsFor = () => ({}), keyLabel = (k) => String(k || ''), normalizeKey = (k) => k;
 
 const DATA_MODULE_LABELS = {
   'core.json': '核心规则', 'combat.json': '战斗与装备', 'units.json': '单位与台词',
@@ -72,6 +63,9 @@ export class App {
     this.keyCapture = null;
     this.missionCampaign = null;
     this.sfxRouter = null;
+    this._missionModulesReady = false;
+    this._missionModulesPromise = null;
+    this._taskOverlayActive = false;
   }
 
   /** 当前界面/任务实际操作的战役：任务期间使用任务战役，沙盒部署期间使用沙盒战役。 */
@@ -79,89 +73,181 @@ export class App {
     return this.missionCampaign || this.ui?.campaign || this.campaign;
   }
 
+_loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; }
+
   async boot() {
     this._loadStart = performance.now();
-    this._loadStats = {
-      loadedBytes: 0, knownTotalBytes: 0, avgModuleBytes: 0,
-      modulesDone: 0, modulesTotal: 0, moduleState: {},
-      speed: 0, lastLoaded: 0, lastAt: this._loadStart, log: [], startedAt: this._loadStart
-    };
-    this._loadTotalSteps = 6;
-    this.setLoading(0, this._loadTotalSteps, '正在启动战术终端', '正在读取数据清单 data/manifest.json…');
-    if (this._loadTimer) clearInterval(this._loadTimer);
-    this._loadTimer = setInterval(() => this._renderLoadingStats(), 120);
+    const loader = this._loader();
+    this._loadStats = { loadedBytes: 0, moduleState: {}, modulesDone: 0, modulesTotal: 0 };
+    this.setLoading(0.16, 1, '正在读取战术数据', '读取 data/manifest.json 并校验主题模块…');
     try {
       this.data = await this.loadData();
     } catch (e) {
       this.fatal(e);
       return;
     }
-    const totalSteps = this._loadTotalSteps;
-    this.setLoading(totalSteps - 3, totalSteps, '正在建立战役档案', '读取兵营、仓库与行动记录…');
+
+    // 阶段一：核心运行库（战役 / 按键 / 音频），不包含任何渲染或 Three.js。
+    this.setLoading(0.44, 1, '正在动态加载核心运行库', 'Campaign · Keybinds · AudioManager');
+    loader?.log('→ 动态导入核心运行库（Campaign / Keybinds / Audio）');
+    try {
+      const [mathMod, kbMod, campaignMod, legacyMod, audioMod] = await Promise.all([
+        import('../core/math.js'),
+        import('./Keybinds.js'),
+        import('../campaign/Campaign.js'),
+        import('../campaign/legacy/index.js'),
+        import('../audio/AudioManager.js')
+      ]);
+      clamp = mathMod.clamp; normAngle = mathMod.normAngle; yawTo = mathMod.yawTo;
+      KEYBIND_DEFS = kbMod.KEYBIND_DEFS; keybindsFor = kbMod.keybindsFor;
+      keyLabel = kbMod.keyLabel; normalizeKey = kbMod.normalizeKey;
+      Campaign = campaignMod.Campaign; legacySave = legacyMod.legacySave;
+      AudioManager = audioMod.AudioManager; SfxRouter = audioMod.SfxRouter;
+      loader?.log('✓ 核心运行库已就绪', 'ok');
+    } catch (e) {
+      this.fatal(e);
+      return;
+    }
+    this.setLoading(0.52, 1, '正在建立战役档案', '读取兵营、仓库与行动记录…');
     this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null, { legacy: legacySave });
     this.keybinds = keybindsFor(this.campaign.state.settings);
-    this.setLoading(totalSteps - 2, totalSteps, '正在准备音频', '读取音频清单与占位媒体…');
+
+    this.setLoading(0.60, 1, '正在动态加载界面模块', 'UI · 配装 · 存档压缩 · 预览地图');
+    loader?.log('→ 动态导入界面模块（UI / Inventory / Map 预览）');
+    try {
+      const [uiMod, saveZipMod] = await Promise.all([
+        import('../ui/UI.js'),
+        import('../campaign/SaveZip.js')
+      ]);
+      UI = uiMod.UI;
+      if (saveZipMod) loader?.log('✓ 存档压缩模块已就绪', 'ok');
+      loader?.log('✓ 界面模块已就绪', 'ok');
+    } catch (e) {
+      this.fatal(e);
+      return;
+    }
+
+    this.setLoading(0.78, 1, '正在准备音频', '读取音频清单与占位媒体…');
     this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
-    this.setLoading(totalSteps - 1, totalSteps, '正在构建战术界面', '生成主菜单与操作终端…');
+
+    this.setLoading(0.90, 1, '正在构建战术界面', '生成主菜单与操作终端…');
     this.ui = new UI(this);
     this.campaign.onSaveError = (e) => this.ui?.toast?.(`存档写入失败：${e?.message || e}`, 'bad');
     this.ui.showMainMenu();
     if (this.campaign.loadWarning) setTimeout(() => this.ui?.toast?.(this.campaign.loadWarning, 'warn'), 500);
     this.bindGlobal();
+    this.setLoading(0.98, 1, '正在完成初始化', '绑定输入与调试面板…');
     this.finishLoading();
     setInterval(() => this.updateDebug(), 500);
   }
 
-  _pushLoadLog(text, cls = '') {
-    const st = this._loadStats;
-    if (!st) return;
-    st.log.push({ text, cls });
-    if (st.log.length > 8) st.log.shift();
-    this._renderLoadingStats();
+  /**
+   * 战场重型模块按需加载：Three.js / WorldView / Hud / GameSession / 模拟系统。
+   * 只在真正开始任务时调用，因此主菜单与教程阶段不会下载渲染与模拟大模块。
+   */
+  async _ensureMissionModules(onProgress = null) {
+    if (this._missionModulesReady) { onProgress?.(1, '战场模块就绪', ''); return; }
+    if (this._missionModulesPromise) return this._missionModulesPromise;
+    const loader = this._loader();
+    const report = (frac, label, hint) => {
+      onProgress?.(frac, label, hint);
+      if (loader?.state?.task) loader.setProgress(frac, label, hint);
+    };
+    const step = async (frac, label, hint, fn) => {
+      report(frac, label, hint);
+      if (loader?.state?.task) loader.log('→ ' + label);
+      try {
+        const out = await fn();
+        if (loader?.state?.task) loader.log('✓ ' + label + ' 已就绪', 'ok');
+        return out;
+      } catch (e) {
+        if (loader?.state?.task) loader.log('✗ ' + label + ' 失败：' + (e?.message || e), 'err');
+        throw e;
+      }
+    };
+    this._missionModulesPromise = (async () => {
+      report(0.04, '正在加载渲染与 HUD 模块', 'WorldView · Three.js · Hud');
+      await step(0.12, '渲染引擎与战场视图', '按需加载 Three.js / WorldView / Hud', async () => {
+        const [worldMod, hudMod] = await Promise.all([
+          import('../render/WorldView.js'),
+          import('../ui/Hud.js')
+        ]);
+        WorldView = worldMod.WorldView;
+        Hud = hudMod.Hud;
+      });
+      await step(0.52, '战场模拟核心', 'GameSession · GameLoop', async () => {
+        const [sessionMod, loopMod] = await Promise.all([
+          import('../campaign/GameSession.js'),
+          import('./GameLoop.js')
+        ]);
+        GameSession = sessionMod.GameSession;
+        GameLoop = loopMod.GameLoop;
+      });
+      await step(0.78, '指令与战斗系统', '指令 / 战斗 / 医疗 / 投放 / 感知', async () => {
+        const [squadCmd, combatSys, medSys, projSys, entFactory, missionSys, dropSys, comps, perception, perkSys] = await Promise.all([
+          import('../sim/command/SquadCommand.js'),
+          import('../sim/systems/CombatSystem.js'),
+          import('../sim/systems/MedicalSystem.js'),
+          import('../sim/systems/ProjectileSystem.js'),
+          import('../sim/EntityFactory.js'),
+          import('../sim/systems/MissionSystem.js'),
+          import('../sim/systems/DropSystem.js'),
+          import('../sim/components/index.js'),
+          import('../sim/systems/PerceptionSystem.js'),
+          import('../sim/systems/PerkSystem.js')
+        ]);
+        issueMove = squadCmd.issueMove; issueAttack = squadCmd.issueAttack; cancelSquadQueue = squadCmd.cancelSquadQueue;
+        startReload = combatSys.startReload; switchWeapon = combatSys.switchWeapon;
+        startTreatment = medSys.startTreatment;
+        throwExplosive = projSys.throwExplosive;
+        spawnClone = entFactory.spawnClone; spawnEnemy = entFactory.spawnEnemy; spawnZone = entFactory.spawnZone;
+        finishMission = missionSys.finishMission; callReturnPod = missionSys.callReturnPod; extractionPromptSite = missionSys.extractionPromptSite;
+        confirmDrop = dropSys.confirmDrop; finishDrop = dropSys.finishDrop; dropConfig = dropSys.dropConfig; resolveDropPoint = dropSys.resolveDropPoint;
+        activeWeapon = comps.activeWeapon;
+        canSeeEntity = perception.canSeeEntity;
+        void perkSys;
+      });
+      this._missionModulesReady = true;
+      report(1, '战场模块加载完成', '');
+    })();
+    try {
+      await this._missionModulesPromise;
+    } catch (e) {
+      this._missionModulesPromise = null;
+      throw e;
+    }
   }
 
-  _renderLoadingStats() {
+  _pushLoadLog(text, cls = '') {
+    const loader = this._loader();
+    if (loader?.log) { loader.log(text, cls); return; }
     const st = this._loadStats;
     if (!st) return;
-    const now = performance.now();
-    const elapsed = Math.max(0.001, (now - st.startedAt) / 1000);
-    const speed = st.loadedBytes / elapsed;
-    st.speed = speed;
-    const known = st.knownTotalBytes;
-    const remainingModules = Math.max(0, st.modulesTotal - st.modulesDone);
-    const estTotal = known + (remainingModules * (st.avgModuleBytes || 0));
-    const eta = speed > 16 ? Math.max(0, (Math.max(estTotal, st.loadedBytes) - st.loadedBytes) / speed) : null;
-    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-    set('loading-bytes', `${fmtBytes(st.loadedBytes)}${known ? ' / ' + fmtBytes(estTotal) : ''}`);
-    set('loading-speed', speed > 16 ? `${fmtBytes(speed)}/s` : '计算中…');
-    set('loading-elapsed', fmtSec(elapsed));
-    set('loading-eta', eta == null ? '估算中…' : fmtSec(eta));
-    const logEl = document.getElementById('loading-log');
+    st.log = st.log || [];
+    st.log.push({ text, cls });
+    if (st.log.length > 8) st.log.shift();
+    const logEl = document.getElementById('loading-log') || document.getElementById('hb-log');
     if (logEl) logEl.innerHTML = st.log.map(item => `<div class="load-log-line ${esc(item.cls)}">${esc(item.text)}</div>`).join('');
   }
 
   setLoading(step, total, label, hint) {
+    const ratio = total > 0 ? Math.max(0, Math.min(1, step / total)) : 0;
+    this._loadPct = ratio * 100;
+    const loader = this._loader();
+    if (loader?.setProgress) { loader.setProgress(ratio, label, hint); return; }
     const fill = document.getElementById('loading-fill');
     const stepEl = document.getElementById('loading-step');
-    const countEl = document.getElementById('loading-count');
     const hintEl = document.getElementById('loading-hint');
-    const pct = total > 0 ? Math.max(0, Math.min(100, step / total * 100)) : 0;
-    this._loadPct = pct;
-    if (fill) fill.style.width = `${pct}%`;
+    if (fill) fill.style.width = `${ratio * 100}%`;
     if (stepEl) stepEl.textContent = label || '正在加载';
-    if (countEl) countEl.textContent = `${Math.round(pct)}% · ${Math.min(step, total).toFixed(1)} / ${total}`;
     if (hintEl) hintEl.textContent = hint || '';
-    this._renderLoadingStats();
   }
 
   finishLoading() {
-    const totalSteps = this._loadTotalSteps || 6;
-    this.setLoading(totalSteps, totalSteps, '加载完成', `全部数据已就绪 · 用时 ${fmtSec((performance.now() - this._loadStart) / 1000)}`);
-    if (this._loadTimer) { clearInterval(this._loadTimer); this._loadTimer = null; }
-    const el = document.getElementById('loading-screen');
-    if (!el) return;
-    setTimeout(() => el.classList.add('done'), 180);
-    setTimeout(() => el.remove(), 760);
+    const loader = this._loader();
+    if (loader?.finish) { loader.finish(); return; }
+    const el = document.getElementById('loading-screen') || document.getElementById('ha-boot');
+    if (el) el.classList.add(el.id === 'ha-boot' ? 'hb-done' : 'done');
   }
 
   async _fetchWithRetry(url, label, onRetry) {
@@ -184,21 +270,23 @@ export class App {
   }
 
   async loadData() {
+    const loader = this._loader();
     const st = this._loadStats;
-    // 1) 清单
+    // 数据段占启动进度 0.16 → 0.42
+    const DATA_START = 0.16, DATA_SPAN = 0.26;
     const mRes = await this._fetchWithRetry('data/manifest.json', '数据清单');
     const manifestText = await mRes.text();
-    st.loadedBytes += manifestText.length;
-    st.knownTotalBytes += manifestText.length;
+    const manifestBytes = new TextEncoder().encode(manifestText).length;
+    st.loadedBytes += manifestBytes;
+    loader?.addBytes?.(manifestBytes);
+    loader?.setTotalBytes?.(manifestBytes);
     let manifest;
     try { manifest = JSON.parse(manifestText); } catch (e) { throw new Error('data/manifest.json 不是有效的 JSON：' + e.message); }
     const modules = Array.isArray(manifest.modules) ? manifest.modules.filter(m => m && m.file && Array.isArray(m.keys)) : [];
     if (!modules.length) throw new Error('data/manifest.json 未声明任何数据模块');
-    const totalSteps = modules.length + BOOT_EXTRA_STEPS;
-    this._loadTotalSteps = totalSteps;
     st.modulesTotal = modules.length;
     for (const m of modules) st.moduleState[m.file] = { loaded: 0, total: 0, done: false };
-    this._pushLoadLog(`✓ data/manifest.json · 已声明 ${modules.length} 个主题模块`);
+    this._pushLoadLog(`✓ data/manifest.json · 已声明 ${modules.length} 个主题模块`, 'ok');
 
     const data = {};
     let completed = 0;
@@ -210,10 +298,10 @@ export class App {
         return s.loaded > 0 ? 0.45 : 0;
       });
       const frac = parts.reduce((a, b) => a + b, 0) / modules.length;
-      const step = 1 + frac * modules.length;
+      const ratio = DATA_START + DATA_SPAN * frac;
       const label = activeFile ? `正在加载 ${activeLabel || DATA_MODULE_LABELS[activeFile] || activeFile}` : '正在校验数据模块';
       const hint = `模块 ${completed}/${modules.length} · ${activeFile ? `当前 data/${activeFile}` : '汇总数据'} · 已接收 ${fmtBytes(st.loadedBytes)}`;
-      this.setLoading(step, totalSteps, label, hint);
+      this.setLoading(ratio, 1, label, hint);
     };
 
     await Promise.all(modules.map(async (mod) => {
@@ -223,7 +311,7 @@ export class App {
       const total = Number(res.headers.get('content-length')) || 0;
       const ms = st.moduleState[mod.file];
       ms.total = total;
-      if (total > 0) st.knownTotalBytes += total;
+      if (total > 0) loader?.setTotalBytes?.(total);
       let text = '';
       if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
@@ -232,10 +320,10 @@ export class App {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const prev = ms.loaded;
-          ms.loaded += value.byteLength || 0;
-          st.loadedBytes += (value.byteLength || 0) - (prev > 0 ? 0 : 0);
-          // 若没有 content-length，用已读字节估算当前模块进度
+          const len = value.byteLength || 0;
+          ms.loaded += len;
+          st.loadedBytes += len;
+          loader?.addBytes?.(len);
           if (!ms.total) ms.total = Math.max(ms.loaded * 1.15, ms.loaded + 1);
           chunks.push(value);
           updateProgress(mod.file, label);
@@ -245,17 +333,16 @@ export class App {
         let off = 0;
         for (const c of chunks) { merged.set(c, off); off += c.length; }
         text = dec.decode(merged);
-        // 文本解码字节数与流式统计可能略有偏差，这里用实际文本字节校正
         const actual = new TextEncoder().encode(text).length;
         const delta = actual - ms.loaded;
-        ms.loaded = actual;
-        st.loadedBytes += delta;
+        if (delta > 0) { ms.loaded = actual; st.loadedBytes += delta; loader?.addBytes?.(delta); }
       } else {
         text = await res.text();
         const bytes = new TextEncoder().encode(text).length;
         ms.loaded = bytes;
         st.loadedBytes += bytes;
-        if (!ms.total) { ms.total = bytes; st.knownTotalBytes += bytes; }
+        loader?.addBytes?.(bytes);
+        if (!ms.total) { ms.total = bytes; loader?.setTotalBytes?.(bytes); }
       }
       let parsed;
       try { parsed = JSON.parse(text); } catch (e) { throw new Error(`data/${mod.file} 解析失败：${e.message}`); }
@@ -266,42 +353,29 @@ export class App {
       ms.done = true;
       completed++;
       st.modulesDone = completed;
-      st.avgModuleBytes = st.knownTotalBytes / Math.max(1, modules.filter(m => st.moduleState[m.file].done).length);
-      this._pushLoadLog(`✓ data/${mod.file} · ${label} · ${fmtBytes(ms.loaded)} · ${mod.keys.length} 个数据域`);
+      this._pushLoadLog(`✓ data/${mod.file} · ${label} · ${fmtBytes(ms.loaded)} · ${mod.keys.length} 个数据域`, 'ok');
       updateProgress(mod.file, label);
     }));
-    // 按 manifest 顺序记录，加载完成后收束进度
-    this.setLoading(totalSteps - BOOT_EXTRA_STEPS, totalSteps, '数据模块加载完成', `${modules.length} 个主题模块已校验 · 共 ${fmtBytes(st.loadedBytes)}`);
+    this.setLoading(DATA_START + DATA_SPAN, 1, '数据模块加载完成', `${modules.length} 个主题模块已校验 · 共 ${fmtBytes(st.loadedBytes)}`);
     return data;
   }
 
   fatal(err) {
     console.error(err);
-    if (this._loadTimer) { clearInterval(this._loadTimer); this._loadTimer = null; }
+    const loader = this._loader();
+    if (loader?.fail) { loader.fail(err); return; }
     const msg = String(err?.stack || err);
-    const screen = document.getElementById('loading-screen');
+    const screen = document.getElementById('loading-screen') || document.getElementById('ha-boot');
     if (screen) {
-      screen.classList.remove('done');
-      const inner = screen.querySelector('.loading-inner');
-      if (inner) {
-        inner.innerHTML = `
-          <div class="loading-kicker">LOAD FAILED</div>
-          <div class="loading-title red">启动失败</div>
-          <div class="loading-hint" style="color:var(--red);white-space:pre-wrap;line-height:1.7;margin:16px 0">${esc(msg)}</div>
-          <div class="row" style="justify-content:center;gap:10px;margin-top:18px">
-            <button class="primary" id="loading-retry">重试加载</button>
-            <button id="loading-reload">重新载入页面</button>
-          </div>`;
-        inner.querySelector('#loading-retry').onclick = () => location.reload();
-        inner.querySelector('#loading-reload').onclick = () => location.reload();
-        return;
-      }
+      screen.classList.remove('done', 'hb-done');
+      screen.innerHTML = `<div style="padding:28px;color:#ffb3b3;font-family:monospace;white-space:pre-wrap">启动失败\n${esc(msg)}</div>`;
+      return;
     }
     document.body.innerHTML = `<div class="screen"><div class="screen-inner"><div class="panel"><h1 class="red">启动失败</h1><pre class="small" style="white-space:pre-wrap;line-height:1.6">${esc(msg)}</pre><div class="row" style="margin-top:16px"><button class="primary" onclick="location.reload()">重试加载</button></div></div></div></div>`;
   }
 
   // ---------------------------------------------------------------- mission
-  startMission(mission, deployment) {
+  async startMission(mission, deployment) {
     const campaign = deployment?.campaign || this.ui?.campaign || this.campaign;
     const sandbox = !!mission?.sandbox || !!campaign?.sandbox;
     const econ = this.data.economy;
@@ -315,6 +389,28 @@ export class App {
       }
       tx = r.tx;
       quote = r.quote;
+    }
+    // 进入战场：按需动态加载渲染/模拟重型模块，期间复用全屏加载壳展示进度。
+    const loader = this._loader();
+    if (loader?.beginTask) {
+      loader.beginTask('正在进入战场', '按需加载渲染与模拟资源…');
+      this._taskOverlayActive = true;
+    }
+    try {
+      await this._ensureMissionModules((frac, label, hint) => {
+        if (loader?.state?.task) loader.setProgress(frac, label, hint);
+      });
+    } catch (e) {
+      console.error(e);
+      this._taskOverlayActive = false;
+      try { loader?.endTask?.(); } catch {}
+      try { campaign.rollbackDeployment?.(tx); } catch {}
+      this.ui.toast(`战场模块加载失败：${e?.message || e}`, 'bad');
+      try {
+        if (this.ui?.deployment) this.ui.renderDeployment();
+        else this.ui?.showMainMenu?.();
+      } catch {}
+      return false;
     }
     this.cleanupMission();
     this.ui.clear();
@@ -381,6 +477,10 @@ export class App {
     this.updateHint();
     this.hud?.refreshModes?.();
     this.hud?.refreshSpeed?.();
+    if (this._taskOverlayActive) {
+      this._taskOverlayActive = false;
+      try { loader?.endTask?.(); } catch {}
+    }
     return true;
   }
 

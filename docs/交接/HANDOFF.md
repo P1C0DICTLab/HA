@@ -99,3 +99,7 @@
 - 根因：`SquadCommand.applySquadOrder` 在通讯延迟期间只把命令写入 `world.squadOrders`（带 `arriveAt`），成员 `ai.order` 仍为空；`MemberAI` 把未到达命令视为无命令，进入空闲分支执行 `tryAutoLoot`，每个成员按各自最近物资点规划路径（F1 路径线出现 3 人/3 人分头去不同物资点）；延迟结束命令到达后统一改为目标点，看起来像“卡一下后瞬间恢复正常”。
 - 修复：`MemberAI` 以小队最新命令为准识别 `pendingOrder`，命令在途期间成员原地待命（停止空闲移动），禁止自动拾取/归队/回驻点；命令到达后按正常逻辑执行。
 - index.html 资源版本 ?v=62。
+## v68 更新（初始加载流程重构：自包含首屏 + 全动态模块）
+- `index.html` 改为自包含启动壳（内联 CSS/JS/DOM + 压缩 importmap `?v=68`，无外链样式/静态模块/Tally 首屏请求）；新加载界面含环形/条形进度、阶段/提示、字节/速度/用时/ETA、日志终端、错误重试。
+- `App.js` 去除静态 import，改为分阶段动态导入：boot 仅加载数据 + 轻量核心/UI；主菜单不加载 THREE/WorldView/Hud/GameSession；首次进入任务 `_ensureMissionModules` 动态加载重型模块并复用加载壳显示进入战场遮罩。
+- `startMission` async 化，`UI.startFromDeployment` async/await 化并处理失败回滚与防重复点击；`index.html` 版本 `?v=68`。

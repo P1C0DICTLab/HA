@@ -1466,7 +1466,8 @@ showDropSelect(map, onConfirm, onPick) {
     });
   }
 
-  startFromDeployment(opts = {}) {
+  async startFromDeployment(opts = {}) {
+    if (this._startingMission) return;
     const dep = this.deployment;
     if (!dep) return;
     const total = dep.squads.reduce((s, q) => s + q.units.length, 0);
@@ -1493,15 +1494,25 @@ showDropSelect(map, onConfirm, onPick) {
       return;
     }
     this.clear();
-    const ok = this.app.startMission(mission, {
-      insertionIndex: dep.insertionIndex,
-      extractionIndex: dep.extractionIndex,
-      squads,
-      campaign,
-      tx: r.tx,
-      quote: r.quote,
-      buyShortages: !!opts.buyShortages
-    });
+    this._startingMission = true;
+    let ok = false;
+    try {
+      ok = await this.app.startMission(mission, {
+        insertionIndex: dep.insertionIndex,
+        extractionIndex: dep.extractionIndex,
+        squads,
+        campaign,
+        tx: r.tx,
+        quote: r.quote,
+        buyShortages: !!opts.buyShortages
+      });
+    } catch (e) {
+      console.error(e);
+      ok = false;
+      this.toast(`任务启动失败：${e?.message || e}`, 'bad');
+    } finally {
+      this._startingMission = false;
+    }
     if (ok === false) {
       campaign.rollbackDeployment?.(r.tx);
       this.showDeployment(mission);
