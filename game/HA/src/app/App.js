@@ -359,9 +359,17 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
       }
       let parsed;
       try { parsed = JSON.parse(text); } catch (e) { throw new Error(`data/${mod.file} 解析失败：${e.message}`); }
-      for (const key of mod.keys) {
-        if (parsed[key] === undefined) throw new Error(`data/${mod.file} 缺少字段 "${key}"`);
-        data[key] = parsed[key];
+      if (mod.root === true) {
+        // 整份 JSON 就是一个数据域（例如 about.json 直接以关于页对象为根），不再要求外层再包一层 key。
+        const key = mod.keys[0];
+        if (!key) throw new Error(`data/${mod.file} 声明了 root 但未提供目标字段名`);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`data/${mod.file} 顶层必须是 JSON 对象`);
+        data[key] = parsed;
+      } else {
+        for (const key of mod.keys) {
+          if (parsed[key] === undefined) throw new Error(`data/${mod.file} 缺少字段 "${key}"`);
+          data[key] = parsed[key];
+        }
       }
       ms.done = true;
       completed++;

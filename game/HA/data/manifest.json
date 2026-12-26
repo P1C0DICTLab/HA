@@ -46,7 +46,8 @@
                         "keys":  [
                                      "about"
                                  ],
-                        "file":  "about.json"
+                        "file":  "about.json",
+                        "root":  true
                     },
                     {
                         "label":  "世界方块",

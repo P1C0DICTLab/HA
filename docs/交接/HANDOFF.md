@@ -116,3 +116,5 @@
 - 关于页人员由独立卡片改为「头衔：名称列表」分组紧凑行，同头衔合并去重，特别感谢改为单行列表；去掉左侧重复名单。`index.html` 升至 `?v=73`。
 ## v74 更新（about.json 独立）
 - 关于页数据从 `campaign.json` 拆到 `data/about.json`（`credits:[{role,names,desc?}]` 直接对应「头衔：名称列表」）；`manifest.json` 增加 about 模块，`campaign.json` 仅保留 economy/missions；UI 兼容旧 authors/contributors。`index.html` 升至 `?v=74`。
+## v75 修复（about.json root 加载）
+- `manifest.json` 的 about 模块增加 `"root": true`，`App.loadData` 对 root 模块直接将整份 JSON 挂到 `data.about`，修复“缺少字段 about”。`index.html` 升至 `?v=75`。
