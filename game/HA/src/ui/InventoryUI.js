@@ -2,11 +2,12 @@ import { WAREHOUSE_COLS, BACKPACK_COLS } from '../campaign/Campaign.js';
 import { iconFor } from './ItemIcons.js';
 
 const KINDS = ['currency', 'weapons', 'armor', 'ammo', 'items'];
-// 货币是仓库里的计量资源，只可查看/在商店消耗，不能拖进背包或装备槽。
-const MOVABLE_KINDS = ['weapons', 'armor', 'ammo', 'items'];
+// 所有容器内容均可自由拿起与摆放（含货币）；货币仍只能留在共享仓库，不能放进角色背包。
+const MOVABLE_KINDS = KINDS.slice();
 const SOURCES = ['warehouse', 'backpack', 'slot'];
 const SLOT_LABELS = { primary: '主武器', sidearm: '副武器', armor: '护甲' };
 const SLOT_KIND = { primary: 'weapons', sidearm: 'weapons', armor: 'armor' };
+const STACK_KINDS_INV = ['ammo', 'items'];
 
 export const WAREHOUSE_TABS = [
   { id: 'all', label: '全部' },
@@ -197,19 +198,20 @@ export function applyPlan(campaign, plan) {
 export function overlayHandSlots(slots, hand, source, cloneId = '') {
   if (!hand || hand.source !== source || !Array.isArray(slots)) return slots;
   if (source !== 'warehouse' && (hand.cloneId || '') !== (cloneId || '')) return slots;
-  let left = Math.max(1, Math.floor(hand.count || 1));
-  let changed = false;
-  const out = slots.map(slot => {
-    if (!slot || left <= 0) return slot;
-    if (slot.kind !== hand.kind || slot.name !== hand.name) return slot;
-    const total = Math.max(1, Math.floor(slot.count || 1));
-    const take = Math.min(total, left);
-    left -= take;
-    changed = true;
-    if (take >= total) return null;
-    return { ...slot, count: total - take };
-  });
-  return changed ? out : slots;
+  const left = Math.max(1, Math.floor(hand.count || 1));
+  if (Number.isInteger(hand.slotIndex)) {
+    let changed = false;
+    const out = slots.map(slot => {
+      if (!slot || slot.slotIndex !== hand.slotIndex) return slot;
+      if (slot.kind !== hand.kind || slot.name !== hand.name) return slot;
+      changed = true;
+      const remain = Math.max(1, Math.floor(slot.count || 1)) - left;
+      if (remain <= 0) return null;
+      return { ...slot, count: remain };
+    });
+    return changed ? out : slots;
+  }
+  return slots;
 }
 
 /**
@@ -230,116 +232,131 @@ export function planGuiAction(held, target, { button = 'left' } = {}) {
   const th = held.cloneId || '';
   const tt = target.cloneId || '';
   const tCount = Math.max(0, Math.floor(target.count || 0));
+  const heldIndex = Number.isInteger(held.slotIndex) ? held.slotIndex : null;
+  const targetIndex = Number.isInteger(target.index) ? target.index : null;
+  const wholeStack = heldCount >= Math.max(1, Math.floor(held.fromCount || heldCount));
 
   // 放回装备槽原位（该槽位在视图中已被“拿起”留空）
   if (held.source === 'slot' && target.source === 'slot' && held.slot === target.slot && th === tt) {
     return { ok: true, op: 'return' };
   }
 
-  // ---------- 空格
+  // ---------- 空格：自由摆放到指定格，不自动合并
   if (!target.name) {
-    if (target.source === 'slot') return { ok: false, reason: '该槽位不接受此类物品' };
+    if (target.source === 'slot') {
+      if (held.source === 'warehouse') {
+        if (!tt || !SLOT_LABELS[target.slot]) return { ok: false, reason: '装备槽位无效' };
+        if (SLOT_KIND[target.slot] !== held.kind) return { ok: false, reason: '该槽位不接受此类物品' };
+        return { ok: true, op: 'equipFromWarehouse', args: [tt, target.slot, held.name], placed: heldCount, countMode: 'all' };
+      }
+      return { ok: false, reason: '该槽位不接受此类物品' };
+    }
     if (held.source === 'slot') {
       if (target.source !== 'warehouse') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
-      return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
+      return { ok: true, op: 'unequipToWarehouseAt', args: [th, held.slot, targetIndex], placed: heldCount, countMode: 'all' };
     }
     if (held.source === 'warehouse') {
-      if (target.source === 'warehouse') return { ok: true, op: 'return' };
-      if (!tt) return { ok: false, reason: '未选择角色' };
-      return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+      if (target.source === 'warehouse') {
+        if (heldIndex == null || targetIndex == null) return { ok: true, op: 'return' };
+        if (heldIndex === targetIndex) return { ok: true, op: 'return' };
+        return { ok: true, op: 'warehouseSlotMove', args: [heldIndex, targetIndex, n], placed: n, countMode: 'n' };
+      }
+      if (target.source === 'backpack') {
+        if (!tt) return { ok: false, reason: '未选择角色' };
+        if (held.kind === 'currency') return { ok: false, reason: '货币只能留在共享仓库，可自由移动位置，但不能放进角色背包' };
+        if (heldIndex == null || targetIndex == null) {
+          return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+        }
+        return { ok: true, op: 'warehouseToBackpackSlot', args: [tt, heldIndex, n, targetIndex], placed: n, countMode: 'n' };
+      }
     }
     // held backpack
-    if (target.source === 'warehouse') return { ok: true, op: 'transferToWarehouse', args: [th, held.kind, held.name, n], placed: n, countMode: 'n' };
-    if (!tt) return { ok: false, reason: '未选择角色' };
-    if (tt === th) return { ok: true, op: 'return' };
-    return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+    if (held.kind === 'currency') return { ok: false, reason: '货币不能放入角色背包' };
+    if (target.source === 'warehouse') {
+      if (heldIndex == null || targetIndex == null) {
+        return { ok: true, op: 'transferToWarehouse', args: [th, held.kind, held.name, n], placed: n, countMode: 'n' };
+      }
+      return { ok: true, op: 'backpackToWarehouseSlot', args: [th, heldIndex, n, targetIndex], placed: n, countMode: 'n' };
+    }
+    if (target.source === 'backpack') {
+      if (!tt) return { ok: false, reason: '未选择角色' };
+      if (tt === th) {
+        if (heldIndex == null || targetIndex == null) return { ok: true, op: 'return' };
+        if (heldIndex === targetIndex) return { ok: true, op: 'return' };
+        return { ok: true, op: 'backpackSlotMove', args: [th, heldIndex, targetIndex, n], placed: n, countMode: 'n' };
+      }
+      if (heldIndex == null || targetIndex == null) {
+        return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+      }
+      return { ok: true, op: 'moveBackpackBetweenClones', args: [th, heldIndex, tt, targetIndex, n], placed: n, countMode: 'n' };
+    }
+    return { ok: false, reason: '不支持的转移' };
   }
 
   const sameItem = target.kind === held.kind && target.name === held.name;
 
-  // ---------- 同类合并
-  if (sameItem) {
-    if (target.source === 'slot') {
-      if (held.source === 'slot') return { ok: true, op: 'return' };
-      return { ok: true, op: 'return' };
-    }
-    if (target.source === 'warehouse') {
-      if (held.source === 'warehouse') return { ok: true, op: 'return' };
-      if (held.source === 'backpack') return { ok: true, op: 'transferToWarehouse', args: [th, held.kind, held.name, n], placed: n, countMode: 'n' };
-      return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
-    }
-    // target backpack
-    if (held.source === 'slot') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
-    if (!tt) return { ok: false, reason: '未选择角色' };
-    if (held.source === 'backpack' && th === tt) return { ok: true, op: 'return' };
-    return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
-  }
-
-  // ---------- 不同物品：右键不做任何事
-  if (right) return { ok: true, op: 'noop' };
-
-  // 同容器重排（仓库/背包本身是自动排满布局）无意义
-  if (held.source === 'warehouse' && target.source === 'warehouse') return { ok: true, op: 'noop' };
-  if (held.source === 'backpack' && target.source === 'backpack' && th === tt) return { ok: true, op: 'noop' };
-
-  // 跨克隆体背包交换
-  if (held.source === 'backpack' && target.source === 'backpack') {
-    if (!tt) return { ok: false, reason: '未选择角色' };
-    return {
-      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
-      steps: [
-        ['transferToWarehouse', th, held.kind, held.name, heldCount],
-        ['transferToWarehouse', tt, target.kind, target.name, tCount],
-        ['transferToClone', th, target.kind, target.name, tCount],
-        ['transferToClone', tt, held.kind, held.name, heldCount]
-      ]
-    };
-  }
-
-  // 装备槽 → 其他格
-  if (held.source === 'slot') {
-    if (target.source === 'warehouse') return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
-    if (target.source === 'backpack') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
-    if (SLOT_KIND[target.slot] !== SLOT_KIND[held.slot]) return { ok: false, reason: '该槽位不接受此类物品' };
-    if (th !== tt) return { ok: false, reason: '请先卸下装备再换给其他角色' };
-    return {
-      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
-      steps: [
-        ['unequipToWarehouse', th, held.slot],
-        ['unequipToWarehouse', th, target.slot],
-        ['equipFromWarehouse', th, target.slot, held.name],
-        ['equipFromWarehouse', th, held.slot, target.name]
-      ]
-    };
-  }
-
-  // 手持 → 装备槽（只接受仓库里的武器/护甲；类型不匹配不动）
+  // ---------- 装备槽目标
   if (target.source === 'slot') {
-    if (held.source !== 'warehouse') return { ok: false, reason: '只能从仓库装备到槽位' };
-    if (!tt || !SLOT_LABELS[target.slot]) return { ok: false, reason: '装备槽位无效' };
-    if (SLOT_KIND[target.slot] !== held.kind) return { ok: false, reason: '该槽位不接受此类物品' };
-    return { ok: true, op: 'equipFromWarehouse', args: [tt, target.slot, held.name], placed: heldCount, countMode: 'all' };
+    if (held.source === 'warehouse') {
+      if (right) return { ok: true, op: 'noop' };
+      if (!tt || !SLOT_LABELS[target.slot]) return { ok: false, reason: '装备槽位无效' };
+      if (SLOT_KIND[target.slot] !== held.kind) return { ok: false, reason: '该槽位不接受此类物品' };
+      return { ok: true, op: 'equipFromWarehouse', args: [tt, target.slot, held.name], placed: heldCount, countMode: 'all' };
+    }
+    if (held.source === 'slot') {
+      if (held.slot === target.slot && th === tt) return { ok: true, op: 'return' };
+      if (right) return { ok: true, op: 'noop' };
+      if (SLOT_KIND[target.slot] !== SLOT_KIND[held.slot]) return { ok: false, reason: '该槽位不接受此类物品' };
+      if (th !== tt) return { ok: false, reason: '请先卸下装备再换给其他角色' };
+      return {
+        ok: true, op: 'steps', placed: heldCount, countMode: 'all',
+        steps: [
+          ['unequipToWarehouse', th, held.slot],
+          ['unequipToWarehouse', th, target.slot],
+          ['equipFromWarehouse', th, target.slot, held.name],
+          ['equipFromWarehouse', th, held.slot, target.name]
+        ]
+      };
+    }
+    return { ok: false, reason: '装备槽只接受仓库里的武器或护甲' };
   }
 
-  // 仓库 ↔ 背包 交换（步骤顺序保证负重按最终状态校验，失败整体回滚）
+  // ---------- 同容器仓库：不自动合并，整叠可交换
+  if (held.source === 'warehouse' && target.source === 'warehouse') {
+    if (heldIndex == null || targetIndex == null) return { ok: true, op: 'noop' };
+    if (heldIndex === targetIndex) return { ok: true, op: 'return' };
+    if (sameItem) return { ok: false, reason: '不会自动合并；请放到空格，或使用右上角“一键整理”' };
+    if (right || !wholeStack) return { ok: false, reason: '只有整叠拿起时才能与其它物品交换位置' };
+    return { ok: true, op: 'warehouseSlotSwap', args: [heldIndex, targetIndex], placed: heldCount, countMode: 'all' };
+  }
+
+  // ---------- 跨容器只允许整叠交换或放到空格（不自动合并）
   if (held.source === 'backpack' && target.source === 'warehouse') {
-    return {
-      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
-      steps: [
-        ['transferToWarehouse', th, held.kind, held.name, heldCount],
-        ['transferToClone', th, target.kind, target.name, tCount]
-      ]
-    };
+    if (sameItem) return { ok: false, reason: '不会自动合并；请放到仓库空格，或使用右上角“一键整理”' };
+    if (right || !wholeStack) return { ok: false, reason: '跨容器交换需要整叠拿起；零散物品请放到空格' };
+    if (!STACK_KINDS_INV.includes(target.kind)) return { ok: false, reason: '该物品不能与背包格交换' };
+    if (heldIndex == null || targetIndex == null) return { ok: true, op: 'noop' };
+    return { ok: true, op: 'swapWarehouseBackpackSlots', args: [th, targetIndex, heldIndex], placed: heldCount, countMode: 'all' };
   }
   if (held.source === 'warehouse' && target.source === 'backpack') {
+    if (sameItem) return { ok: false, reason: '不会自动合并；请放到背包空格，或使用右上角“一键整理”' };
+    if (right || !wholeStack) return { ok: false, reason: '跨容器交换需要整叠拿起；零散物品请放到空格' };
+    if (held.kind === 'currency') return { ok: false, reason: '货币只能留在共享仓库' };
+    if (!STACK_KINDS_INV.includes(held.kind)) return { ok: false, reason: '该分类不能放入角色背包' };
     if (!tt) return { ok: false, reason: '未选择角色' };
-    return {
-      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
-      steps: [
-        ['transferToWarehouse', tt, target.kind, target.name, tCount],
-        ['transferToClone', tt, held.kind, held.name, heldCount]
-      ]
-    };
+    if (heldIndex == null || targetIndex == null) return { ok: true, op: 'noop' };
+    return { ok: true, op: 'swapWarehouseBackpackSlots', args: [tt, heldIndex, targetIndex], placed: heldCount, countMode: 'all' };
+  }
+  if (held.source === 'backpack' && target.source === 'backpack') {
+    if (!tt) return { ok: false, reason: '未选择角色' };
+    if (tt !== th) return { ok: false, reason: '目标格已被占用；跨角色转移请先放到空格' };
+    if (sameItem) return { ok: false, reason: '不会自动合并；请放到空格，或使用右上角“一键整理”' };
+    if (right || !wholeStack) return { ok: false, reason: '只有整叠拿起时才能与其它物品交换位置' };
+    if (heldIndex == null || targetIndex == null) return { ok: true, op: 'noop' };
+    return { ok: true, op: 'backpackSlotSwap', args: [th, heldIndex, targetIndex], placed: heldCount, countMode: 'all' };
+  }
+  if (held.source === 'slot' && target.source === 'warehouse') {
+    return { ok: false, reason: '不会自动合并；请把装备卸到仓库空格' };
   }
   return { ok: false, reason: '不支持的转移' };
 }
@@ -437,11 +454,17 @@ export class InventoryUI {
     const tabs = WAREHOUSE_TABS.map(t =>
       `<button class="inv-tab${this.kind === t.id ? ' active' : ''}" data-tab="${t.id}">${t.label}</button>`
     ).join('');
-    const warehouseSlots = wh.slots.map(slot => this.slotHtml(slot, 'warehouse', { kind: this.kind !== 'all' ? this.kind : '' })).join('');
+    const warehouseSlots = wh.slots.map((slot, i) => this.slotHtml(slot, 'warehouse', {
+      kind: this.kind !== 'all' ? this.kind : '',
+      index: Number.isInteger(slot?.slotIndex) ? slot.slotIndex : (wh.fullView ? i : null)
+    })).join('');
     const cloneOptions = (c.roster || []).map(cl =>
       `<option value="${esc(cl.id)}"${cl.id === this.selectedCloneId ? ' selected' : ''}>${esc(cl.name)} · ${esc(cl.type)}${cl.status === 'dead' ? ' · 阵亡' : cl.status === 'recovering' ? ' · 恢复中' : ''}</option>`
     ).join('');
-    const backpackSlots = bp ? bp.slots.map(slot => this.slotHtml(slot, 'backpack', { cloneId: clone?.id })).join('') : '';
+    const backpackSlots = bp ? bp.slots.map((slot, i) => this.slotHtml(slot, 'backpack', {
+      cloneId: clone?.id,
+      index: Number.isInteger(slot?.slotIndex) ? slot.slotIndex : i
+    })).join('') : '';
     const sandboxNote = c.sandbox
       ? '<div class="warning-box" style="margin-bottom:10px">沙盒配装：货币、库存与装备变更只作用于本次演练，不写入正式存档。</div>'
       : '';
@@ -456,16 +479,16 @@ export class InventoryUI {
         <div class="inv-grid backpack-grid" style="--inv-cols:${bp?.cols || BACKPACK_COLS}">${backpackSlots}</div>
       </div>
       <div class="panel tiny muted inv-help">
-        左键点击拿起整叠（物品会离开原位、吸附在鼠标上），再左键点击目标格放下：空格放置、同类合并、不同类交换；装备槽只接受对应类型。<br>
-        右键空手拿一半，手持右键放 1 个。按住左键拖到别的格子松手也会放下。<br>
-        Shift + 左键整叠快速转移（武器 / 护甲直接装备）。Esc 或点空白处把物品放回原位；物品只在放下时结算，超重或不兼容会被拒绝并保持原状。
+        所有容器都采用散乱格位：物品可以拿起放到任意空格或整叠交换位置，<b>不会自动合并</b>；货币也可以拿起在仓库内自由摆放。需要合并分堆时使用右上角「一键整理」。<br>
+        左键点击拿起整叠，再左键点击目标格放下；右键空手拿一半，手持右键放 1 个。按住左键拖到别的格子松手也会放下。装备槽只接受对应类型，货币只能留在共享仓库。<br>
+        Shift + 左键整叠快速转移（武器 / 护甲直接装备，背包物品进入第一个空格）。Esc 或点空白处把物品放回原位；超重或不兼容会被拒绝并保持原状。
       </div>` : '<div class="panel"><div class="empty-note">兵营中没有可配装的克隆体。</div></div>';
 
     return `
       <div class="screen inventory-screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>仓库与配装<small>WAREHOUSE / LOADOUT</small></h1>
-          <div class="head-actions"><span class="amber" data-money>${money}</span><button data-a="back">← 返回</button></div>
+          <div class="head-actions"><span class="amber" data-money>${money}</span><button data-a="tidy" title="合并重复堆叠并紧凑排序（共享仓库与所有克隆体背包）">一键整理</button><button data-a="back">← 返回</button></div>
         </div>
         ${sandboxNote}
         <div class="inventory-layout">
@@ -511,14 +534,16 @@ export class InventoryUI {
     const kind = slot?.kind || opts.kind || '';
     const name = slot?.name || '';
     const count = slot?.count || 0;
+    const slotIndex = Number.isInteger(slot?.slotIndex) ? slot.slotIndex : opts.index;
     const attrs = [
-      'class="inv-slot' + (slot ? '' : ' empty') + (kind === 'currency' ? ' readonly' : '') + '"',
+      'class="inv-slot' + (slot ? '' : ' empty') + '"',
       'data-inv-slot="1"',
       `data-source="${source}"`,
       `data-kind="${esc(kind)}"`,
       `data-name="${esc(name)}"`,
       `data-count="${count}"`
     ];
+    if (Number.isInteger(slotIndex)) attrs.push(`data-index="${slotIndex}"`);
     if (opts.cloneId) attrs.push(`data-clone="${esc(opts.cloneId)}"`);
     if (opts.slot) attrs.push(`data-slot="${esc(opts.slot)}"`);
     const label = slot ? (slot.label || slot.name || '') : '';
@@ -546,6 +571,13 @@ export class InventoryUI {
     if (back) back.onclick = () => {
       this.clearHand(); // 有手持先放回（不落存档），返回一次完成
       this.returnTo();
+    };
+    root.querySelector('[data-a="tidy"]').onclick = () => {
+      this.clearHand();
+      const r = this.campaign.tidyAllContainers();
+      if (!r || !r.ok) this.ui.toast(r?.reason || '整理失败', 'bad');
+      else this.ui.toast('已整理共享仓库与所有克隆体背包', 'good');
+      this.refresh();
     };
     root.querySelectorAll('[data-tab]').forEach(btn => {
       btn.onclick = () => {
@@ -601,6 +633,8 @@ export class InventoryUI {
   }
 
   slotInfo(el) {
+    const rawIndex = el.dataset.index;
+    const index = rawIndex !== undefined && rawIndex !== '' && Number.isInteger(Number(rawIndex)) ? Number(rawIndex) : null;
     return {
       source: el.dataset.source,
       kind: el.dataset.kind || '',
@@ -608,7 +642,8 @@ export class InventoryUI {
       count: Number(el.dataset.count) || 0,
       cloneId: el.dataset.clone || '',
       slot: el.dataset.slot || '',
-      label: el.dataset.label || ''
+      label: el.dataset.label || '',
+      index
     };
   }
 
@@ -628,7 +663,6 @@ export class InventoryUI {
   }
 
   onSlotMouseDown(info, el, ev) {
-    if (info.kind === 'currency') return; // 货币为仓库计量资源，不可手持拖动
     if (ev.shiftKey) {
       if (this.hand) this.cancelHand();
       this.quickTransfer(info);
@@ -646,7 +680,6 @@ export class InventoryUI {
   }
 
   onSlotContext(info, el, ev) {
-    if (info.kind === 'currency') return;
     if (this.hand) { this.place(info, 'right'); return; }
     if (!info.name) return;
     const n = info.source === 'slot' ? 1 : Math.max(1, Math.ceil((info.count || 1) / 2));
@@ -659,7 +692,9 @@ export class InventoryUI {
     this.clearHover();
     this.hand = {
       source: info.source, kind: info.kind, name: info.name, count: n,
-      cloneId: info.cloneId || '', slot: info.slot || '', label: info.label || info.name
+      cloneId: info.cloneId || '', slot: info.slot || '', label: info.label || info.name,
+      slotIndex: Number.isInteger(info.index) ? info.index : null,
+      fromCount: info.source === 'slot' ? 1 : total
     };
     // 视图层立即扣除源格（源格变空、不回填不重排），再显示光标上的手持图标
     this.refresh();
@@ -669,7 +704,15 @@ export class InventoryUI {
   place(target, button = 'left') {
     if (!this.hand) return { ok: false, reason: '手上没有物品' };
     const held = this.hand;
-    const plan = planGuiAction(held, target, { button });
+    let adjusted = target;
+    // 筛选视图里的空格没有原始格号：仓库落到首个空位，背包落到视图格号即可
+    if (target.source === 'warehouse' && !target.name && !Number.isInteger(target.index)) {
+      const slots = this.campaign._ensureWarehouseSlots?.();
+      if (Array.isArray(slots) && typeof this.campaign._firstEmptySlotIndex === 'function') {
+        adjusted = { ...target, index: this.campaign._firstEmptySlotIndex(slots) };
+      }
+    }
+    const plan = planGuiAction(held, adjusted, { button });
     if (!plan.ok) {
       if (plan.reason) this.ui.toast(plan.reason, 'bad');
       return plan;
@@ -702,11 +745,34 @@ export class InventoryUI {
 
   quickTransfer(info) {
     if (!info.name) return;
-    if (info.kind === 'currency') return;
-    const plan = planQuickTransfer(info, this.selectedCloneId);
-    if (!plan.ok) { this.ui.toast(plan.reason || '快速转移失败', 'bad'); return; }
-    const r = applyPlan(this.campaign, plan);
-    if (!r.ok) { this.ui.toast(r.reason || '快速转移失败', 'bad'); return; }
+    let r = null;
+    const bad = (reason) => { this.ui.toast(reason || '快速转移失败', 'bad'); return; };
+    if (info.source === 'warehouse') {
+      const clone = this.selectedClone();
+      if (!clone) return bad('请先选择克隆体');
+      if (info.kind === 'currency') return bad('货币不能转移到角色背包，可拿起自由移动或使用一键整理');
+      if (info.kind === 'weapons') r = this.campaign.equipFromWarehouse(clone.id, 'primary', info.name);
+      else if (info.kind === 'armor') r = this.campaign.equipFromWarehouse(clone.id, 'armor', info.name);
+      else if (Number.isInteger(info.index)) r = this.campaign.warehouseToBackpackAuto(clone.id, info.index, info.count);
+      else {
+        const plan = planQuickTransfer(info, this.selectedCloneId);
+        if (!plan.ok) return bad(plan.reason);
+        r = applyPlan(this.campaign, plan);
+      }
+    } else if (info.source === 'backpack') {
+      if (info.kind === 'currency') return bad('货币不能从背包取回');
+      if (Number.isInteger(info.index)) r = this.campaign.backpackToWarehouseAuto(info.cloneId || this.selectedCloneId, info.index, info.count);
+      else {
+        const plan = planQuickTransfer(info, this.selectedCloneId);
+        if (!plan.ok) return bad(plan.reason);
+        r = applyPlan(this.campaign, plan);
+      }
+    } else {
+      const plan = planQuickTransfer(info, this.selectedCloneId);
+      if (!plan.ok) return bad(plan.reason);
+      r = applyPlan(this.campaign, plan);
+    }
+    if (!r || !r.ok) return bad(r?.reason);
     this.clearHand();
     this.refresh();
   }
@@ -801,7 +867,10 @@ export class InventoryUI {
     const whGrid = root.querySelector('.warehouse-grid');
     if (whGrid) {
       whGrid.style.setProperty('--inv-cols', wh.cols);
-      whGrid.innerHTML = wh.slots.map(slot => this.slotHtml(slot, 'warehouse', { kind: this.kind !== 'all' ? this.kind : '' })).join('');
+      whGrid.innerHTML = wh.slots.map((slot, i) => this.slotHtml(slot, 'warehouse', {
+        kind: this.kind !== 'all' ? this.kind : '',
+        index: Number.isInteger(slot?.slotIndex) ? slot.slotIndex : (wh.fullView ? i : null)
+      })).join('');
       this.bindSlots(whGrid);
     }
     const whCount = root.querySelector('[data-wh-count]');
@@ -815,7 +884,10 @@ export class InventoryUI {
     const bpGrid = root.querySelector('.backpack-grid');
     if (bpGrid && bp) {
       bpGrid.style.setProperty('--inv-cols', bp.cols);
-      bpGrid.innerHTML = bp.slots.map(slot => this.slotHtml(slot, 'backpack', { cloneId: clone?.id })).join('');
+      bpGrid.innerHTML = bp.slots.map((slot, i) => this.slotHtml(slot, 'backpack', {
+        cloneId: clone?.id,
+        index: Number.isInteger(slot?.slotIndex) ? slot.slotIndex : i
+      })).join('');
       this.bindSlots(bpGrid);
     }
     const massWrap = root.querySelector('.inv-mass-wrap');

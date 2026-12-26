@@ -20,12 +20,12 @@ import { clamp, normAngle, yawTo } from '../core/math.js';
 import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager, SfxRouter } from '../audio/AudioManager.js';
 
-const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'blocks', 'drop', 'about'];
+const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'blocks', 'drop', 'about', 'names'];
 const DATA_LABELS = {
   sim: '战术参数', units: '单位档案', weapons: '武器数据', ammo: '弹药数据',
   explosives: '爆炸物', medical: '医疗资料', ai: 'AI 参数', mapgen: '地形生成',
   factions: '阵营资料', barks: '语音台词', missions: '行动档案', economy: '经济与升级',
-  kits: '套装模板', blocks: '方块材质', drop: '投放参数', about: '版本信息'
+  kits: '套装模板', blocks: '方块材质', drop: '投放参数', about: '版本信息', names: '代号词表'
 };
 const LOAD_STEPS = DATA_FILES.length + 4;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

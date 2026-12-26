@@ -105,6 +105,7 @@ export class Campaign {
       c.state.nextCloneId || 1
     );
     c.state.warehouse = c.generousWarehouse();
+    delete c.state.warehouseSlots;
     c.save();
     return c;
   }
@@ -138,9 +139,12 @@ export class Campaign {
 
   newGame() {
     const roster = [];
+    const usedNames = new Set();
     let id = 1;
     for (const s of this.data.economy?.startingRoster || []) {
-      roster.push(this.makeClone(s.type, s.name, 'C' + (id++)));
+      const clone = this.makeClone(s.type, null, 'C' + (id++), usedNames);
+      usedNames.add(clone.name);
+      roster.push(clone);
     }
     const state = {
       version: SCHEMA_VERSION,
@@ -162,14 +166,15 @@ export class Campaign {
       nextContractId: 1
     };
     this.state = state;
+    this.state.warehouseSlots = this.warehouseStacks().map(s => ({ kind: s.kind, name: s.name, count: s.count }));
     return state;
   }
 
-  makeClone(type, name, id) {
+  makeClone(type, name, id, usedNames = null) {
     const def = this.data.units?.[type] || {};
     const loadout = cloneDeep(def.defaultLoadout || {});
     return {
-      id, name: name || this.randomName(), type, xp: 0, rank: 0,
+      id, name: name || this.randomName(usedNames), type, xp: 0, rank: 0,
       status: 'ready', death: null, recoveryMissions: 0,
       kit: this.defaultKitForType(type),
       equipment: {
@@ -179,12 +184,32 @@ export class Campaign {
         ammo: loadout.ammo || {},
         items: loadout.items || {}
       },
+      slots: [],
       wounds: {}
     };
   }
 
-  randomName() {
-    return NAMES[Math.floor(Math.random() * NAMES.length)] + '-' + Math.floor(Math.random() * 90 + 10);
+  /** 从 data/names.json 读取 A、B 两个词表，随机 A+B 拼接；重名时追加 -XXXX（4 位随机数）并重试。 */
+  randomName(usedNames = null) {
+    const pool = this.data?.names || {};
+    const A = Array.isArray(pool.A) ? pool.A.filter(x => typeof x === 'string' && x.trim()) : [];
+    const B = Array.isArray(pool.B) ? pool.B.filter(x => typeof x === 'string' && x.trim()) : [];
+    const listA = A.length ? A : NAMES;
+    const listB = B.length ? B : [''];
+    const taken = new Set(usedNames || (this.state?.roster || []).map(c => c?.name).filter(Boolean));
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const base = pick(listA) + pick(listB);
+    if (!taken.has(base)) return base;
+    for (let i = 0; i < 20000; i++) {
+      const suffix = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+      const candidate = `${base}-${suffix}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+    for (let n = 0; n < 100000; n++) {
+      const candidate = `${base}-${String(n).padStart(4, '0')}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+    return `${base}-${Date.now().toString().slice(-4)}`;
   }
 
   /**
@@ -334,6 +359,7 @@ export class Campaign {
       const death = rawStatus === 'dead'
         ? { missionId: typeof c.death?.missionId === 'string' ? c.death.missionId : null, at: finiteNum(c.death?.at) ? c.death.at : null }
         : null;
+      if (c.slots !== undefined && !Array.isArray(c.slots) && strict) throw new Error(`克隆体背包格位数据格式无效：${c.id}`);
       cleanRoster.push({
         ...c,
         name: typeof c.name === 'string' && c.name ? c.name : (this.data.units?.[c.type]?.label || c.id),
@@ -343,6 +369,7 @@ export class Campaign {
         death,
         recoveryMissions: rawStatus === 'recovering' ? nonNegInt(c.recoveryMissions) : 0,
         kit: c.kit || this.defaultKitForType(c.type),
+        slots: Array.isArray(c.slots) ? c.slots : null,
         equipment,
         wounds: isObj(c.wounds) ? c.wounds : {}
       });
@@ -360,6 +387,10 @@ export class Campaign {
     if (s.warehouse !== undefined && !isObj(s.warehouse)) {
       if (strict) throw new Error('仓库数据格式无效');
       s.warehouse = null;
+    }
+    if (s.warehouseSlots !== undefined && !Array.isArray(s.warehouseSlots)) {
+      if (strict) throw new Error('仓库格位数据格式无效');
+      delete s.warehouseSlots;
     }
     if (!isObj(s.warehouse)) {
       // 新档刚建/仓库字段缺失时，按初始资源与默认套装补种。
@@ -564,6 +595,7 @@ export class Campaign {
     return {
       started: this.state.started,
       warehouse: cloneDeep(this._ensureWarehouse()),
+      warehouseSlots: cloneDeep(this._ensureWarehouseSlots()),
       roster: cloneDeep(this.state.roster),
       facilities: cloneDeep(this.facilities),
       upgrades: cloneDeep(this.state.upgrades)
@@ -574,6 +606,7 @@ export class Campaign {
     if (!snapshot) return;
     this.state.started = snapshot.started;
     this.state.warehouse = cloneDeep(snapshot.warehouse);
+    if (Array.isArray(snapshot.warehouseSlots)) this.state.warehouseSlots = cloneDeep(snapshot.warehouseSlots);
     this.state.roster = cloneDeep(snapshot.roster);
     this.state.facilities = cloneDeep(snapshot.facilities);
     this.state.upgrades = cloneDeep(snapshot.upgrades);
@@ -676,15 +709,172 @@ export class Campaign {
     return this.warehouseStacks(filter);
   }
 
-  /** 无限容量仓库布局：只展开堆叠，渲染行数 = 已占行 + 1 个空行。 */
+  // --------------------------------------------------- loose container slots
+  // 仓库 / 背包采用“散乱格位”模型：格位数组才是容器内摆放顺序与分堆的持久化布局；
+  // 底层 warehouse / equipment 映射由格位实时同步求和得到。外部系统（购买、任务奖励、
+  // 部署扣除）改映射时，下次读取布局会把差额作为独立新堆补到空格或末尾，不会自动合并。
+  _slotValidEntry(e, allowedKinds) {
+    if (!isObj(e)) return null;
+    const kind = e.kind;
+    const name = e.name;
+    if (!allowedKinds.includes(kind) || typeof name !== 'string' || !name || name.startsWith('_')) return null;
+    const count = Number.isFinite(Number(e.count)) ? Math.floor(Number(e.count)) : 0;
+    if (count <= 0) return null;
+    return { kind, name, count: Math.min(MAX_STACK, count) };
+  }
+
+  _sanitizeSlots(raw, allowedKinds) {
+    if (!Array.isArray(raw)) return null;
+    return raw.map(e => this._slotValidEntry(e, allowedKinds));
+  }
+
+  _firstEmptySlotIndex(slots) {
+    for (let i = 0; i < slots.length; i++) if (!slots[i]) return i;
+    return slots.length;
+  }
+
+  _trimSlotArray(slots) {
+    let last = -1;
+    for (let i = 0; i < slots.length; i++) if (slots[i]) last = i;
+    const out = new Array(last + 1);
+    for (let i = 0; i <= last; i++) out[i] = slots[i] || null;
+    return out;
+  }
+
+  _sumSlots(slots) {
+    const sums = {};
+    for (const e of slots || []) {
+      if (!e) continue;
+      sums[e.kind] = sums[e.kind] || {};
+      sums[e.kind][e.name] = (sums[e.kind][e.name] || 0) + e.count;
+    }
+    return sums;
+  }
+
+  /** 把格位与聚合映射对齐：多出来的堆拆成独立新堆补位，少了的部分从末尾修剪（绝不自动合并）。 */
+  _reconcileSlots(rawSlots, maps, allowedKinds) {
+    const out = this._sanitizeSlots(rawSlots, allowedKinds) || [];
+    const sums = this._sumSlots(out);
+    for (const kind of allowedKinds) {
+      for (const [name, total] of Object.entries(sums[kind] || {})) {
+        let excess = total - (Number(maps[kind]?.[name]) || 0);
+        if (excess <= 0) continue;
+        for (let i = out.length - 1; i >= 0 && excess > 0; i--) {
+          const s = out[i];
+          if (!s || s.kind !== kind || s.name !== name) continue;
+          const cut = Math.min(s.count, excess);
+          s.count -= cut;
+          excess -= cut;
+          if (s.count <= 0) out[i] = null;
+        }
+      }
+    }
+    const after = this._sumSlots(out);
+    for (const kind of allowedKinds) {
+      for (const [name, needRaw] of Object.entries(maps[kind] || {})) {
+        const need = Number(needRaw) || 0;
+        if (need <= 0) continue;
+        let diff = Math.floor(need) - (after[kind]?.[name] || 0);
+        if (diff <= 0) continue;
+        while (diff > 0) {
+          const part = Math.min(MAX_STACK, diff);
+          const idx = this._firstEmptySlotIndex(out);
+          out[idx] = { kind, name, count: part };
+          diff -= part;
+        }
+      }
+    }
+    return this._trimSlotArray(out);
+  }
+
+  _ensureWarehouseSlots() {
+    if (!this.state.warehouseSlots || !Array.isArray(this.state.warehouseSlots)) {
+      const stacks = this.warehouseStacks();
+      const derived = stacks.map(s => ({ kind: s.kind, name: s.name, count: s.count }));
+      this.state.warehouseSlots = derived;
+      return this.state.warehouseSlots;
+    }
+    const wh = this._ensureWarehouse();
+    this.state.warehouseSlots = this._reconcileSlots(this.state.warehouseSlots, wh, KINDS);
+    return this.state.warehouseSlots;
+  }
+
+  _ensureCloneSlots(clone) {
+    if (!clone) return [];
+    const eq = clone.equipment || (clone.equipment = {});
+    const maps = { ammo: eq.ammo || {}, items: eq.items || {} };
+    if (!Array.isArray(clone.slots)) {
+      const stacks = this.cloneStacks(clone);
+      const derived = stacks.map(s => ({ kind: s.kind, name: s.name, count: s.count }));
+      clone.slots = derived;
+      return clone.slots;
+    }
+    clone.slots = this._reconcileSlots(clone.slots, maps, STACK_KINDS);
+    return clone.slots;
+  }
+
+  _equipmentWithSlots(clone, slots) {
+    const eq = cloneDeep(clone.equipment || {});
+    eq.ammo = {};
+    eq.items = {};
+    for (const e of slots || []) {
+      if (!e) continue;
+      eq[e.kind] = eq[e.kind] || {};
+      eq[e.kind][e.name] = (eq[e.kind][e.name] || 0) + e.count;
+    }
+    return eq;
+  }
+
+  _syncWarehouseMapsFromSlots(slots) {
+    const wh = this._blankWarehouse();
+    for (const e of slots || []) {
+      if (!e) continue;
+      this._whAdd(wh, e.kind, e.name, e.count);
+    }
+    this.state.warehouse = wh;
+    this.state.warehouseSlots = this._trimSlotArray(slots);
+    return wh;
+  }
+
+  /** 无限容量仓库布局：保留格位空洞与分堆；只展开堆叠，渲染行数 = 已占行 + 1 个空行。 */
   warehouseLayout(opts = {}) {
     const cols = Math.max(1, Math.floor(opts.cols || WAREHOUSE_COLS));
-    const stacks = this.warehouseStacks(opts);
-    const occupiedRows = Math.ceil(stacks.length / cols);
-    const rows = occupiedRows + 1;
-    const slots = new Array(rows * cols).fill(null);
-    for (let i = 0; i < stacks.length; i++) slots[i] = stacks[i];
-    return { cols, rows, occupiedRows, stacks, slots, capacity: Infinity };
+    const all = this._ensureWarehouseSlots();
+    const kindFilter = opts.kind && opts.kind !== 'all' && KINDS.includes(opts.kind) ? opts.kind : null;
+    const q = (opts.search || '').trim().toLowerCase();
+    const entries = [];
+    for (let i = 0; i < all.length; i++) {
+      const s = all[i];
+      if (!s) continue;
+      if (kindFilter && s.kind !== kindFilter) continue;
+      const meta = this.itemMeta(s.kind, s.name) || {
+        kind: s.kind, name: s.name, label: s.name, price: 0, mass: 0, desc: '未知物品', category: s.kind
+      };
+      if (q) {
+        const hay = `${s.name} ${meta.label} ${meta.category} ${meta.desc}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      entries.push({ ...meta, count: s.count, slotIndex: i });
+    }
+    const fullView = !kindFilter && !q;
+    let occupiedRows = 0;
+    let slotsArr;
+    if (fullView) {
+      let maxIdx = -1;
+      for (let i = 0; i < all.length; i++) if (all[i]) maxIdx = i;
+      occupiedRows = maxIdx >= 0 ? Math.floor(maxIdx / cols) + 1 : 0;
+      const rows = occupiedRows + 1;
+      slotsArr = new Array(rows * cols).fill(null);
+      for (const e of entries) {
+        if (e.slotIndex < slotsArr.length) slotsArr[e.slotIndex] = e;
+      }
+    } else {
+      occupiedRows = Math.ceil(entries.length / cols);
+      const rows = occupiedRows + 1;
+      slotsArr = new Array(rows * cols).fill(null);
+      for (let i = 0; i < entries.length; i++) slotsArr[i] = entries[i];
+    }
+    return { cols, rows, occupiedRows, stacks: entries, slots: slotsArr, capacity: Infinity, fullView };
   }
 
   cloneStacks(clone) {
@@ -707,18 +897,282 @@ export class Campaign {
     const clone = typeof cloneOrId === 'string' ? this.getClone(cloneOrId) : cloneOrId;
     if (!clone) return null;
     const cols = Math.max(1, Math.floor(opts.cols || BACKPACK_COLS));
-    const stacks = this.cloneStacks(clone);
-    const occupiedRows = Math.ceil(stacks.length / cols);
+    const all = this._ensureCloneSlots(clone);
+    const entries = [];
+    let maxIdx = -1;
+    for (let i = 0; i < all.length; i++) {
+      const s = all[i];
+      if (!s) continue;
+      const meta = this.itemMeta(s.kind, s.name) || {
+        kind: s.kind, name: s.name, label: s.name, price: 0, mass: 0, desc: '未知物品', category: s.kind
+      };
+      entries.push({ ...meta, count: s.count, slotIndex: i });
+      if (i > maxIdx) maxIdx = i;
+    }
+    const occupiedRows = maxIdx >= 0 ? Math.floor(maxIdx / cols) + 1 : 0;
     const rows = occupiedRows + 1;
     const slots = new Array(rows * cols).fill(null);
-    for (let i = 0; i < stacks.length; i++) slots[i] = stacks[i];
+    for (const e of entries) {
+      if (e.slotIndex < slots.length) slots[e.slotIndex] = e;
+    }
     const mass = this.loadoutMass(clone);
     const capacity = this.capacity(clone);
     return {
-      cols, rows, occupiedRows, stacks, slots,
+      cols, rows, occupiedRows, stacks: entries, slots,
       mass, capacity, over: mass > capacity + 1e-9,
       equipment: clone.equipment
     };
+  }
+
+  // ------------------------------------------------- loose slot interactions
+  warehouseSlotMove(fromIndex, toIndex, count = null) {
+    const from = Number(fromIndex);
+    const to = Number(toIndex);
+    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) return this._fail('格位无效');
+    if (from === to) return this._ok({ unchanged: true });
+    const slots = this._ensureWarehouseSlots();
+    const src = slots[from];
+    if (!src) return this._fail('源格没有物品');
+    if (slots[to]) return this._fail('目标格已被占用');
+    const n = count == null ? src.count : this._positiveCount(count);
+    if (!n || n > src.count) return this._fail('数量无效');
+    const moved = { kind: src.kind, name: src.name, count: n };
+    if (n === src.count) { slots[from] = null; slots[to] = moved; }
+    else { src.count -= n; slots[to] = moved; }
+    this.state.warehouseSlots = this._trimSlotArray(slots);
+    this.save();
+    return this._ok({ from, to, count: n, kind: moved.kind, name: moved.name });
+  }
+
+  warehouseSlotSwap(a, b) {
+    const i = Number(a);
+    const j = Number(b);
+    if (!Number.isInteger(i) || i < 0 || !Number.isInteger(j) || j < 0) return this._fail('格位无效');
+    if (i === j) return this._ok({ unchanged: true });
+    const slots = this._ensureWarehouseSlots();
+    if (!slots[i] || !slots[j]) return this._fail('交换双方都必须有物品');
+    const tmp = slots[i]; slots[i] = slots[j]; slots[j] = tmp;
+    this.state.warehouseSlots = this._trimSlotArray(slots);
+    this.save();
+    return this._ok({ swapped: true });
+  }
+
+  backpackSlotMove(cloneId, fromIndex, toIndex, count = null) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const from = Number(fromIndex);
+    const to = Number(toIndex);
+    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) return this._fail('格位无效');
+    if (from === to) return this._ok({ unchanged: true });
+    const slots = this._ensureCloneSlots(clone);
+    const src = slots[from];
+    if (!src) return this._fail('源格没有物品');
+    if (slots[to]) return this._fail('目标格已被占用');
+    const n = count == null ? src.count : this._positiveCount(count);
+    if (!n || n > src.count) return this._fail('数量无效');
+    const moved = { kind: src.kind, name: src.name, count: n };
+    if (n === src.count) { slots[from] = null; slots[to] = moved; }
+    else { src.count -= n; slots[to] = moved; }
+    clone.slots = this._trimSlotArray(slots);
+    this.save();
+    return this._ok({ from, to, count: n, kind: moved.kind, name: moved.name });
+  }
+
+  backpackSlotSwap(cloneId, a, b) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const i = Number(a);
+    const j = Number(b);
+    if (!Number.isInteger(i) || i < 0 || !Number.isInteger(j) || j < 0) return this._fail('格位无效');
+    if (i === j) return this._ok({ unchanged: true });
+    const slots = this._ensureCloneSlots(clone);
+    if (!slots[i] || !slots[j]) return this._fail('交换双方都必须有物品');
+    const tmp = slots[i]; slots[i] = slots[j]; slots[j] = tmp;
+    clone.slots = this._trimSlotArray(slots);
+    this.save();
+    return this._ok({ swapped: true });
+  }
+
+  /** 仓库某一格 → 角色背包指定空格（不自动合并，超重拒绝）。 */
+  warehouseToBackpackSlot(cloneId, fromIndex, count, toIndex) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const from = Number(fromIndex);
+    const to = Number(toIndex);
+    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) return this._fail('格位无效');
+    const wslots = this._ensureWarehouseSlots();
+    const bslots = this._ensureCloneSlots(clone);
+    const src = wslots[from];
+    if (!src) return this._fail('仓库源格没有物品');
+    if (!STACK_KINDS.includes(src.kind)) return this._fail('该分类不能放入角色背包');
+    if (!this.itemMeta(src.kind, src.name)) return this._fail('未知物品');
+    if (bslots[to]) return this._fail('背包目标格已被占用');
+    const n = count == null ? src.count : this._positiveCount(count);
+    if (!n || n > src.count) return this._fail('数量无效');
+    const nextB = bslots.slice();
+    nextB[to] = { kind: src.kind, name: src.name, count: n };
+    const nextEq = this._equipmentWithSlots(clone, nextB);
+    const mass = this._equipmentMass(nextEq);
+    const cap = this.capacity(clone);
+    if (mass > cap + 1e-9) return this._fail(`超出负重上限（${mass.toFixed(1)}/${cap.toFixed(1)} kg）`);
+    if (n === src.count) wslots[from] = null; else src.count -= n;
+    clone.equipment = nextEq;
+    clone.slots = this._trimSlotArray(nextB);
+    this._syncWarehouseMapsFromSlots(wslots);
+    this.save();
+    return this._ok({ cloneId: clone.id, kind: src.kind, name: src.name, count: n });
+  }
+
+  /** 角色背包某一格 → 仓库指定空格（不自动合并）。 */
+  backpackToWarehouseSlot(cloneId, fromIndex, count, toIndex) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const from = Number(fromIndex);
+    const to = Number(toIndex);
+    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) return this._fail('格位无效');
+    const wslots = this._ensureWarehouseSlots();
+    const bslots = this._ensureCloneSlots(clone);
+    const src = bslots[from];
+    if (!src) return this._fail('背包源格没有物品');
+    if (!STACK_KINDS.includes(src.kind)) return this._fail('该分类不能从角色背包取回');
+    if (wslots[to]) return this._fail('仓库目标格已被占用');
+    const n = count == null ? src.count : this._positiveCount(count);
+    if (!n || n > src.count) return this._fail('数量无效');
+    if (n === src.count) bslots[from] = null; else src.count -= n;
+    wslots[to] = { kind: src.kind, name: src.name, count: n };
+    clone.equipment = this._equipmentWithSlots(clone, bslots);
+    clone.slots = this._trimSlotArray(bslots);
+    this._syncWarehouseMapsFromSlots(wslots);
+    this.save();
+    return this._ok({ cloneId: clone.id, kind: src.kind, name: src.name, count: n });
+  }
+
+  warehouseToBackpackAuto(cloneId, fromIndex, count = null) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const bslots = this._ensureCloneSlots(clone);
+    const to = this._firstEmptySlotIndex(bslots);
+    return this.warehouseToBackpackSlot(cloneId, fromIndex, count, to);
+  }
+
+  backpackToWarehouseAuto(cloneId, fromIndex, count = null) {
+    const wslots = this._ensureWarehouseSlots();
+    const to = this._firstEmptySlotIndex(wslots);
+    return this.backpackToWarehouseSlot(cloneId, fromIndex, count, to);
+  }
+
+  /** 仓库格与背包格整叠交换（双方都必须是可进背包的堆叠分类）。 */
+  swapWarehouseBackpackSlots(cloneId, whIndex, bpIndex) {
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const wi = Number(whIndex);
+    const bi = Number(bpIndex);
+    if (!Number.isInteger(wi) || wi < 0 || !Number.isInteger(bi) || bi < 0) return this._fail('格位无效');
+    const wslots = this._ensureWarehouseSlots();
+    const bslots = this._ensureCloneSlots(clone);
+    const a = wslots[wi];
+    const b = bslots[bi];
+    if (!a || !b) return this._fail('交换双方都必须有物品');
+    if (!STACK_KINDS.includes(a.kind)) return this._fail('货币、武器与护甲不能与背包格交换');
+    const nextW = wslots.slice();
+    const nextB = bslots.slice();
+    nextW[wi] = { ...b };
+    nextB[bi] = { ...a };
+    const nextEq = this._equipmentWithSlots(clone, nextB);
+    const mass = this._equipmentMass(nextEq);
+    const cap = this.capacity(clone);
+    if (mass > cap + 1e-9) return this._fail(`超出负重上限（${mass.toFixed(1)}/${cap.toFixed(1)} kg）`);
+    clone.equipment = nextEq;
+    clone.slots = this._trimSlotArray(nextB);
+    this._syncWarehouseMapsFromSlots(nextW);
+    this.save();
+    return this._ok({ swapped: true });
+  }
+
+  /** 不同克隆体背包之间的整叠/部分移动（目标必须为空）。 */
+  moveBackpackBetweenClones(fromCloneId, fromIndex, toCloneId, toIndex, count = null) {
+    const fromClone = this.getClone(fromCloneId);
+    const toClone = this.getClone(toCloneId);
+    if (!fromClone || !toClone) return this._fail('没有该克隆体');
+    const fi = Number(fromIndex);
+    const ti = Number(toIndex);
+    if (!Number.isInteger(fi) || fi < 0 || !Number.isInteger(ti) || ti < 0) return this._fail('格位无效');
+    const fslots = this._ensureCloneSlots(fromClone);
+    const tslots = this._ensureCloneSlots(toClone);
+    const src = fslots[fi];
+    if (!src) return this._fail('背包源格没有物品');
+    if (tslots[ti]) return this._fail('目标格已被占用');
+    const n = count == null ? src.count : this._positiveCount(count);
+    if (!n || n > src.count) return this._fail('数量无效');
+    const nextT = tslots.slice();
+    nextT[ti] = { kind: src.kind, name: src.name, count: n };
+    const nextEq = this._equipmentWithSlots(toClone, nextT);
+    const mass = this._equipmentMass(nextEq);
+    const cap = this.capacity(toClone);
+    if (mass > cap + 1e-9) return this._fail(`超出负重上限（${mass.toFixed(1)}/${cap.toFixed(1)} kg）`);
+    if (n === src.count) fslots[fi] = null; else src.count -= n;
+    fromClone.equipment = this._equipmentWithSlots(fromClone, fslots);
+    fromClone.slots = this._trimSlotArray(fslots);
+    toClone.equipment = nextEq;
+    toClone.slots = this._trimSlotArray(nextT);
+    this.save();
+    return this._ok({ cloneId: toClone.id, kind: src.kind, name: src.name, count: n });
+  }
+
+  /** 装备槽卸下并放入仓库指定空格（空格不可用时放入首个空格/末尾）。 */
+  unequipToWarehouseAt(cloneId, slot, targetIndex = null) {
+    if (!SLOT_KIND[slot]) return this._fail('未知装备槽位');
+    const clone = this.getClone(cloneId);
+    if (!clone) return this._fail('没有该克隆体');
+    const old = clone.equipment?.[slot];
+    if (!old) return this._fail('该槽位为空');
+    const kind = SLOT_KIND[slot];
+    const builtin = this._isBuiltinWeapon(old);
+    const nextEq = cloneDeep(clone.equipment);
+    nextEq[slot] = null;
+    clone.equipment = nextEq;
+    if (!builtin) {
+      const slots = this._ensureWarehouseSlots();
+      const ti = targetIndex == null ? null : Number(targetIndex);
+      const useIndex = Number.isInteger(ti) && ti >= 0 && !slots[ti] ? ti : this._firstEmptySlotIndex(slots);
+      slots[useIndex] = { kind, name: old, count: 1 };
+      this._syncWarehouseMapsFromSlots(slots);
+    }
+    this.save();
+    return this._ok({ cloneId: clone.id, slot, name: old, kind });
+  }
+
+  /** 一键整理：合并同名堆叠并紧凑排序（共享仓库 + 所有克隆体背包）。 */
+  tidyAllContainers() {
+    const wslots = this._ensureWarehouseSlots();
+    const sums = this._sumSlots(wslots);
+    const kindOrder = { currency: 0, weapons: 1, armor: 2, ammo: 3, items: 4 };
+    const merged = [];
+    for (const kind of KINDS) {
+      const names = Object.keys(sums[kind] || {}).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      for (const name of names) {
+        const total = sums[kind][name];
+        if (total > 0) merged.push({ kind, name, count: total });
+      }
+    }
+    this._syncWarehouseMapsFromSlots(merged);
+    const stackOrder = { ammo: 0, items: 1 };
+    for (const clone of this.state.roster || []) {
+      const bslots = this._ensureCloneSlots(clone);
+      const bsums = this._sumSlots(bslots);
+      const mergedB = [];
+      for (const kind of [...STACK_KINDS].sort((a, b) => stackOrder[a] - stackOrder[b])) {
+        const names = Object.keys(bsums[kind] || {}).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        for (const name of names) {
+          const total = bsums[kind][name];
+          if (total > 0) mergedB.push({ kind, name, count: total });
+        }
+      }
+      clone.equipment = this._equipmentWithSlots(clone, mergedB);
+      clone.slots = this._trimSlotArray(mergedB);
+    }
+    this.save();
+    return this._ok({ warehouseStacks: merged.length });
   }
 
   _positiveCount(count) {
@@ -994,7 +1448,7 @@ export class Campaign {
     if (!this.canAfford(cost)) return this._fail(`资源不足：招募需要 ${this.formatCost(cost)}`);
     const pay = this._spendRaw(cost);
     if (!pay.ok) return this._fail(pay.reason);
-    const c = this.makeClone(type, null, 'C' + (this.state.nextCloneId++));
+    const c = this.makeClone(type, null, 'C' + (this.state.nextCloneId++), new Set(this.state.roster.map(x => x.name)));
     this.state.roster.push(c);
     this.save();
     return this._ok({ clone: c, cost: pay.cost });

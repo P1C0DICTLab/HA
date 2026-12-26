@@ -200,7 +200,12 @@ input[type="number"] { width: 74px; }
 .shop-card .price { color: var(--amber); font-size: 12px; }
 .shop-card .buy { margin-top: auto; }
 
-.roster-row { display: grid; grid-template-columns: 150px 90px 90px minmax(0, 1fr) 120px; gap: 10px; align-items: center; padding: 9px 10px; border-bottom: 1px solid rgba(120, 190, 220, .12); font-size: 11px; }
+.roster-row { display: grid; grid-template-columns: 132px 76px 168px minmax(0, 1fr) 132px; gap: 12px; align-items: center; padding: 9px 10px; border-bottom: 1px solid rgba(120, 190, 220, .12); font-size: 11px; }
+.roster-row > * { min-width: 0; }
+.roster-row .xp-cell { width: 100%; overflow: hidden; }
+.roster-row .xp-cell .xp-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
+.roster-row .xp-cell .xp-track { height: 5px; background: #0d1a22; border: 1px solid #29414d; margin: 3px 0; }
+.roster-row .xp-cell .xp-fill { height: 100%; background: #4fd6e8; }
 .roster-row.head { color: var(--cyan2); letter-spacing: 2px; border-bottom-color: var(--line); }
 .hp-mini { height: 5px; background: #16222c; margin-top: 4px; }
 .hp-mini i { display: block; height: 100%; background: var(--green); }

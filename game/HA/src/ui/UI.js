@@ -1288,10 +1288,10 @@ showDropSelect(map, onConfirm, onPick) {
     const perkText = perks.length
       ? perks.map(p => `<span class="green">${esc(p.name)}</span>`).join(' · ')
       : '<span class="muted">无已解锁被动</span>';
-    return `<div style="min-width:132px">
-      <div class="tiny muted">等级 ${info.rank} · ${info.xp} 经验${info.nextThreshold != null ? ` / ${info.nextThreshold}` : ' · 满级'}</div>
-      <div style="height:5px;background:#0d1a22;border:1px solid #29414d;margin:3px 0"><div style="height:100%;width:${pct}%;background:#4fd6e8"></div></div>
-      <div class="tiny">${perkText}</div>
+    return `<div class="xp-cell">
+      <div class="tiny muted xp-line">等级 ${info.rank} · ${info.xp} 经验${info.nextThreshold != null ? ` / ${info.nextThreshold}` : ' · 满级'}</div>
+      <div class="xp-track"><div class="xp-fill" style="width:${pct}%"></div></div>
+      <div class="tiny xp-line">${perkText}</div>
     </div>`;
   }
 
