@@ -1395,6 +1395,27 @@ syncPods() {
       this.visionGroup.add(line);
       lines.push(line);
     }
+    // 调试模式附带：每个存活单位的胶囊底面圆环（玩家青色 / 敌方红色），方便核对碰撞体位置。
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const u = e.get('unit');
+      const tr = e.get('transform');
+      if (!u || u.dormant || !tr) continue;
+      const bp = bodyProfile(e);
+      const r = bp.radius || 0.225;
+      const isPlayer = e.get('team')?.faction === 'player';
+      const pts = [];
+      for (let k = 0; k <= 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        pts.push(new THREE.Vector3(tr.x + Math.cos(a) * r, tr.y + 0.08, tr.z + Math.sin(a) * r));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x7dffb0 : 0xff6a6a, transparent: true, opacity: 0.75, depthTest: false });
+      const ring = new THREE.Line(geo, mat);
+      ring.renderOrder = 20;
+      this.visionGroup.add(ring);
+      lines.push(ring);
+    }
   }
 
   syncZones() {

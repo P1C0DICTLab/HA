@@ -1387,9 +1387,10 @@ export class App {
   directJump() {
     if (!this.directUnit || !this.directUnit.alive) return;
     const ai = this.directUnit.get('ai');
-    if (!ai || (ai.jumpY || 0) > 0.02) return;
-    ai.jumpVel = 5.4;
-    ai.jumpY = 0.001;
+    if (!ai || (ai.jumpY || 0) > 0.02 || ai.swimming) return;
+    // 统一胶囊物理：起跳初速度对应跳跃高度 1.2m（g=18 → v0≈6.57），蹲姿在物理层自动降为约 0.6m。
+    ai.jumpVel = 6.57;
+    ai.jumpY = 0.02;
   }
 
   cycleDirectStance() {
