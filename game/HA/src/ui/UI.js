@@ -138,10 +138,24 @@ export class UI {
       || c.state.totalExtracted > 0 || c.state.completed?.length || c.state.mainDone?.length);
     const html = `
       <div class="screen main-menu-screen">
+        <div class="mm-bg" aria-hidden="true">
+          <div class="mm-grid"></div>
+          <div class="mm-orb mm-orb-a"></div>
+          <div class="mm-orb mm-orb-b"></div>
+          <div class="mm-radar"></div>
+          <div class="mm-scan"></div>
+          <div class="mm-particles"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
         <div class="main-menu">
           <div class="main-hero">
-            <div class="main-kicker">TACTICAL EXTRACTION SIMULATION</div>
-            <div class="menu-title">伊利卡拉</div>
+            <div class="mm-hero-top">
+              <div class="main-kicker">TACTICAL EXTRACTION SIMULATION</div>
+              <div class="mm-live"><i></i>SYSTEM ONLINE</div>
+            </div>
+            <div class="mm-title-wrap">
+              <div class="menu-title">伊利卡拉</div>
+              <div class="mm-title-tag">H.A. // 战术撤离模拟终端</div>
+            </div>
             <div class="menu-sub">IRIKURIA · HA</div>
             <div class="main-hero-line"></div>
             <p class="main-tagline">在失联的殖民地边缘，指挥一支克隆小队完成侦察、交战与撤离。<br>每一次呼吸、每一发子弹和每一个留下的人，都会写进行动记录。</p>
@@ -153,7 +167,7 @@ export class UI {
             </div>
           </div>
           <div class="main-actions">
-            <div class="main-actions-head"><span>作战终端</span><small>OPERATIONS</small></div>
+            <div class="main-actions-head"><span>作战终端</span><small><i class="mm-dot"></i>OPERATIONS</small></div>
             ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
             <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与仓库'}</small></button>
             <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
@@ -163,7 +177,7 @@ export class UI {
             <div class="main-actions-foot"><span>F3 查看性能</span><span>本地存档</span></div>
           </div>
         </div>
-        <div class="main-footer">即时战术 × 搜打撤 · 2.5D / 3D · 克隆体不会回来</div>
+        <div class="main-footer"><span class="mm-foot-line"></span>即时战术 × 搜打撤 · 2.5D / 3D · 克隆体不会回来<span class="mm-foot-line"></span></div>
       </div>`;
     this.show(html, (root) => {
       const continueBtn = root.querySelector('[data-a="continue"]');
