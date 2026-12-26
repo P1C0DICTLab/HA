@@ -103,3 +103,5 @@
 - `index.html` 改为自包含启动壳（内联 CSS/JS/DOM + 压缩 importmap `?v=68`，无外链样式/静态模块/Tally 首屏请求）；新加载界面含环形/条形进度、阶段/提示、字节/速度/用时/ETA、日志终端、错误重试。
 - `App.js` 去除静态 import，改为分阶段动态导入：boot 仅加载数据 + 轻量核心/UI；主菜单不加载 THREE/WorldView/Hud/GameSession；首次进入任务 `_ensureMissionModules` 动态加载重型模块并复用加载壳显示进入战场遮罩。
 - `startMission` async 化，`UI.startFromDeployment` async/await 化并处理失败回滚与防重复点击；`index.html` 版本 `?v=68`。
+## v69 修复（启动后 CSS 丢失）
+- 内联启动壳在首帧后与 `App.js` 并行动态加载 `css/main.css`、`css/ui.css`、`css/hud.css`（`?v=69`），待样式就绪后再执行 `App.boot()` 创建主菜单；首屏仍零外部请求。`index.html` 版本升至 `?v=69`。

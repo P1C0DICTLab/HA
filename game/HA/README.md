@@ -256,3 +256,7 @@ game/HA/
 - `App.js` 去掉全部静态 import，改为分阶段动态导入：`boot` 只先加载数据 + 轻量核心运行库（math / Keybinds / Campaign / legacy / AudioManager）与界面模块（UI / SaveZip），主菜单阶段不再加载 Three.js / WorldView / Hud / GameSession / 模拟系统。
 - 进入任务时 `startMission` 改为 async，通过 `_ensureMissionModules` 按需加载渲染与模拟模块，复用全屏加载壳显示「正在进入战场」进度；`UI.startFromDeployment` 改为 async/await 并在失败时正确回滚部署；所有内部模块经 importmap 带 `?v=68` 版本参数。
 - 启动壳 API（`window.__HA_LOADER__`）支持 `setProgress / addBytes / setTotalBytes / log / fail / finish / beginTask / endTask`，加载/任务遮罩计时器互相清理，避免隐藏竞态。
+## v69 修复（动态加载后界面样式丢失）
+- 原因：v68 初始页改为自包含时移除了 `main.css / ui.css / hud.css` 外链，但未在启动后恢复加载应用样式，导致加载界面结束后主界面无样式。
+- 修复：内联启动壳在首帧之后、与 `App.js` 动态导入并行注入 `css/main.css`、`css/ui.css`、`css/hud.css`（`?v=69`），并等待样式加载完成后再创建主菜单，避免无样式闪屏；加载失败写入启动日志警告但不阻断启动。
+- 初始加载界面仍为纯内联自包含，首屏不请求任何外部文件；`index.html` 全部版本号升至 `?v=69`。
