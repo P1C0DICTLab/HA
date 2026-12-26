@@ -514,18 +514,23 @@ export class WorldView {
   buildAtmosphere() {
     const env = this.world.session?.environment || {};
     const storm = env.sandstorm || 0;
+    this._fogBase = null;
     if (storm > 0.05) {
+      // 沙尘粒子改为相机附近 160m 立方体范围（原先铺满整张地图，单粒 0.65m 根本看不见）。
       const n = 2200;
+      const box = 160;
       const arr = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
-        arr[i * 3] = (Math.random() - 0.5) * this.map.size;
-        arr[i * 3 + 1] = Math.random() * 55 + 2;
-        arr[i * 3 + 2] = (Math.random() - 0.5) * this.map.size;
+        arr[i * 3] = (Math.random() - 0.5) * box;
+        arr[i * 3 + 1] = Math.random() * 46 + 1;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * box;
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-      const m = new THREE.PointsMaterial({ color: 0xd9b06a, size: 0.65, transparent: true, opacity: 0.55, depthWrite: false });
+      const m = new THREE.PointsMaterial({ color: 0xd9b06a, size: 0.55, transparent: true, opacity: 0.5, depthWrite: false });
       this.sand = new THREE.Points(g, m);
+      this.sand.frustumCulled = false;
+      this._sandBox = box;
       this.terrainGroup.add(this.sand);
     }
   }
@@ -964,15 +969,48 @@ syncPods() {
   }
 
   syncAtmosphere(dt) {
+    const env = this.world.session?.environment || {};
+    const storm = Math.max(0, Math.min(1, env.sandstorm || 0));
+    // 风沙与命中惩罚同源：沙暴越大 → 雾越近、背景越黄、沙尘越密；晴天则完全恢复原样。
+    if (this.scene?.fog) {
+      if (!this._fogBase) {
+        this._fogBase = {
+          near: this.scene.fog.near, far: this.scene.fog.far,
+          color: this.scene.fog.color.clone(),
+          bg: this.scene.background?.isColor ? this.scene.background.clone() : null
+        };
+      }
+      const b = this._fogBase;
+      if (storm > 0.05) {
+        const dusty = new THREE.Color(0xc7ad7c);
+        this.scene.fog.color.copy(b.color).lerp(dusty, 0.65 * storm);
+        this.scene.fog.near = b.near * (1 - 0.65 * storm);
+        this.scene.fog.far = b.far * (1 - 0.72 * storm);
+        if (b.bg) this.scene.background.copy(b.bg).lerp(dusty, 0.45 * storm);
+      } else {
+        this.scene.fog.color.copy(b.color);
+        this.scene.fog.near = b.near;
+        this.scene.fog.far = b.far;
+        if (b.bg) this.scene.background.copy(b.bg);
+      }
+    }
     if (!this.sand) return;
     const pos = this.sand.geometry.attributes.position;
-    const wind = this.world.session?.environment?.wind || 8;
+    const wind = env.wind || 8;
+    const cam = (this.mode === 'rts' && this.rts?.target)
+      ? { x: this.rts.target.x, y: 0, z: this.rts.target.z }
+      : this.getCamera().position;
+    const box = this._sandBox || 160, half = box / 2;
+    const wrap = (v, center) => {
+      let d = (v - center) % box;
+      if (d < -half) d += box; else if (d > half) d -= box;
+      return center + d;
+    };
     for (let i = 0; i < pos.count; i++) {
       let x = pos.getX(i) + wind * dt * 1.6;
       let z = pos.getZ(i) + wind * dt * 0.4;
-      const half = this.map.size / 2;
-      if (x > half) x -= this.map.size;
-      if (z > half) z -= this.map.size;
+      x = wrap(x, cam.x);
+      z = wrap(z, cam.z);
       pos.setX(i, x); pos.setZ(i, z);
     }
     pos.needsUpdate = true;

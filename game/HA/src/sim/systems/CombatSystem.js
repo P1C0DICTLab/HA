@@ -164,43 +164,59 @@ export function hitChance(world, shooter, target, w, dist) {
   const ai = shooter.get('ai') || {};
   const def = shooter.get('unit')?.def || {};
   const acc = world.config.sim.accuracy;
+  const envCfg = world.config.sim.environment || {};
+  const isPlayer = shooter.get('team')?.faction === 'player';
   const med = shooter.get('medical');
-  // 技能只影响瞄准/装填等操作速度，不直接提高基础命中率。
-  let chance = baseAccuracyFor(shooter, acc);
-  chance *= (w.def.stability || 1) * (def.stability || 1);
 
+  // ① 基础命中：玩家克隆体用自身 accuracy（保底 0.88，避免高难度下“描边”）；敌人沿用全局 base。
+  let base = baseAccuracyFor(shooter, acc);
+  if (!Number.isFinite(base)) base = acc.base;
+  if (isPlayer) base = Math.max(base, 0.88);
+
+  // ② 交战修正：距离衰减 + 掩体 + 瞄准进度。
   const pref = w.def.preferredRange || 100;
+  let rangeMul = (w.def.stability || 1) * (def.stability || 1);
   if (dist > pref) {
     const t = clamp((dist - pref) / Math.max(1, w.def.range - pref), 0, 1);
-    chance *= 1 - t * acc.rangeFalloff;
+    rangeMul *= 1 - t * acc.rangeFalloff;
   } else if (dist < pref * 0.35) {
-    chance *= 0.9;
+    rangeMul *= 0.9;
   }
-  const tr = shooter.get('transform');
-  const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
-  if (speed > 0.5) chance *= 1 - acc.movePenalty;
-  if (ai.sprint) chance *= 1 - acc.sprintPenalty;
-  if (ai.stance === 'crouch') chance *= 1 + acc.crouchBonus;
-  if (ai.handDisabled) chance *= 0.55;
-  if (ai.suppression > 0) chance *= 1 - (ai.suppression / 100) * acc.suppressionPenalty;
-  if (med) chance *= med.accuracyMul;
-  if (ai.treating) chance *= 0.3;
   const cover = targetCover(world, target, shooter);
-  chance *= 1 - cover * acc.coverPenalty;
+  rangeMul *= 1 - cover * acc.coverPenalty;
+  const aimRatio = clamp((w.aimTime || 0) / Math.max(0.01, aimTimeFor(w, shooter, dist)), 0.3, 1.2);
+  rangeMul *= 0.75 + 0.25 * Math.min(1, aimRatio);
+
+  // ③ 状态系数：移动/冲刺/蹲/压制/手伤/医疗/目标移动/体型合并为一个乘区。
+  let stateMul = 1;
+  const tr = shooter.get('transform');
+  const speed = Math.hypot(tr?.vx || 0, tr?.vz || 0);
+  if (speed > 0.5) stateMul *= 1 - acc.movePenalty * (isPlayer ? 0.6 : 1);
+  if (ai.sprint) stateMul *= 1 - acc.sprintPenalty * (isPlayer ? 0.7 : 1);
+  if (ai.stance === 'crouch') stateMul *= 1 + acc.crouchBonus;
+  if (ai.suppression > 0) stateMul *= 1 - (ai.suppression / 100) * acc.suppressionPenalty;
+  if (ai.handDisabled) stateMul *= 0.65;
+  if (ai.treating) stateMul *= 0.3;
+  if (med) stateMul *= med.accuracyMul;
   const body = bodyProfile(target);
-  // 受弹面积：下蹲明显缩小迎弹面；体型大的单位更容易被命中。
-  chance *= clamp(body.radius / 0.3, 0.65, 1.8) * (0.55 + 0.45 * clamp(body.height / 1.8, 0.45, 1.5));
+  stateMul *= clamp(body.radius / 0.3, 0.65, 1.8) * (0.55 + 0.45 * clamp(body.height / 1.8, 0.45, 1.5));
   const ttr = target.get('transform');
   if (ttr) {
     const tSpeed = Math.hypot(ttr.vx || 0, ttr.vz || 0);
-    if (tSpeed > 1) chance *= 0.88;
+    if (tSpeed > 1) stateMul *= 0.9;
   }
-  const env = world.session?.environment || {};
-  if ((env.sandstorm || 0) > 0.35) chance *= 1 - acc.sandstormAccuracyPenalty * (env.sandstorm || 0);
-  const aimRatio = clamp((w.aimTime || 0) / Math.max(0.01, aimTimeFor(w, shooter, dist)), 0.3, 1.2);
-  chance *= 0.65 + 0.35 * Math.min(1, aimRatio);
-  if (w.def.pellets > 1) chance *= 0.85;
-  return clamp(chance, acc.minChance, acc.maxChance);
+
+  // ④ 环境：沙暴命中惩罚与画面同源（读取 sim.environment.sandstormAccuracyPenalty，修复此前读错字段导致 NaN 永不命中的 bug）。
+  const sand = world.session?.environment?.sandstorm || 0;
+  let envMul = 1;
+  if (sand > 0.05) envMul *= 1 - (envCfg.sandstormAccuracyPenalty ?? 0.35) * sand;
+
+  const pelletMul = w.def.pellets > 1 ? 0.85 : 1;
+  let chance = base * rangeMul * stateMul * envMul * pelletMul;
+  if (!Number.isFinite(chance)) chance = acc.minChance;
+  if (isPlayer) chance = clamp(chance, 0.3, acc.maxChance);
+  else chance = clamp(chance, acc.minChance, acc.maxChance);
+  return chance;
 }
 
 function fireOnce(world, entity, target, w) {
