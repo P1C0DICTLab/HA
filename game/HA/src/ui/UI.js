@@ -2248,11 +2248,19 @@ showDropSelect(map, onConfirm, onPick) {
       authors.forEach(p => addPerson(p, '作者'));
       contributors.forEach(p => addPerson(p, '参与者'));
     }
-    const creditLine = (role, names, desc = '', extraCls = '') => `<div class="about-credit-line${extraCls ? ` ${extraCls}` : ''}"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names"${desc ? ` title="${esc(desc)}"` : ''}>${names.map(esc).join('、')}</span></div>`;
-    const thanksNames = thanks.map(x => typeof x === 'string' ? x : (x?.name || x?.title || '')).filter(Boolean);
+    const creditLine = (role, names, desc = '') => `<div class="about-credit-line"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names"${desc ? ` title="${esc(desc)}"` : ''}>${names.map(esc).join('、')}</span></div>`;
+    // specialThanks 每一项都是独立文案（不一定是人名），按条目分行显示，不加顿号/符号。
+    const thanksTexts = thanks.map(x => {
+      if (typeof x === 'string') return x.trim();
+      if (!x) return '';
+      return String(x.text || x.content || x.name || x.title || '').trim();
+    }).filter(Boolean);
+    const thanksBlock = thanksTexts.length
+      ? `<div class="about-credit-line about-credit-thanks"><span class="about-credit-role">特别感谢：</span><span class="about-credit-names about-thanks-list">${thanksTexts.map(t => `<span class="about-thanks-item">${esc(t)}</span>`).join('')}</span></div>`
+      : '';
     const creditLines = [
       ...[...groups.entries()].filter(([, g]) => g.names.length).map(([role, g]) => creditLine(role, g.names, g.desc)),
-      ...(thanksNames.length ? [creditLine('特别感谢', thanksNames, '', 'about-credit-thanks')] : [])
+      thanksBlock
     ].join('');
     const peoplePanel = `
       <div class="panel">

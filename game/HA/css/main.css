@@ -568,3 +568,7 @@ input[type="number"] { width: 74px; }
   white-space: normal; word-break: break-all; overflow-wrap: anywhere;
   line-height: 1.95;
 }
+/* 特别感谢：每个条目独立成行，不加任何分隔符或列表符号 */
+.about-credit-line.about-credit-thanks .about-thanks-list { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.about-credit-line.about-credit-thanks .about-thanks-item { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.about-credit-line.about-credit-thanks .about-thanks-item + .about-thanks-item { margin-top: 2px; }
