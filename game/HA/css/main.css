@@ -555,3 +555,9 @@ input[type="number"] { width: 74px; }
   .main-action, .main-action::after, .mm-live i, .mm-dot, .mm-title-wrap::after,
   .main-hero-line { animation: none !important; }
 }
+/* ---- 关于页：头衔 + 名称列表（紧凑可扩展） ---- */
+.about-credits { display: flex; flex-direction: column; }
+.about-credit-line { display: flex; align-items: flex-start; gap: 4px; padding: 8px 2px; border-bottom: 1px solid rgba(120, 190, 220, .1); font-size: 12px; line-height: 1.85; }
+.about-credit-line:last-child { border-bottom: none; }
+.about-credit-role { flex: none; color: var(--cyan2); letter-spacing: 1px; white-space: nowrap; }
+.about-credit-names { flex: 1; min-width: 0; color: var(--text); word-break: break-word; overflow-wrap: anywhere; }

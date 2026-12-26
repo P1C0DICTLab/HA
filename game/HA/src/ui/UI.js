@@ -2210,22 +2210,29 @@ showDropSelect(map, onConfirm, onPick) {
   showAbout() {
     const a = this.data.about || {};
     const activeTab = this.aboutTab || 'people';
-    const personRow = (p) => {
-      if (!p) return '';
-      if (typeof p === 'string') return `<div class="about-person"><b>${esc(p)}</b></div>`;
-      return `<div class="about-person" style="padding:10px 12px;border:1px solid #243944;border-radius:6px;background:rgba(10,24,32,.45);margin-bottom:8px">
-        <div class="row between"><b>${esc(p.name || '未署名')}</b><span class="tiny amber">${esc(p.role || '')}</span></div>
-        ${p.desc ? `<div class="tiny muted" style="margin-top:4px;line-height:1.6">${esc(p.desc)}</div>` : ''}
-      </div>`;
-    };
-    const section = (title, list, empty) => {
-      const arr = Array.isArray(list) ? list : [];
-      if (!arr.length) return empty || '';
-      return `<div class="panel-title">${esc(title)}</div><div>${arr.map(personRow).join('')}</div>`;
-    };
     const authors = Array.isArray(a.authors) ? a.authors : [];
     const contributors = Array.isArray(a.contributors) ? a.contributors : [];
     const thanks = Array.isArray(a.specialThanks) ? a.specialThanks : [];
+    // 按“头衔”分组，渲染为「头衔：名称、名称、…」的紧凑列表，人数很多时也不会撑爆页面。
+    const groups = new Map();
+    const addPerson = (p, fallbackRole) => {
+      if (!p) return;
+      const rawName = typeof p === 'string' ? p : (p.name || p.title || '');
+      const name = String(rawName).trim();
+      if (!name) return;
+      const rawRole = typeof p === 'string' ? fallbackRole : (p.role || p.title || fallbackRole);
+      const role = String(rawRole || '参与者').trim().replace(/[:：]+$/, '') || '参与者';
+      if (!groups.has(role)) groups.set(role, []);
+      const list = groups.get(role);
+      if (!list.includes(name)) list.push(name);
+    };
+    authors.forEach(p => addPerson(p, '作者'));
+    contributors.forEach(p => addPerson(p, '参与者'));
+    const creditLine = (role, names) => `<div class="about-credit-line"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names">${names.map(esc).join('、')}</span></div>`;
+    const creditLines = [
+      ...[...groups.entries()].map(([role, names]) => creditLine(role, names)),
+      ...(thanks.length ? [creditLine('特别感谢', thanks.map(x => typeof x === 'string' ? x : (x?.name || x?.title || '')))] : [])
+    ].join('');
     const peoplePanel = `
       <div class="panel">
         <div class="row between" style="margin-bottom:12px">
@@ -2236,9 +2243,7 @@ showDropSelect(map, onConfirm, onPick) {
           </div>
         </div>
         ${activeTab === 'people' ? `
-          ${section('作者', authors, '')}
-          ${section('参与者 / 贡献者', contributors, '')}
-          ${thanks.length ? `<div class="panel-title">特别感谢</div><div class="tiny muted" style="line-height:1.8">${thanks.map(x => `· ${esc(x)}`).join('<br>')}</div>` : ''}
+          ${creditLines ? `<div class="about-credits">${creditLines}</div>` : ''}
           ${(!authors.length && !contributors.length && a.credits) ? `<div class="small muted">${esc(a.credits)}</div>` : ''}
           ${a.extra ? `<div class="sep"></div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
         ` : `
@@ -2263,8 +2268,7 @@ showDropSelect(map, onConfirm, onPick) {
             <div class="small muted" style="line-height:1.9">${esc(a.description || '')}</div>
             <div class="sep"></div>
             <div class="small">版本 <span class="cyan">${esc(a.version || '')}</span></div>
-            <div class="small muted">${authors.length ? `作者：${authors.map(p => esc(p.name || p)).join('、')}` : esc(a.credits || '')}</div>
-            ${contributors.length ? `<div class="small muted">贡献者：${contributors.map(p => esc(p.name || p)).join('、')}</div>` : ''}
+            ${(!(authors.length || contributors.length) && a.credits) ? `<div class="small muted">${esc(a.credits)}</div>` : ''}
           </div>
           ${peoplePanel}
         </div>
