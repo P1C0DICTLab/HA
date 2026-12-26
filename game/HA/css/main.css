@@ -561,3 +561,10 @@ input[type="number"] { width: 74px; }
 .about-credit-line:last-child { border-bottom: none; }
 .about-credit-role { flex: none; color: var(--cyan2); letter-spacing: 1px; white-space: nowrap; }
 .about-credit-names { flex: 1; min-width: 0; color: var(--text); word-break: break-word; overflow-wrap: anywhere; }
+/* 特别感谢：长名单在剩余宽度内自动换行，不横向溢出 */
+.about-credit-line.about-credit-thanks { min-width: 0; }
+.about-credit-line.about-credit-thanks .about-credit-names {
+  display: block; min-width: 0; max-width: 100%;
+  white-space: normal; word-break: break-all; overflow-wrap: anywhere;
+  line-height: 1.95;
+}

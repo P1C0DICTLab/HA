@@ -2248,11 +2248,11 @@ showDropSelect(map, onConfirm, onPick) {
       authors.forEach(p => addPerson(p, '作者'));
       contributors.forEach(p => addPerson(p, '参与者'));
     }
-    const creditLine = (role, names, desc = '') => `<div class="about-credit-line"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names"${desc ? ` title="${esc(desc)}"` : ''}>${names.map(esc).join('、')}</span></div>`;
+    const creditLine = (role, names, desc = '', extraCls = '') => `<div class="about-credit-line${extraCls ? ` ${extraCls}` : ''}"><span class="about-credit-role">${esc(role)}：</span><span class="about-credit-names"${desc ? ` title="${esc(desc)}"` : ''}>${names.map(esc).join('、')}</span></div>`;
     const thanksNames = thanks.map(x => typeof x === 'string' ? x : (x?.name || x?.title || '')).filter(Boolean);
     const creditLines = [
       ...[...groups.entries()].filter(([, g]) => g.names.length).map(([role, g]) => creditLine(role, g.names, g.desc)),
-      ...(thanksNames.length ? [creditLine('特别感谢', thanksNames)] : [])
+      ...(thanksNames.length ? [creditLine('特别感谢', thanksNames, '', 'about-credit-thanks')] : [])
     ].join('');
     const peoplePanel = `
       <div class="panel">

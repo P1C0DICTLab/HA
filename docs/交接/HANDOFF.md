@@ -122,3 +122,5 @@
 - 同步 `data/about.json` 精简后的作者分组到两份 README（主策划 / 程序 / 测试反馈）。`index.html` 升至 `?v=76`。
 ## v77 修复（关于页 [object Object]）
 - 旧版 `a.credits` 兜底文案只接受字符串；`credits` 数组分组不再被当作文本渲染。`index.html` 升至 `?v=77`。
+## v78 更新（特别感谢自动换行）
+- 关于页「特别感谢」行改为在剩余宽度内自动折行，避免长名单溢出。`index.html` 升至 `?v=78`。
