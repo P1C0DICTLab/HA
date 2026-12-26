@@ -530,6 +530,7 @@ input[type="number"] { width: 74px; }
 .main-action:nth-of-type(4) { animation-delay: .28s; }
 .main-action:nth-of-type(5) { animation-delay: .34s; }
 .main-action:nth-of-type(6) { animation-delay: .40s; }
+.main-action:nth-of-type(7) { animation-delay: .46s; }
 @keyframes mmItemIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .main-action::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: linear-gradient(180deg, var(--cyan), transparent); opacity: .25; transition: opacity .16s ease, box-shadow .16s ease; }
 .main-action::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(127, 227, 255, .1), transparent); transform: translateX(-115%); transition: transform .45s ease; }
@@ -572,3 +573,32 @@ input[type="number"] { width: 74px; }
 .about-credit-line.about-credit-thanks .about-thanks-list { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .about-credit-line.about-credit-thanks .about-thanks-item { display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .about-credit-line.about-credit-thanks .about-thanks-item + .about-thanks-item { margin-top: 2px; }
+
+/* ---- 登录 / 云存档 ---- */
+.cloud-modal { width: min(600px, 94vw); }
+.cloud-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
+.cloud-head h2 { margin-bottom: 0; }
+.cloud-loading { padding: 26px 4px 18px; color: var(--muted); font-size: 12px; letter-spacing: 1px; }
+.cloud-tabs { display: flex; gap: 4px; margin: 10px 0 18px; border-bottom: 1px solid var(--line); }
+.cloud-tabs button { border: none; border-bottom: 2px solid transparent; background: transparent; padding: 9px 16px; letter-spacing: 2px; color: var(--muted); clip-path: none; }
+.cloud-tabs button:hover { color: var(--cyan); background: transparent; }
+.cloud-tabs button.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+.cloud-form { display: flex; flex-direction: column; gap: 13px; }
+.cloud-field { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--muted); }
+.cloud-field input { width: 100%; font-family: var(--mono); font-size: 12px; color: var(--text); background: rgba(8, 14, 20, .9); border: 1px solid var(--line); padding: 10px 11px; outline: none; }
+.cloud-field input:focus { border-color: var(--line-strong); }
+.cloud-msg { min-height: 18px; font-size: 11px; line-height: 1.65; }
+.cloud-msg.bad { color: var(--red); }
+.cloud-msg.good { color: var(--green); }
+.cloud-msg.warn { color: var(--amber); }
+.cloud-msg.muted { color: var(--muted); }
+.cloud-account { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); background: rgba(7, 21, 29, .6); margin: 12px 0; }
+.cloud-account b { display: block; margin-top: 3px; font-weight: 500; color: var(--text); word-break: break-all; }
+.cloud-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cloud-card { padding: 12px; border: 1px solid var(--line); background: rgba(7, 21, 29, .45); min-width: 0; }
+.cloud-card .panel-title { margin-bottom: 8px; }
+.cloud-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; line-height: 1.9; color: var(--muted); }
+.cloud-kv b { color: var(--text); font-weight: 500; font-family: var(--mono); font-size: 10px; text-align: right; word-break: break-word; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.cloud-confirm { margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255, 106, 106, .42); background: rgba(255, 106, 106, .06); font-size: 11px; color: var(--text); line-height: 1.7; }
+@media (max-width: 600px) { .cloud-grid { grid-template-columns: 1fr; } }

@@ -134,6 +134,12 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
     this.ui = new UI(this);
     this.campaign.onSaveError = (e) => this.ui?.toast?.(`存档写入失败：${e?.message || e}`, 'bad');
     this.ui.showMainMenu();
+    if (typeof location !== 'undefined') {
+      const authTail = `${location.hash || ''} ${location.search || ''}`;
+      if (/(?:^|[#?&\s])(access_token|refresh_token|error_description|code)=/.test(authTail)) {
+        setTimeout(() => this.ui?.openCloudModal?.(), 500);
+      }
+    }
     if (this.campaign.loadWarning) setTimeout(() => this.ui?.toast?.(this.campaign.loadWarning, 'warn'), 500);
     this.bindGlobal();
     this.setLoading(0.98, 1, '正在完成初始化', '绑定输入与调试面板…');

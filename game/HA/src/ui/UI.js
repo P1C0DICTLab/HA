@@ -14,6 +14,19 @@ const fmtTime = (s) => {
   const m = Math.floor(s / 60), ss = Math.floor(s % 60);
   return `${m}:${String(ss).padStart(2, '0')}`;
 };
+const fmtBytes = (n) => {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / 1024 / 1024).toFixed(2)} MB`;
+};
+const fmtDateTime = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 function keybindGroupsHtml(binds, settings) {
   const cards = KEYBIND_GROUPS.map(group => {
@@ -71,6 +84,9 @@ export class UI {
     this.deployment = null;
     this.shopTab = 'weapons';
     this.current = null;
+    this._cloudModalSeq = 0;
+    this._cloudModalTab = 'login';
+    this._cloudModalOpening = false;
   }
 
   campaignForSandbox() {
@@ -172,6 +188,7 @@ export class UI {
             <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span></button>
             <button class="main-action" data-a="tutorial"><span>教程</span></button>
             <button class="main-action" data-a="sandbox"><span>沙盒模式</span></button>
+            <button class="main-action" data-a="cloud"><span>${this.app.cloud?.loggedIn ? '云存档' : '登录 / 云存档'}</span></button>
             <button class="main-action" data-a="settings"><span>设置</span></button>
             <button class="main-action" data-a="about"><span>关于</span></button>
             <div class="main-actions-foot"><span>F3 查看性能</span><span>本地存档</span></div>
@@ -185,6 +202,7 @@ export class UI {
       root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
       root.querySelector('[data-a="tutorial"]').onclick = () => this.showTutorial();
       root.querySelector('[data-a="sandbox"]').onclick = () => this.showSandbox();
+      root.querySelector('[data-a="cloud"]').onclick = () => this.openCloudModal();
       const endingBtn = root.querySelector('[data-a="ending"]');
       if (endingBtn) endingBtn.onclick = () => this.showEndingChoice();
       root.querySelector('[data-a="settings"]').onclick = () => this.showSettings();
@@ -1989,6 +2007,7 @@ showDropSelect(map, onConfirm, onPick) {
             <div class="row wrap" style="margin-top:10px">
               <button class="primary" id="export-save">导出 ZIP 存档</button>
               <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">导入 ZIP<input type="file" id="import-save" accept=".zip,application/zip,application/json" style="display:none"></label>
+              <button id="cloud-save-btn">${this.app.cloud?.loggedIn ? '云存档' : '登录 / 云存档'}</button>
             </div>
             <div class="tiny muted" id="save-status" style="margin-top:8px"></div>
           </div>
@@ -2038,6 +2057,7 @@ showDropSelect(map, onConfirm, onPick) {
         if (el) el.oninput = () => save();
       }
       root.querySelector('#reset-campaign').onclick = () => this.confirmNewCampaign();
+      root.querySelector('#cloud-save-btn').onclick = () => this.openCloudModal();
 
       // ---------------------------------------------------------- keybinds
       const groupsEl = root.querySelector('#keybind-groups');
@@ -2346,12 +2366,269 @@ showDropSelect(map, onConfirm, onPick) {
     });
   }
 
+  // --------------------------------------------------------------- cloud save
+  updateCloudEntry() {
+    const text = this.app.cloud?.loggedIn ? '云存档' : '登录 / 云存档';
+    const main = this.root.querySelector('[data-a="cloud"] span');
+    if (main) main.textContent = text;
+    const sb = this.root.querySelector('#cloud-save-btn');
+    if (sb) sb.textContent = text;
+  }
+
+  _mountCloudModal(html, onMount) {
+    this.modal(html, (root) => {
+      root.querySelectorAll('[data-x="close"]').forEach(b => { b.onclick = () => this.closeModal(); });
+      const bg = root.querySelector('.modal-bg');
+      if (bg) bg.onclick = (ev) => { if (ev.target === bg) this.closeModal(); };
+      if (onMount) onMount(root);
+    });
+  }
+
+  async openCloudModal(opts = {}) {
+    if (this._cloudModalOpening) return;
+    this._cloudModalOpening = true;
+    const seq = ++this._cloudModalSeq;
+    this._mountCloudModal(`
+      <div class="modal panel cloud-modal">
+        <div class="cloud-head"><h2>云存档</h2><button class="small-btn" data-x="close">关闭</button></div>
+        <div class="cloud-loading">正在连接云存档服务…</div>
+      </div>`);
+    try {
+      if (!this.app.cloud) {
+        const mod = await import('../cloud/CloudService.js');
+        this.app.cloud = new mod.CloudService();
+      }
+      await this.app.cloud.init();
+    } catch (e) {
+      this._cloudModalOpening = false;
+      if (seq !== this._cloudModalSeq) return;
+      this._mountCloudModal(`
+        <div class="modal panel cloud-modal">
+          <div class="cloud-head"><h2>云存档</h2><button class="small-btn" data-x="close">关闭</button></div>
+          <div class="cloud-msg bad">${esc(e?.message || '无法连接云服务')}</div>
+        </div>`);
+      return;
+    }
+    this._cloudModalOpening = false;
+    if (seq !== this._cloudModalSeq) return;
+    this._cloudModalTab = opts.tab || this._cloudModalTab || 'login';
+    await this.renderCloudModal(opts);
+  }
+
+  async renderCloudModal(opts = {}) {
+    const cloud = this.app.cloud;
+    if (!cloud) { await this.openCloudModal(opts); return; }
+    const seq = ++this._cloudModalSeq;
+    const closeBtn = '<button class="small-btn" data-x="close">关闭</button>';
+    if (!cloud.loggedIn) {
+      const tab = this._cloudModalTab === 'signup' ? 'signup' : 'login';
+      const isSignup = tab === 'signup';
+      this._mountCloudModal(`
+        <div class="modal panel cloud-modal">
+          <div class="cloud-head"><h2>云存档</h2>${closeBtn}</div>
+          <div class="cloud-tabs">
+            <button type="button" data-cloud-tab="login" class="${isSignup ? '' : 'active'}">登录</button>
+            <button type="button" data-cloud-tab="signup" class="${isSignup ? 'active' : ''}">注册</button>
+          </div>
+          <form id="cloud-auth-form" class="cloud-form" autocomplete="on">
+            <label class="cloud-field"><span>邮箱</span><input id="cloud-email" type="email" autocomplete="email" required></label>
+            <label class="cloud-field"><span>密码</span><input id="cloud-password" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" required></label>
+            ${isSignup ? '<label class="cloud-field"><span>确认密码</span><input id="cloud-password2" type="password" autocomplete="new-password" required></label>' : ''}
+            <div id="cloud-msg" class="cloud-msg muted">不登录也可继续使用本地存档；云存档每账号上限 100 KB。</div>
+            <button class="primary" id="cloud-submit" type="submit">${isSignup ? '注册' : '登录'}</button>
+          </form>
+        </div>`, (root) => {
+        root.querySelectorAll('[data-cloud-tab]').forEach(b => {
+          b.onclick = () => {
+            this._cloudModalTab = b.dataset.cloudTab;
+            this.renderCloudModal(opts);
+          };
+        });
+        const form = root.querySelector('#cloud-auth-form');
+        const msg = root.querySelector('#cloud-msg');
+        const submit = root.querySelector('#cloud-submit');
+        const showMsg = (text, kind = 'muted') => {
+          if (!msg) return;
+          msg.className = `cloud-msg ${kind}`;
+          msg.textContent = text;
+        };
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          if (submit.disabled) return;
+          const email = root.querySelector('#cloud-email').value.trim();
+          const pass = root.querySelector('#cloud-password').value;
+          const pass2 = root.querySelector('#cloud-password2')?.value;
+          if (!email || !pass) { showMsg('请填写邮箱和密码', 'bad'); return; }
+          if (isSignup) {
+            if (pass.length < 6) { showMsg('密码至少需要 6 位', 'bad'); return; }
+            if (pass !== pass2) { showMsg('两次输入的密码不一致', 'bad'); return; }
+          }
+          submit.disabled = true;
+          showMsg(isSignup ? '注册中…' : '登录中…', 'muted');
+          try {
+            if (isSignup) {
+              const r = await cloud.signUp(email, pass);
+              if (r.needConfirm) {
+                showMsg('注册成功，请前往邮箱点击确认链接后再登录。', 'good');
+                root.querySelector('#cloud-password').value = '';
+                const p2 = root.querySelector('#cloud-password2');
+                if (p2) p2.value = '';
+                submit.disabled = false;
+                return;
+              }
+              this.updateCloudEntry();
+              this.toast('注册成功并已登录', 'good');
+              await this.renderCloudModal(opts);
+            } else {
+              await cloud.signIn(email, pass);
+              this.updateCloudEntry();
+              this.toast('已登录', 'good');
+              await this.renderCloudModal(opts);
+            }
+          } catch (e) {
+            showMsg(e?.message || '操作失败', 'bad');
+            submit.disabled = false;
+          }
+        };
+      });
+      return;
+    }
+
+    // 已登录：先显示读取状态，再拉取云端存档记录。
+    this._mountCloudModal(`
+      <div class="modal panel cloud-modal">
+        <div class="cloud-head"><h2>云存档</h2>${closeBtn}</div>
+        <div class="cloud-loading">正在读取云端存档…</div>
+      </div>`);
+    let record = null;
+    let loadError = null;
+    try {
+      record = await cloud.getCloudSave();
+    } catch (e) {
+      loadError = e?.message || '读取云端存档失败';
+    }
+    if (seq !== this._cloudModalSeq) return;
+
+    const campaign = this.mainCampaign || this.app.campaign;
+    const localText = cloud.serializePayload(cloud.buildPayload(campaign));
+    const localBytes = cloud.byteLength(localText);
+    const overLimit = localBytes > 100 * 1024;
+    const inMission = !!(this.app.session || this.app.missionCampaign);
+    const canOperate = !inMission && !loadError;
+    const uploadDisabled = !canOperate || overLimit;
+    const restoreDisabled = !canOperate || !record;
+    this._mountCloudModal(`
+      <div class="modal panel cloud-modal">
+        <div class="cloud-head"><h2>云存档</h2>${closeBtn}</div>
+        <div class="cloud-account">
+          <div><div class="tiny muted">当前账号</div><b>${esc(cloud.user?.email || '已登录')}</b></div>
+          <button class="small-btn" id="cloud-logout">退出登录</button>
+        </div>
+        <div class="cloud-grid">
+          <div class="cloud-card">
+            <div class="panel-title">本地存档</div>
+            <div class="cloud-kv"><span>保存方式</span><b>自动本地存档</b></div>
+            <div class="cloud-kv"><span>大小</span><b>${fmtBytes(localBytes)} / 100 KB</b></div>
+            ${overLimit ? '<div class="cloud-msg bad">当前本地存档超过 100 KB，无法上传。</div>' : ''}
+          </div>
+          <div class="cloud-card">
+            <div class="panel-title">云端存档</div>
+            ${loadError
+              ? `<div class="cloud-msg bad">${esc(loadError)}</div>`
+              : record
+                ? `<div class="cloud-kv"><span>更新时间</span><b>${esc(fmtDateTime(record.updated_at))}</b></div>
+                   <div class="cloud-kv"><span>占用</span><b>${fmtBytes(record.size_bytes)} / 100 KB</b></div>
+                   <div class="cloud-kv"><span>格式版本</span><b>v${Number(record.save_version) || 2}</b></div>`
+                : '<div class="cloud-msg muted">云端暂无存档</div>'}
+          </div>
+        </div>
+        ${inMission ? '<div class="cloud-msg warn" style="margin-top:10px">任务进行中，请返回主菜单后再操作云存档。</div>' : ''}
+        <div id="cloud-msg" class="cloud-msg muted" style="margin-top:10px"></div>
+        <div class="cloud-actions">
+          <button class="primary" id="cloud-upload" ${uploadDisabled ? 'disabled' : ''}>上传到云端</button>
+          <button id="cloud-restore" ${restoreDisabled ? 'disabled' : ''}>从云端恢复</button>
+          <button id="cloud-refresh">刷新</button>
+        </div>
+        <div id="cloud-restore-confirm" class="cloud-confirm" style="display:none">
+          从云端恢复将覆盖当前本地存档进度，确定继续？
+          <div class="row" style="gap:8px;margin-top:8px">
+            <button class="danger" id="cloud-restore-yes">确认恢复</button>
+            <button id="cloud-restore-no">取消</button>
+          </div>
+        </div>
+      </div>`, (root) => {
+      const msg = root.querySelector('#cloud-msg');
+      const showMsg = (text, kind = 'muted') => {
+        if (!msg) return;
+        msg.className = `cloud-msg ${kind}`;
+        msg.textContent = text;
+      };
+      const uploadBtn = root.querySelector('#cloud-upload');
+      const restoreBtn = root.querySelector('#cloud-restore');
+      const confirmBox = root.querySelector('#cloud-restore-confirm');
+
+      root.querySelector('#cloud-logout').onclick = async () => {
+        try {
+          await cloud.signOut();
+          this.updateCloudEntry();
+          this.toast('已退出登录', 'info');
+          await this.renderCloudModal(opts);
+        } catch (e) {
+          showMsg(e?.message || '退出失败', 'bad');
+        }
+      };
+      root.querySelector('#cloud-refresh').onclick = () => this.renderCloudModal(opts);
+
+      uploadBtn.onclick = async () => {
+        if (uploadBtn.disabled) return;
+        uploadBtn.disabled = true;
+        showMsg('正在上传…', 'muted');
+        try {
+          const meta = await cloud.uploadSave(cloud.buildPayload(campaign));
+          this.toast(`已上传云存档（${fmtBytes(meta?.size_bytes)}）`, 'good');
+          await this.renderCloudModal(opts);
+        } catch (e) {
+          showMsg(e?.message || '上传失败', 'bad');
+          uploadBtn.disabled = false;
+        }
+      };
+
+      restoreBtn.onclick = () => {
+        if (restoreBtn.disabled || !record) return;
+        if (confirmBox) confirmBox.style.display = 'block';
+        showMsg('请确认是否覆盖本地存档。', 'warn');
+      };
+      root.querySelector('#cloud-restore-no').onclick = () => {
+        if (confirmBox) confirmBox.style.display = 'none';
+        showMsg('', 'muted');
+      };
+      root.querySelector('#cloud-restore-yes').onclick = () => {
+        try {
+          let payload;
+          try { payload = JSON.parse(record.payload); }
+          catch { throw new Error('云端存档 JSON 已损坏'); }
+          const r = campaign.importState(payload);
+          if (!r.ok) throw new Error(r.reason || '存档格式无效');
+          this.app.refreshKeybinds();
+          this.closeModal();
+          this.toast('已从云端恢复存档', 'good');
+          this.showMainMenu();
+        } catch (e) {
+          showMsg(e?.message || '恢复失败', 'bad');
+        }
+      };
+    });
+  }
+
   // -------------------------------------------------------------------- modal
   modal(html, mount) {
     this.modalRoot.innerHTML = `<div class="modal-bg">${html}</div>`;
     if (mount) mount(this.modalRoot);
   }
-  closeModal() { this.modalRoot.innerHTML = ''; }
+  closeModal() {
+    this._cloudModalSeq = (this._cloudModalSeq || 0) + 1;
+    this.modalRoot.innerHTML = '';
+  }
 
   toast(text, kind = 'info') {
     const el = document.createElement('div');
