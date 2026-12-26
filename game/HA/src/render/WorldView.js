@@ -367,79 +367,74 @@ export class WorldView {
     this.blockGroup.add(mesh);
   }
 
-  /** 低模草树装饰：每个 16m 区块一个 InstancedMesh；按相机距离/缩放置换 visible，缩小后不渲染。 */
+  /** 低模草树装饰：全图统一 1 个树 InstancedMesh + 1 个草 InstancedMesh（不按区块拆分）。 */
   buildDecor() {
     const decor = this.map.decor || [];
     if (!this.decorGroup) return;
-    // 先清掉上一批子网格与几何体，避免清场重建后重复渲染/显存泄漏。
     for (const child of [...this.decorGroup.children]) {
       this.decorGroup.remove(child);
       try { child.geometry?.dispose?.(); } catch {}
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const m of mats) { try { m?.dispose?.(); } catch {} }
     }
-    this.decorChunks = [];
+    this.treeInstanced = null;
+    this.grassInstanced = null;
     this._decorMaskApplied = false;
-    if (!decor.length) return;
-    const chunkSize = 32;
-    const chunks = new Map();
+    const trees = [], grass = [];
     for (const d of decor) {
       if (!d.alive) continue;
-      const cx = Math.floor(d.x / chunkSize), cz = Math.floor(d.z / chunkSize);
-      const k = cx + ',' + cz;
-      let c = chunks.get(k);
-      if (!c) { c = { trees: [], grass: [] }; chunks.set(k, c); }
-      if (d.type === 'tree') c.trees.push(d); else c.grass.push(d);
+      if (d.type === 'tree') trees.push(d); else grass.push(d);
     }
-    const treeGeo = this.makeTreeGeometry();
-    const grassGeo = this.makeGrassGeometry();
-    const treeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const grassMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-    for (const c of chunks.values()) {
-      const mk = (list, geo, mat, isTree) => {
-        if (!list.length) return null;
-        const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-        mesh.frustumCulled = false;
-        list.forEach((d, i) => {
-          dummy.position.set(d.x, d.y, d.z);
-          dummy.rotation.set(0, d.rot || 0, 0);
-          const s = d.scale || 1;
-          dummy.scale.setScalar(s);
-          dummy.updateMatrix();
-          mesh.setMatrixAt(i, dummy.matrix);
-          col.set(isTree ? (d.tint || '#3f6b3a') : (d.tint || '#6f8f4a'));
+    const fill = (mesh, list, isTree) => {
+      list.forEach((d, i) => {
+        dummy.position.set(d.x, d.y, d.z);
+        dummy.rotation.set(0, d.rot || 0, 0);
+        dummy.scale.setScalar(d.scale || 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        if (!isTree) {
+          col.set(d.tint || '#6f8f4a');
           mesh.setColorAt(i, col);
-        });
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.visible = false;
-        this.decorGroup.add(mesh);
-        return mesh;
-      };
-      const treeMesh = mk(c.trees, treeGeo, treeMat, true);
-      const grassMesh = mk(c.grass, grassGeo, grassMat, false);
-      if (treeMesh || grassMesh) {
-        const first = c.trees[0] || c.grass[0];
-        this.decorChunks.push({ treeMesh, grassMesh, x: first.x, z: first.z, treeCount: c.trees.length, grassCount: c.grass.length });
-      }
+        }
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+    };
+    if (trees.length) {
+      const geo = this.makeTreeGeometry();
+      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+      const mesh = new THREE.InstancedMesh(geo, mat, trees.length);
+      fill(mesh, trees, true);
+      this.treeInstanced = mesh;
+      this.decorGroup.add(mesh);
     }
-    this._decorMaskApplied = false;
+    if (grass.length) {
+      const geo = this.makeGrassGeometry();
+      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+      const mesh = new THREE.InstancedMesh(geo, mat, grass.length);
+      fill(mesh, grass, false);
+      this.grassInstanced = mesh;
+      this.decorGroup.add(mesh);
+    }
   }
 
   makeTreeGeometry() {
-    // 低模树：树干（棕）+ 双层锥形树冠，合并为一个几何体的近似：用两个几何体分组显示
-    const g = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 2.0, 5), new THREE.MeshLambertMaterial({ color: 0x6b4a2f }));
+    // 低模树：棕色树干 + 双层绿色锥形树冠；颜色烘进顶点色（单 InstancedMesh 保留树干/树冠配色）。
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f });
+    const crownMat = new THREE.MeshLambertMaterial({ color: 0x3f6b3a });
+    const crownMat2 = new THREE.MeshLambertMaterial({ color: 0x4a7a42 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 2.0, 5), trunkMat);
     trunk.position.y = 1.0;
-    const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const crown1 = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.9, 6), crownMat);
     crown1.position.y = 2.4;
-    const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.5, 6), crownMat);
+    const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.5, 6), crownMat2);
     crown2.position.y = 3.35;
-    g.add(trunk, crown1, crown2);
-    // InstancedMesh 需要单一几何体：把树的几块简单合并成 BufferGeometry
     const merged = this.mergeGeometries([trunk, crown1, crown2]);
     return merged || new THREE.ConeGeometry(1.0, 3.5, 6);
   }
@@ -455,62 +450,49 @@ export class WorldView {
 
   mergeGeometries(meshes) {
     try {
+      const hasColor = meshes.some(m => m.isMesh && m.material?.color);
       const geos = meshes.map(m => {
         const g = (m.geometry || m).clone();
-        // 用 position/rotation/scale 组合出真实矩阵（Mesh.matrix 默认是单位阵，必须先 updateMatrix）
         if (m.isMesh || m.isObject3D) { m.updateMatrix(); g.applyMatrix4(m.matrix); }
         else if (m.matrix) g.applyMatrix4(m.matrix);
-        const nonIndexed = g.index ? g.toNonIndexed() : g;
-        return nonIndexed;
+        return g.index ? g.toNonIndexed() : g;
       });
       const total = geos.reduce((s, g) => s + g.attributes.position.count, 0);
       const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+      const cols = hasColor ? new Float32Array(total * 3) : null;
       let o = 0;
-      for (const g of geos) {
+      for (let i = 0; i < geos.length; i++) {
+        const g = geos[i];
         g.computeVertexNormals?.();
+        const n = g.attributes.position.count;
         pos.set(g.attributes.position.array, o * 3);
         if (g.attributes.normal) nor.set(g.attributes.normal.array, o * 3);
-        o += g.attributes.position.count;
+        const m = meshes[i];
+        if (cols && m.isMesh && m.material?.color) {
+          const c = m.material.color;
+          for (let k = 0; k < n; k++) { cols[(o + k) * 3] = c.r; cols[(o + k) * 3 + 1] = c.g; cols[(o + k) * 3 + 2] = c.b; }
+        }
+        o += n;
       }
       const out = new THREE.BufferGeometry();
       out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      if (cols) out.setAttribute('color', new THREE.BufferAttribute(cols, 3));
       return out;
     } catch { return null; }
   }
 
-  /** 相机拉近到阈值才渲染草树：接管视角按距离（树 ~160m、草 ~75m）；RTS 按缩放级别（放大到够近才显示，缩小时整块隐藏避免卡顿）。 */
+  /** 草树可见性：direct 第三人称 / 3d 观察视角恒可见；RTS 仅在镜头放大到阈值内时显示（缩小时整批隐藏避免卡顿）。 */
   updateDecorVisibility() {
-    if (!this.decorChunks?.length) return;
-    const q = this.quality || this.qualityLevel || 'medium';
-    const treeMax = q === 'low' ? 200 : 300;
-    const grassMax = q === 'low' ? 100 : 165;
+    if (!this.treeInstanced && !this.grassInstanced) return;
     if (this.mode === 'rts' && this.rts) {
-      // RTS 正交相机本体在 800m 外（固定距离），不能用 camera.position 判断，必须用镜头焦点 target + 当前缩放 zoom。
-      const t = this.rts.target;
       const zoom = this.rts.zoom || 42;
-      const span = zoom * (this.rts.aspect || 1.6);
-      const treeVisible = zoom <= 220;
-      const grassVisible = zoom <= 115;
-      for (const c of this.decorChunks) {
-        const d = Math.hypot(t.x - c.x, t.z - c.z);
-        if (c.treeMesh) c.treeMesh.visible = treeVisible && d <= Math.max(treeMax, span + 40);
-        if (c.grassMesh) c.grassMesh.visible = grassVisible && d <= Math.max(grassMax, span + 24);
-      }
+      if (this.treeInstanced) this.treeInstanced.visible = zoom <= 260;
+      if (this.grassInstanced) this.grassInstanced.visible = zoom <= 130;
       return;
     }
-    let ref = null;
-    let focus = null;
-    if (this.mode === 'direct' && this.directCamera) ref = this.directCamera.position;
-    else if (this.mode === '3d' && this.orbitCamera) { ref = this.orbitCamera.position; focus = this.orbit?.target || null; }
-    if (!ref) return;
-    for (const c of this.decorChunks) {
-      // 3D 轨道视角：既按镜头距离，也按镜头焦点距离做双重宽松判定，避免镜头较高时整片消失。
-      let d = Math.hypot(ref.x - c.x, ref.y - c.y, ref.z - c.z);
-      if (focus && Number.isFinite(focus.x)) d = Math.min(d, Math.hypot(focus.x - c.x, focus.z - c.z) + 30);
-      if (c.treeMesh) c.treeMesh.visible = d <= treeMax;
-      if (c.grassMesh) c.grassMesh.visible = d <= grassMax;
-    }
+    if (this.treeInstanced) this.treeInstanced.visible = true;
+    if (this.grassInstanced) this.grassInstanced.visible = true;
   }
 
   /** 清场：投放/落舱/爆炸按半径清除草树（8m 内全清、8–16m 概率衰减由地图层计算 alive）。 */

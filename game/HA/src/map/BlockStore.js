@@ -1,9 +1,12 @@
 /**
- * 0.5m 体素方块系统（增量稀疏存储）。
- * - 每块 { ix, iy, iz, mat, hp, maxHp, feature, hidden, bridge }；世界坐标覆盖 [i*0.5, (i+1)*0.5)。
- * - 只是增量数据：只存被建筑/桥/隐藏掩体/玩家改动过的体素，未存储处就是纯地形。
- * - 纯视觉装饰（草/树外观）不在 BlockStore 里，挂在 decor 列表；挂在方块上的装饰随父块一起删除。
- * - 不做结构坍塌：悬空块保留。
+ * 0.5m 体素方块系统（增量稀疏存储，v2 重写对齐与批量写入）。
+ *
+ * 坐标约定（全部严格对齐到 0.5m 世界网格）：
+ * - 体素 (ix, iy, iz) 精确覆盖世界空间 [ix*cs, (ix+1)*cs) × [iy*cs, (iy+1)*cs) × [iz*cs, (iz+1)*cs)；
+ * - 所有批量接口（addBox / addBoxCells / addRing / addPrefab / addColumn）都只写整数格，
+ *   不会再出现“同一块被相邻 addBox/addRing 重复覆盖、墙厚 1.0/1.5m 忽厚忽薄、角部重叠”的问题；
+ * - 批量写入默认 skip 已存在方块（overwrite=false），避免后写的地基/相邻结构覆盖前一个结构的血量、材质和 feature 归属；
+ * - 只存被建筑/桥/隐藏掩体/玩家改动过的体素，未存储处就是纯地形；不做结构坍塌。
  */
 export const BLOCK_CELL = 0.5;
 export const STEP_HEIGHT = 0.5;
@@ -36,17 +39,29 @@ export class BlockStore {
     this.featureColumns = new Map();  // feature.id -> Set("ix,iy,iz")
     this.version = 0;
     this.lastDamage = null;
-    this.onBlockRemoved = opts.onBlockRemoved || null; // ({x,y,z,block}) => void
+    this.onBlockRemoved = opts.onBlockRemoved || null;
   }
 
   key(ix, iy, iz) { return ix + ',' + iy + ',' + iz; }
   colKey(ix, iz) { return ix + ',' + iz; }
   cellOf(x, y, z) {
-    return { ix: Math.floor(x / this.cell), iy: Math.floor(y / this.cell), iz: Math.floor(z / this.cell) };
+    const cs = this.cell;
+    return { ix: Math.floor(x / cs), iy: Math.floor(y / cs), iz: Math.floor(z / cs) };
   }
   material(mat) { return this.materials[mat] || this.materials.concrete; }
+  /** 世界 x 所在体素列（严格 floor）。 */
+  ixAt(x) { return Math.floor(x / this.cell); }
+  izAt(z) { return Math.floor(z / this.cell); }
+  /** 以格数计的长方体跨度：保证覆盖精确的整数格，中心最多偏移 0.25m（上游对齐后偏移为 0）。 */
+  spanCells(center, size) {
+    const cs = this.cell;
+    const count = Math.max(1, Math.round(size / cs));
+    const i0 = Math.round((center - (count * cs) / 2) / cs);
+    return { i0, i1: i0 + count - 1, count };
+  }
+  cellCenter(ix) { return (ix + 0.5) * this.cell; }
 
-  /** 写一个方块（同位置覆盖）。 */
+  /** 写一个方块（同位置覆盖，供玩家改动/单个写入使用）。 */
   addBlock(ix, iy, iz, opts = {}) {
     const mat = opts.mat || 'concrete';
     const mdef = this.material(mat);
@@ -63,12 +78,20 @@ export class BlockStore {
       bridge: !!opts.bridge
     };
     this.blocks.set(k, block);
-    let col = this.columns.get(this.colKey(ix, iz));
-    if (!col) { col = new Set(); this.columns.set(this.colKey(ix, iz), col); }
+    const ck = this.colKey(ix, iz);
+    let col = this.columns.get(ck);
+    if (!col) { col = new Set(); this.columns.set(ck, col); }
     col.add(iy);
     if (block.feature) this._tagFeature(block.feature, k);
     this.version++;
     return block;
+  }
+
+  /** 批量内部写入：已存在且 overwrite=false 时跳过，不覆盖原方块的血量/材质/feature。 */
+  _put(ix, iy, iz, opts, overwrite) {
+    if (!overwrite && this.blocks.has(this.key(ix, iy, iz))) return false;
+    this.addBlock(ix, iy, iz, opts);
+    return true;
   }
 
   _tagFeature(feature, k) {
@@ -109,86 +132,153 @@ export class BlockStore {
     const g = this.groundAt(cx, cz);
     return Number.isFinite(g) ? g : fallback;
   }
+  _groundCell(cx, cz, fallbackY) {
+    const g = this._groundSample(cx, cz, fallbackY);
+    return Math.floor((Number.isFinite(g) ? g : fallbackY) / this.cell);
+  }
 
-  /**
-   * 实心长方体（以 0.5m 对齐）。默认自动补地基：每列从地面（0.5m 网格向下取整）一直填到顶面，
-   * 这样建筑落在不平地面上也不会悬空。桥面/楼板传 { foundation: false }。
-   */
-  addBox(x, z, w, d, baseY, height, feature = null, opts = {}) {
+  /** 按列写入竖直区间 [iy0, iy1]（含端点）。opts.foundation 为 true 时自动从地面补到 iy0-1。 */
+  addColumnCells(ix, iz, iy0, iy1, feature = null, opts = {}) {
     const cs = this.cell;
     const mat = this._featureMat(feature, opts);
-    const ix0 = Math.floor((x - w / 2) / cs);
-    const ix1 = Math.ceil((x + w / 2) / cs) - 1;
-    const iz0 = Math.floor((z - d / 2) / cs);
-    const iz1 = Math.ceil((z + d / 2) / cs) - 1;
-    const iyTop = Math.max(Math.ceil((baseY + height) / cs) - 1, Math.floor(baseY / cs));
-    const iyBase = Math.floor(baseY / cs);
+    const overwrite = opts.overwrite === true;
+    const foundation = opts.foundation === true;
+    const a = Math.min(iy0, iy1), b = Math.max(iy0, iy1);
+    const hp = opts.hp || null;
+    let n = 0;
+    let start = a;
+    if (foundation) {
+      const colGround = this._groundCell(this.cellCenter(ix), this.cellCenter(iz), a * cs);
+      start = Math.min(a, colGround);
+    }
+    for (let iy = start; iy <= b; iy++) {
+      const isFoundation = iy < a;
+      const hpVal = isFoundation
+        ? (opts.foundationHp ?? hp ?? Math.max(180, this.material(mat).hp * 0.6))
+        : (hp ?? undefined);
+      if (this._put(ix, iy, iz, {
+        mat, feature,
+        hidden: !!opts.hidden,
+        bridge: !!opts.bridge, hp: hpVal, destroyable: opts.destroyable
+      }, overwrite)) n++;
+    }
+    return n;
+  }
+
+  /** 仅补地基：从地形填入到 baseIy-1（不碰 baseIy 及以上）。 */
+  ensureFoundation(ix, iz, baseIy, feature = null, opts = {}) {
+    const cs = this.cell;
+    const mat = this._featureMat(feature, opts);
+    const colGround = this._groundCell(this.cellCenter(ix), this.cellCenter(iz), baseIy * cs);
+    let n = 0;
+    for (let iy = colGround; iy < baseIy; iy++) {
+      const hpVal = opts.hp ?? Math.max(180, this.material(mat).hp * 0.6);
+      if (this._put(ix, iy, iz, { mat, feature, hidden: !!opts.hidden, hp: hpVal, destroyable: opts.destroyable }, opts.overwrite === true)) n++;
+    }
+    return n;
+  }
+
+  /** 按格坐标写长方体：ix0..ix1 / iz0..iz1 为闭区间格子；baseIy 为底面格号；hCells 为竖直格数。 */
+  addBoxCells(ix0, iz0, ix1, iz1, baseIy, hCells, feature = null, opts = {}) {
+    const cs = this.cell;
+    const mat = this._featureMat(feature, opts);
+    const h = Math.max(1, Math.round(hCells));
+    const iyTop = baseIy + h - 1;
+    const overwrite = opts.overwrite === true;
     const foundation = opts.foundation !== false;
     const hp = opts.hp || null;
     let n = 0;
     for (let iz = iz0; iz <= iz1; iz++) {
       for (let ix = ix0; ix <= ix1; ix++) {
-        const cx = (ix + 0.5) * cs, cz = (iz + 0.5) * cs;
-        const colGround = foundation ? Math.floor(this._groundSample(cx, cz, baseY) / cs) : iyBase;
-        const iy0 = Math.min(iyBase, colGround);
+        let iy0 = baseIy;
+        if (foundation) {
+          const colGround = this._groundCell(this.cellCenter(ix), this.cellCenter(iz), baseIy * cs);
+          iy0 = Math.min(baseIy, colGround);
+        }
         for (let iy = iy0; iy <= iyTop; iy++) {
-          const isFoundation = iy < iyBase;
-          this.addBlock(ix, iy, iz, {
+          const isFoundation = iy < baseIy;
+          const hpVal = isFoundation
+            ? (opts.foundationHp ?? hp ?? Math.max(180, this.material(mat).hp * 0.6))
+            : (hp ?? undefined);
+          if (this._put(ix, iy, iz, {
             mat, feature, hidden: !!opts.hidden, bridge: !!opts.bridge,
-            hp: isFoundation ? (opts.foundationHp ?? hp ?? Math.max(180, this.material(mat).hp * 0.6)) : (hp ?? undefined),
-            destroyable: opts.destroyable
-          });
-          n++;
+            hp: hpVal, destroyable: opts.destroyable
+          }, overwrite)) n++;
         }
       }
     }
     return n;
   }
 
-  addRing(x, z, radius, thickness, baseY, height, feature = null, opts = {}) {
-    const r2 = radius * radius;
-    const inner = Math.max(0, radius - thickness) ** 2;
+  /**
+   * 实心长方体（世界坐标，自动对齐到 0.5m 格）。
+   * 返回实际写入格数；默认不会覆盖已有方块（overwrite:true 才覆盖）。
+   */
+  addBox(x, z, w, d, baseY, height, feature = null, opts = {}) {
     const cs = this.cell;
-    for (let iz = Math.floor((z - radius) / cs); iz <= Math.ceil((z + radius) / cs); iz++) {
-      for (let ix = Math.floor((x - radius) / cs); ix <= Math.ceil((x + radius) / cs); ix++) {
-        const cx = (ix + 0.5) * cs, cz = (iz + 0.5) * cs;
-        const dd = (cx - x) ** 2 + (cz - z) ** 2;
-        if (dd <= r2 && dd >= inner) {
-          this.addBox(cx, cz, cs, cs, baseY, height, feature, opts);
-        }
-      }
-    }
+    const sx = this.spanCells(x, w), sz = this.spanCells(z, d);
+    const iyBase = Math.floor(baseY / cs + 1e-9);
+    const hCells = Math.max(1, Math.ceil(height / cs - 1e-6));
+    return this.addBoxCells(sx.i0, sz.i0, sx.i1, sz.i1, iyBase, hCells, feature, opts);
   }
 
-  /** 旧 1m 列接口：按 0.5m 体素填充到 top。 */
+  /** 圆环/圆筒（单次遍历格心，垂直按列写入；不会再因为逐格 addBox 造成互相覆盖或厚度翻倍）。 */
+  addRing(x, z, radius, thickness, baseY, height, feature = null, opts = {}) {
+    const cs = this.cell;
+    const rOut = Math.max(cs, radius);
+    const rIn = Math.max(0, rOut - Math.max(cs * 0.5, thickness));
+    const rOut2 = rOut * rOut, rIn2 = rIn * rIn;
+    const baseIy = Math.floor(baseY / cs + 1e-9);
+    const hCells = Math.max(1, Math.ceil(height / cs - 1e-6));
+    const ix0 = Math.floor((x - rOut) / cs), ix1 = Math.floor((x + rOut) / cs);
+    const iz0 = Math.floor((z - rOut) / cs), iz1 = Math.floor((z + rOut) / cs);
+    let n = 0;
+    for (let iz = iz0; iz <= iz1; iz++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const dx = this.cellCenter(ix) - x, dz = this.cellCenter(iz) - z;
+        const dd = dx * dx + dz * dz;
+        if (dd > rOut2 || dd < rIn2) continue;
+        n += this.addColumnCells(ix, iz, baseIy, baseIy + hCells - 1, feature, { ...opts, foundation: opts.foundation !== false });
+      }
+    }
+    return n;
+  }
+
+  /** 旧 1m 列接口：按 0.5m 体素填充到 top（对齐到格，不覆盖已有）。 */
   addColumn(ix, iz, top, feature = null, opts = {}) {
     const cs = this.cell;
-    const x = (ix + 0.5) * (opts.legacyCell || 1);
-    const z = (iz + 0.5) * (opts.legacyCell || 1);
-    for (let dx = 0; dx < 2; dx++) for (let dz = 0; dz < 2; dz++) {
-      const bx = Math.floor(x / cs) + dx, bz = Math.floor(z / cs) + dz;
-      const gy = this.groundAt ? this.groundAt((bx + 0.5) * cs, (bz + 0.5) * cs) : top - 1;
-      const iy0 = opts.foundation === false ? Math.floor(top / cs) - 1 : Math.floor(gy / cs);
-      const iy1 = Math.ceil(top / cs) - 1;
-      for (let iy = iy0; iy <= iy1; iy++) {
-        this.addBlock(bx, iy, bz, { mat: opts.mat, feature, hidden: opts.hidden, bridge: opts.bridge });
-      }
+    const legacy = opts.legacyCell || 1;
+    const x = (ix + 0.5) * legacy;
+    const z = (iz + 0.5) * legacy;
+    const bx0 = Math.floor((x - legacy / 2) / cs), bz0 = Math.floor((z - legacy / 2) / cs);
+    const cells = Math.max(1, Math.round(legacy / cs));
+    const iyTop = Math.ceil(top / cs - 1e-6) - 1;
+    let n = 0;
+    for (let dx = 0; dx < cells; dx++) for (let dz = 0; dz < cells; dz++) {
+      const bx = bx0 + dx, bz = bz0 + dz;
+      n += this.addColumnCells(bx, bz, iyTop, iyTop, feature, { ...opts, foundation: opts.foundation !== false });
     }
+    return n;
   }
 
-  /** 预制建筑（JSON）：layers 由顶层到底层；palette 字符→材质；'.' 为空格。 */
+  /** 预制建筑（JSON）：layers 由顶层到底层；palette 字符→材质；'.' 为空格。锚点对齐网格。 */
   addPrefab(prefab, x, z, opts = {}) {
-    if (!prefab || !Array.isArray(prefab.layers)) return 0;
+    if (!prefab || !Array.isArray(prefab.layers) || !prefab.layers.length) return 0;
     const cs = this.cell;
     const palette = prefab.palette || {};
     const rows = prefab.layers;
     const H = rows.length;
-    const D = rows[0]?.length || 0;
-    const W = rows[0]?.[0]?.length || 0;
-    const iyBottom = Math.floor((opts.baseY ?? this._groundSample(x, z, 0)) / cs);
+    const D = Array.isArray(rows[0]) ? rows[0].length : 0;
+    const W = rows.reduce((m, layer) => Math.max(m, ...(Array.isArray(layer) ? layer.map(r => (typeof r === 'string' ? r.length : 0)) : [0])), 0);
+    const baseY = opts.baseY ?? this._groundSample(x, z, 0);
+    const iyBottom = Math.floor(baseY / cs + 1e-9);
+    const ix0 = Math.round((x - (W * cs) / 2) / cs);
+    const iz0 = Math.round((z - (D * cs) / 2) / cs);
+    const overwrite = opts.overwrite === true;
     let n = 0;
     for (let ly = 0; ly < H; ly++) {
       const layer = rows[ly];
+      if (!Array.isArray(layer)) continue;
       const iy = iyBottom + (H - 1 - ly);
       for (let dz = 0; dz < D; dz++) {
         const row = layer[dz] || '';
@@ -196,10 +286,9 @@ export class BlockStore {
           const ch = row[dx];
           if (!ch || ch === '.' || ch === ' ') continue;
           const mat = palette[ch] || opts.mat || 'concrete';
-          const bx = Math.floor((x - (W * cs) / 2) / cs) + dx;
-          const bz = Math.floor((z - (D * cs) / 2) / cs) + dz;
-          this.addBlock(bx, iy, bz, { mat, feature: opts.feature || null, hidden: !!opts.hidden });
-          n++;
+          const bx = ix0 + dx, bz = iz0 + dz;
+          if (opts.foundation) this.ensureFoundation(bx, bz, iyBottom, opts.feature || null, { mat, overwrite });
+          if (this._put(bx, iy, bz, { mat, feature: opts.feature || null, hidden: !!opts.hidden }, overwrite)) n++;
         }
       }
     }
@@ -231,28 +320,34 @@ export class BlockStore {
   /**
    * 列剖面：
    *  - surface：从地面起连续可踩踏的顶面（含 0.5m 台阶、隐藏方块、桥面）；
-   *  - ceiling：surface 之上最低的悬空方块底面；clear = ceiling - surface（无遮挡为 Infinity）；
-   *  - groundY：传入的地面高度。
-   * 站立通过需要 clear ≥ 1.8；下蹲通过需要 clear ≥ 1.0；3 块（1.5m）只能蹲，1 块（0.5m）不可过。
+   *  - ceiling：surface 之上最低的悬空方块底面；clear = ceiling - surface（无遮挡为 Infinity）。
    */
   columnInfo(x, z, groundY = 0) {
     const cs = this.cell;
-    const col = this.columns.get(this.colKey(Math.floor(x / cs), Math.floor(z / cs)));
+    const ix = Math.floor(x / cs), iz = Math.floor(z / cs);
+    const col = this.columns.get(this.colKey(ix, iz));
     if (!col || !col.size) return { surface: groundY, clear: Infinity, groundY, blocks: 0 };
     const iys = Array.from(col).sort((a, b) => a - b);
+    const baseKey = ix + ',';
     let surface = groundY;
-    for (const iy of iys) {
-      const b = this.blocks.get(this.key(Math.floor(x / cs), iy, Math.floor(z / cs)));
+    // 第一遍：可踩踏表面（桥梁直接抬升；普通方块需与当前 surface 高差 ≤1 台阶才能逐级踏上）
+    for (let i = 0; i < iys.length; i++) {
+      const iy = iys[i];
+      const b = this.blocks.get(baseKey + iy + ',' + iz);
       if (!b) continue;
       const bottom = iy * cs, top = bottom + cs;
       if (b.bridge) { if (top > surface) surface = top; continue; }
       if (bottom <= surface + STEP_HEIGHT + 1e-6) {
         if (top > surface) surface = top;
+      } else if (bottom < surface + 1e-6) {
+        if (top > surface) surface = top;
       }
     }
+    // 第二遍：surface 上方最低悬空块底面 = 头顶净空
     let ceiling = Infinity;
-    for (const iy of iys) {
-      const b = this.blocks.get(this.key(Math.floor(x / cs), iy, Math.floor(z / cs)));
+    for (let i = 0; i < iys.length; i++) {
+      const iy = iys[i];
+      const b = this.blocks.get(baseKey + iy + ',' + iz);
       if (!b || b.bridge) continue;
       const bottom = iy * cs;
       if (bottom > surface + 1e-6 && bottom < ceiling) ceiling = bottom;
@@ -363,7 +458,7 @@ export class BlockStore {
     return destroyedFeatures;
   }
 
-  /** 可渲染（非隐藏）方块列表，供渲染层构建 InstancedMesh。 */
+  /** 可渲染（非隐藏、非地基填充）方块列表，供渲染层构建 InstancedMesh。 */
   visibleBlocks() {
     const out = [];
     for (const b of this.blocks.values()) if (!b.hidden) out.push(b);

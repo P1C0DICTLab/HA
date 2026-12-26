@@ -62,3 +62,10 @@
 - **草树可见性**：32m 大区块；第三人称/3D 观察视角树 300m、草 165m（低画质 200/100）；战术俯视 zoom≤220 显示树、≤115 显示草；重建时清理旧网格并释放几何体/材质，`syncPods` 同步释放移除的舱体。
 - **F1 调试模式**：除视野锥、巡路路线外，新增每个存活单位的胶囊底面圆环（玩家青色/敌方红色）。
 - `index.html` 资源版本 `?v=56`。
+## v57 更新（BlockStore 重构 + 建筑网格对齐去重叠 + 草树全图实例化）
+- **BlockStore.js 重构（块 ID 与布局不变，存档兼容）**：
+  - 统一 0.5m 体素整数格 API：`ixAt/izAt/spanCells/cellCenter`；内部批量写入 `_put` 默认 **跳过已存在方块**，不再覆盖已有血量/材质/归属（`overwrite:true` 才覆盖）。
+  - 新增 `addColumnCells(ix, iz, iy0, iy1, feature, opts)`、`ensureFoundation(ix, iz, baseIy, ...)`、`addBoxCells(ix0, iz0, ix1, iz1, baseIy, hCells, ...)`；`addBox` 改走整数格跨度，`addRing` 改为单次按列写入（不再逐格 addBox 互相覆盖），`addPrefab` 按 `round` 对齐到格网。
+- **据点建筑重做（MapGenerator.js）**：每据点统一底面层 `baseIy = floor(targetH/0.5)`；房屋/塔楼/货柜/沙袋/废墟全部按 0.5m 整数格尺寸生成，放置前做 2 格间距的不重叠检测；房屋外墙 1 格厚、带 2 格宽×4 格高门洞+过梁、整片 1 格厚屋顶封闭，室内净高 ≥3.5m；同据点建筑互不对齐错位/重叠。
+- **草树可见性重构（WorldView.js）**：废弃 32m 分块多网格，改为全图 **1 个树 InstancedMesh + 1 个草 InstancedMesh**；direct 第三人称 / 3d 观察视角恒可见；RTS 仅按 `rts.zoom` 控制整批显隐（树 zoom≤260、草≤130）。树几何体烘焙顶点色（棕干绿冠），草保留逐实例色。
+- `index.html` 资源版本 `?v=57`。

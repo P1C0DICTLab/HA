@@ -156,53 +156,109 @@ export class MapGenerator {
       id: 'OP' + (i + 1), x: u.x, z: u.z, radius: u.radius, name: '据点 ' + (i + 1)
     }));
 
-    // ---- 据点建筑 ----
+    // ---- 据点建筑（v2 网格对齐）：全部按 0.5m 体素整数格规划，同据点共用统一底面层，互不重叠 ----
+    const BCS = blocks.cell;
+    const buildHouse = (rect, baseIy, hCells, feature, doorSide) => {
+      const { ix0, iz0, ix1, iz1 } = rect;
+      const topIy = baseIy + hCells - 1;
+      const DOOR_W = 2, DOOR_H = 4; // 1.0m 宽 × 2.0m 高门洞
+      const doors = new Set();
+      const mx = Math.floor((ix0 + ix1) / 2), mz = Math.floor((iz0 + iz1) / 2);
+      if (doorSide === 0) for (let k = 0; k < DOOR_W; k++) doors.add(`${mx + k},${iz0}`);
+      else if (doorSide === 1) for (let k = 0; k < DOOR_W; k++) doors.add(`${mx + k},${iz1}`);
+      else if (doorSide === 2) for (let k = 0; k < DOOR_W; k++) doors.add(`${ix0},${mz + k}`);
+      else for (let k = 0; k < DOOR_W; k++) doors.add(`${ix1},${mz + k}`);
+      for (let iz = iz0; iz <= iz1; iz++) {
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const onX = ix === ix0 || ix === ix1, onZ = iz === iz0 || iz === iz1;
+          blocks.ensureFoundation(ix, iz, baseIy, feature);
+          if (!onX && !onZ) {
+            // 屋顶（整片 1 格厚），给室内形成封顶
+            blocks.addColumnCells(ix, iz, topIy, topIy, feature, { foundation: false });
+          } else if (doors.has(`${ix},${iz}`)) {
+            // 门洞：2 格宽、4 格高留空，上方补过梁
+            if (topIy >= baseIy + DOOR_H) blocks.addColumnCells(ix, iz, baseIy + DOOR_H, topIy, feature, { foundation: false });
+          } else {
+            blocks.addColumnCells(ix, iz, baseIy, topIy, feature, { foundation: false });
+          }
+        }
+      }
+    };
+    const alignedBoxFeature = (kind, rect, baseIy, hCells, opts = {}) => {
+      const wCells = rect.ix1 - rect.ix0 + 1, dCells = rect.iz1 - rect.iz0 + 1;
+      const w = wCells * BCS, d = dCells * BCS, h = hCells * BCS;
+      const x = (rect.ix0 + rect.ix1 + 1) * 0.5 * BCS, z = (rect.iz0 + rect.iz1 + 1) * 0.5 * BCS;
+      const f = addFeature({
+        kind, x, z, w, d, h, rot: 0,
+        color: opts.color || null, outpostId: opts.outpostId || null,
+        hp: opts.hp || undefined, blocks: true
+      });
+      blocks.addBoxCells(rect.ix0, rect.iz0, rect.ix1, rect.iz1, baseIy, hCells, f, { foundation: true });
+      return f;
+    };
     for (const op of outposts) {
       const targetH = base(op.x, op.z);
       flatten(op.x, op.z, op.radius, targetH, 0.95);
+      const baseIy = Math.floor(targetH / BCS + 1e-6);
+      const rects = [];
+      const overlaps = (r, pad = 2) => rects.some(q =>
+        !(r.ix1 + pad < q.ix0 || r.ix0 - pad > q.ix1 || r.iz1 + pad < q.iz0 || r.iz0 - pad > q.iz1));
+      const tryPlace = (wCells, dCells) => {
+        const halfDiag = Math.hypot(wCells * BCS, dCells * BCS) * 0.5;
+        const maxDist = Math.max(2, op.radius * 0.78 - halfDiag);
+        for (let t = 0; t < 36; t++) {
+          const ang = rng.range(0, Math.PI * 2);
+          const dist = rng.range(Math.min(3, maxDist), maxDist);
+          const cx = op.x + Math.cos(ang) * dist, cz = op.z + Math.sin(ang) * dist;
+          const ix0 = Math.round((cx - (wCells * BCS) / 2) / BCS);
+          const iz0 = Math.round((cz - (dCells * BCS) / 2) / BCS);
+          const rect = { ix0, iz0, ix1: ix0 + wCells - 1, iz1: iz0 + dCells - 1 };
+          if (overlaps(rect)) continue;
+          rects.push(rect);
+          return rect;
+        }
+        return null;
+      };
       const bCount = rng.int(cfg.outposts.buildings[0], cfg.outposts.buildings[1]);
       for (let i = 0; i < bCount; i++) {
-        const ang = rng.range(0, Math.PI * 2);
-        const dist = rng.range(3, op.radius * 0.72);
-        const bx = op.x + Math.cos(ang) * dist;
-        const bz = op.z + Math.sin(ang) * dist;
         const roll = rng.next();
         if (roll < 0.34) {
-          const w = rng.range(8, 17), d = rng.range(7, 14), h = rng.range(3.2, 6.5);
-          const gap = rng.int(0, 3);
-          const walls = [
-            [bx, bz - d / 2, w, 1], [bx, bz + d / 2, w, 1],
-            [bx - w / 2, bz, 1, d], [bx + w / 2, bz, 1, d]
-          ];
-          walls.forEach((wall, idx) => {
-            const [wx, wz, ww, wd] = wall;
-            if (idx === gap) {
-              if (ww > wd) {
-                addWall(wx - ww * 0.28, wz, ww * 0.44, wd, h, { outpostId: op.id });
-                addWall(wx + ww * 0.28, wz, ww * 0.44, wd, h, { outpostId: op.id });
-              } else {
-                addWall(wx, wz - wd * 0.28, ww, wd * 0.44, h, { outpostId: op.id });
-                addWall(wx, wz + wd * 0.28, ww, wd * 0.44, h, { outpostId: op.id });
-              }
-            } else addWall(wx, wz, ww, wd, h, { outpostId: op.id });
-          });
+          const wCells = rng.int(16, 34), dCells = rng.int(14, 28), hCells = rng.int(8, 13);
+          const rect = tryPlace(wCells, dCells);
+          if (!rect) continue;
+          const w = wCells * BCS, d = dCells * BCS, h = hCells * BCS;
+          const x = (rect.ix0 + rect.ix1 + 1) * 0.5 * BCS, z = (rect.iz0 + rect.iz1 + 1) * 0.5 * BCS;
+          const f = addFeature({ kind: 'wall', x, z, w, d, h, rot: 0, color: '#8c8678', outpostId: op.id, hp: 120 + w * d * h * 10, blocks: true });
+          buildHouse(rect, baseIy, hCells, f, rng.int(0, 3));
         } else if (roll < 0.5) {
-          addBoxFeature('tower', bx, bz, rng.range(4, 7), rng.range(4, 7), rng.range(7, 12), { color: '#77716a', outpostId: op.id, hp: 1600 });
+          const rect = tryPlace(rng.int(8, 14), rng.int(8, 14));
+          if (!rect) continue;
+          alignedBoxFeature('tower', rect, baseIy, rng.int(14, 24), { color: '#77716a', outpostId: op.id, hp: 1600 });
         } else if (roll < 0.72) {
-          addBoxFeature('container', bx, bz, rng.range(5, 8), rng.range(2.2, 3.0), 2.6, {
-            color: rng.next() < 0.5 ? '#7a5c42' : '#4f5f6a', outpostId: op.id, hp: 420
-          });
+          const rect = tryPlace(rng.int(10, 16), rng.int(4, 6));
+          if (!rect) continue;
+          alignedBoxFeature('container', rect, baseIy, 5, { color: rng.next() < 0.5 ? '#7a5c42' : '#4f5f6a', outpostId: op.id, hp: 420 });
         } else if (roll < 0.88) {
-          addBoxFeature('sandbag', bx, bz, rng.range(4, 9), 0.9, 1.0, { color: '#8d7d5c', outpostId: op.id, hp: 260 });
+          const rect = tryPlace(rng.int(8, 18), 2);
+          if (!rect) continue;
+          alignedBoxFeature('sandbag', rect, baseIy, 2, { color: '#8d7d5c', outpostId: op.id, hp: 260 });
         } else {
-          addBoxFeature('rubble', bx, bz, rng.range(2, 5), rng.range(2, 5), rng.range(0.6, 1.6), { color: '#6b665e', outpostId: op.id, hp: 160 });
+          const rect = tryPlace(rng.int(4, 10), rng.int(4, 10));
+          if (!rect) continue;
+          alignedBoxFeature('rubble', rect, baseIy, rng.int(1, 3), { color: '#6b665e', outpostId: op.id, hp: 160 });
         }
       }
       for (let i = 0; i < rng.int(3, 6); i++) {
         const ang = rng.range(0, Math.PI * 2);
-        const dist = rng.range(op.radius * 0.7, op.radius);
-        addBoxFeature('sandbag', op.x + Math.cos(ang) * dist, op.z + Math.sin(ang) * dist,
-          rng.range(3, 6), 0.9, 0.9, { color: '#8d7d5c', outpostId: op.id, hp: 220 });
+        const dist = rng.range(op.radius * 0.7, op.radius * 0.94);
+        const wCells = rng.int(6, 12), dCells = 2;
+        const cx = op.x + Math.cos(ang) * dist, cz = op.z + Math.sin(ang) * dist;
+        const ix0 = Math.round((cx - (wCells * BCS) / 2) / BCS);
+        const iz0 = Math.round((cz - (dCells * BCS) / 2) / BCS);
+        const rect = { ix0, iz0, ix1: ix0 + wCells - 1, iz1: iz0 + dCells - 1 };
+        if (overlaps(rect, 1)) continue;
+        rects.push(rect);
+        alignedBoxFeature('sandbag', rect, baseIy, 2, { color: '#8d7d5c', outpostId: op.id, hp: 220 });
       }
     }
 
