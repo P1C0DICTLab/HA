@@ -174,7 +174,7 @@ export class Campaign {
     const def = this.data.units?.[type] || {};
     const loadout = cloneDeep(def.defaultLoadout || {});
     return {
-      id, name: name || this.randomName(usedNames), type, xp: 0, rank: 0,
+      id, name: name || this.randomName(type, usedNames), type, xp: 0, rank: 0,
       status: 'ready', death: null, recoveryMissions: 0,
       kit: this.defaultKitForType(type),
       equipment: {
@@ -189,9 +189,10 @@ export class Campaign {
     };
   }
 
-  /** 从 data/names.json 读取 A、B 两个词表，随机 A+B 拼接；重名时追加 -XXXX（4 位随机数）并重试。 */
-  randomName(usedNames = null) {
-    const pool = this.data?.names || {};
+  /** 从 data/names.json 按克隆体型号读取各自的 A、B 词表：随机 A+B 拼接；重名时追加 -XXXX（4 位随机数）并重试。 */
+  randomName(type = null, usedNames = null) {
+    const all = this.data?.names || {};
+    const pool = (type && all[type] && typeof all[type] === 'object') ? all[type] : all;
     const A = Array.isArray(pool.A) ? pool.A.filter(x => typeof x === 'string' && x.trim()) : [];
     const B = Array.isArray(pool.B) ? pool.B.filter(x => typeof x === 'string' && x.trim()) : [];
     const listA = A.length ? A : NAMES;
@@ -858,19 +859,20 @@ export class Campaign {
     }
     const fullView = !kindFilter && !q;
     let occupiedRows = 0;
+    let rows = 1;
     let slotsArr;
     if (fullView) {
       let maxIdx = -1;
       for (let i = 0; i < all.length; i++) if (all[i]) maxIdx = i;
       occupiedRows = maxIdx >= 0 ? Math.floor(maxIdx / cols) + 1 : 0;
-      const rows = occupiedRows + 1;
+      rows = occupiedRows + 1;
       slotsArr = new Array(rows * cols).fill(null);
       for (const e of entries) {
         if (e.slotIndex < slotsArr.length) slotsArr[e.slotIndex] = e;
       }
     } else {
       occupiedRows = Math.ceil(entries.length / cols);
-      const rows = occupiedRows + 1;
+      rows = occupiedRows + 1;
       slotsArr = new Array(rows * cols).fill(null);
       for (let i = 0; i < entries.length; i++) slotsArr[i] = entries[i];
     }

@@ -1320,12 +1320,6 @@ showDropSelect(map, onConfirm, onPick) {
         <span class="row">${status}${actions}</span>
       </div>`;
     }).join('') || '<div class="empty-note">兵营为空。</div>';
-    const recruitHtml = Object.entries(this.data.units).filter(([, u]) => u.kind === 'clone' && u.cost).map(([type, u]) => `
-        <div class="panel shop-card">
-          <h4>${esc(u.name)} · ${esc(u.label)}</h4>
-          <div class="stats">${esc(u.description)}<br>部位倍率 ×${u.multiplier} · 射击稳定 ${(u.stability * 100).toFixed(0)}%<br>负重 ${u.mass}/${u.capacity}kg · 防护 ${u.protection.join('/')}</div>
-          <div class="row between"><span class="price">₡ ${u.cost}</span><button class="buy small-btn primary" data-recruit="${esc(type)}">招募</button></div>
-        </div>`).join('');
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
@@ -1335,10 +1329,6 @@ showDropSelect(map, onConfirm, onPick) {
         <div class="panel">
           <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
           ${rows}
-        </div>
-        <div id="recruit-panel" style="display:none;margin-top:14px">
-          <div class="panel-title">招募新克隆体</div>
-          <div class="grid cols-4">${recruitHtml}</div>
         </div>
         <div class="panel" style="margin-top:14px">
           <div class="panel-title">编制说明</div>
@@ -1351,15 +1341,8 @@ showDropSelect(map, onConfirm, onPick) {
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(returnTo);
-      const panel = root.querySelector('#recruit-panel');
       const toggle = root.querySelector('[data-a="recruit-toggle"]');
-      toggle.onclick = () => { panel.style.display = panel.style.display === 'none' ? '' : 'none'; };
-      root.querySelectorAll('[data-recruit]').forEach(b => b.onclick = () => {
-        const r = this.campaign.recruit(b.dataset.recruit);
-        if (r && !r.ok) this.toast(r.reason || '招募失败', 'bad');
-        else this.toast('已招募新克隆体', 'good');
-        this.showRoster({ returnTo, _keepRecruit: true });
-      });
+      if (toggle) toggle.onclick = () => this.openRecruitModal(returnTo);
       root.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
         this.showInventory({ cloneId: b.dataset.equip, returnTo: () => this.showRoster({ returnTo }) });
       });
@@ -1369,7 +1352,48 @@ showDropSelect(map, onConfirm, onPick) {
       root.querySelector('[data-a="clone-vat"]')?.addEventListener('click', () => {
         this.showCloneVat({ returnTo: () => this.showRoster({ returnTo }) });
       });
-      if (opts._keepRecruit && panel) panel.style.display = '';
+    });
+  }
+
+  /** 招募新克隆体：模态弹窗选择型号；招募后留在弹窗内继续招募，关闭时刷新兵营列表（新成员追加在名单末尾）。 */
+  openRecruitModal(returnTo, opts = {}) {
+    const c = this.campaign;
+    const close = () => {
+      this.closeModal();
+      this.showRoster({ returnTo });
+    };
+    const cards = Object.entries(this.data.units).filter(([, u]) => u.kind === 'clone' && u.cost).map(([type, u]) => {
+      const afford = c.canAfford(u.cost);
+      return `<div class="panel shop-card" style="margin:0">
+          <h4>${esc(u.name)} · ${esc(u.label)}</h4>
+          <div class="stats">${esc(u.description)}<br>部位倍率 ×${u.multiplier} · 射击稳定 ${(u.stability * 100).toFixed(0)}%<br>负重 ${u.mass}/${u.capacity}kg · 防护 ${u.protection.join('/')}</div>
+          <div class="row between"><span class="price">${esc(c.formatCost(u.cost))}</span><button class="buy small-btn primary" data-recruit="${esc(type)}" ${afford ? '' : 'disabled'}>招募</button></div>
+        </div>`;
+    }).join('');
+    const last = opts.lastName ? `<div class="tiny green" style="margin-bottom:10px">已招募 ${esc(opts.lastName)}，已加入兵营名单末尾；可继续招募或关闭窗口查看。</div>` : '';
+    this.modal(`
+      <div class="modal panel">
+        <div class="row between" style="align-items:flex-start;margin-bottom:6px">
+          <h2 style="margin-bottom:4px">招募新克隆体</h2>
+          <button class="small-btn" data-x="close">关闭</button>
+        </div>
+        <div class="row between tiny muted" style="margin-bottom:10px">
+          <span>选择克隆体型号，立即从共享仓库扣除费用并加入兵营。</span>
+          <span class="amber">当前余额 ${esc(c.formatCost(c.money))}</span>
+        </div>
+        ${last}
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${cards}</div>
+      </div>`, (root) => {
+      root.querySelector('[data-x="close"]').onclick = close;
+      const bg = root.querySelector('.modal-bg');
+      if (bg) bg.onclick = (ev) => { if (ev.target === bg) close(); };
+      root.querySelectorAll('[data-recruit]').forEach(b => b.onclick = () => {
+        const r = c.recruit(b.dataset.recruit);
+        if (!r || !r.ok) { this.toast(r?.reason || '招募失败', 'bad'); return; }
+        const newClone = r.clone || c.roster[c.roster.length - 1];
+        this.toast(`已招募 ${newClone?.name || '新克隆体'}`, 'good');
+        this.openRecruitModal(returnTo, { lastName: newClone?.name || '' });
+      });
     });
   }
 
