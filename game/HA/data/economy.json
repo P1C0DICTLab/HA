@@ -1,5 +1,51 @@
 {
-  "startingMoney": 1000,
+  "defaultCurrency": "通用货币",
+  "currencies": {
+    "通用货币": {
+      "name": "通用货币",
+      "symbol": "₡",
+      "mass": 0,
+      "desc": "跨区域通用结算货币，存放于共享仓库。"
+    }
+  },
+  "startingResources": {
+    "通用货币": 1000
+  },
+  "cloneVat": {
+    "xpKeep": 0.5,
+    "holdMs": 1500,
+    "cost": {
+      "currency": {
+        "通用货币": 300
+      }
+    }
+  },
+  "cloneXp": {
+    "rankVisionPerLevel": 0.03,
+    "rankAccuracyPerLevel": 0.02,
+    "perks": {
+      "scrapAmmo": {
+        "name": "废料复装",
+        "facility": "trainingGround",
+        "facilityLevel": 1,
+        "minXp": 300,
+        "intervalSec": 8,
+        "perLevelReduce": 2,
+        "minInterval": 3,
+        "maxPortableMags": 2,
+        "desc": "达到 300 经验后，自动利用战场废料为当前武器缓慢生产备弹（每 8 秒 1 发，训练场每级缩短 2 秒，备弹上限约 2 个弹匣）。"
+      }
+    }
+  },
+  "facilities": {
+    "trainingGround": {
+      "name": "训练场",
+      "max": 3,
+      "price": 240,
+      "step": 280,
+      "desc": "解锁克隆体经验被动「废料复装」：经验达到 300 后可用废料自动生产备弹；每级缩短生产间隔 2 秒。"
+    }
+  },
   "startingRoster": [
     {
       "type": "IRI-3",
@@ -177,6 +223,42 @@
       "price": 450,
       "mass": 0.1,
       "desc": "帝国研究部门的加密记录。带回母舰后可解锁研究。"
+    },
+    "医疗凝胶": {
+      "name": "医疗凝胶",
+      "price": 95,
+      "mass": 0.2,
+      "desc": "快速止血与组织修复用凝胶，也可直接回收。"
+    },
+    "加密密钥卡": {
+      "name": "加密密钥卡",
+      "price": 180,
+      "mass": 0.02,
+      "desc": "存放着局部权限密钥的薄卡，边角已有磨损。"
+    },
+    "稀有合金": {
+      "name": "稀有合金",
+      "price": 320,
+      "mass": 1.5,
+      "desc": "高密度舰体合金，是升级设施与装备的重要原料。"
+    },
+    "能量核心": {
+      "name": "能量核心",
+      "price": 410,
+      "mass": 1.8,
+      "desc": "半生物机兵的动力核心，仍残留微弱脉冲。"
+    },
+    "神经接口": {
+      "name": "神经接口",
+      "price": 560,
+      "mass": 0.3,
+      "desc": "连接克隆体意识与机体的神经总线，极难完整拆下。"
+    },
+    "量子镜片": {
+      "name": "量子镜片",
+      "price": 720,
+      "mass": 0.05,
+      "desc": "精密光学阵列的核心镜片，完好无损。"
     }
   },
   "missionRewards": {

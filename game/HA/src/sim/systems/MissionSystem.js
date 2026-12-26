@@ -238,7 +238,7 @@ function updateLoot(world, s, dt) {
     }
     world.remove(crate.id);
     world.eventBus.emit('lootPicked', { crate, entity: picker, loot });
-    world.notify(`${picker.get('team').name} 回收补给：+${loot.money || 0} 资金`, 'good');
+    world.notify(`${picker.get('team').name} 回收补给：+₡${loot.money || 0}${Object.keys(loot.items || {}).length ? ' 与战利品' : ''}（撤离后入仓）`, 'good');
   }
 }
 
@@ -560,7 +560,8 @@ export function finishMission(world, s, success, reason) {
   const podsUsed = new Set(s.extracted.map(u => u.pod).filter(Boolean)).size;
   const podsNeeded = podExtracted ? Math.max(1, podsUsed) : 0; // 巨型一次性返回舱：一个舱一次带走所有人，按站点舱数计费
   const returnPodCost = podsNeeded * (econ.returnPodBase || 0) + (econ.returnPodPerPerson || 0) * podExtracted;
-  const money = Math.max(0, base + extractionBonus + lootMoney + lootValue - returnPodCost);
+  // 战利品实体必须带入共享仓库，不再自动折现；lootValue 仅作报告估值展示。
+  const money = Math.max(0, base + extractionBonus + lootMoney - returnPodCost);
   // 未撤离的单位在任务结束时视为失踪/损失
   for (const e of world.queryTeam('player')) {
     const rid = e.get('unit')?.rosterId;

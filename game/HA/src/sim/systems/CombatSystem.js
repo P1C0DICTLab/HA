@@ -212,7 +212,8 @@ export function hitChance(world, shooter, target, w, dist) {
   if (sand > 0.05) envMul *= 1 - (envCfg.sandstormAccuracyPenalty ?? 0.35) * sand;
 
   const pelletMul = w.def.pellets > 1 ? 0.85 : 1;
-  let chance = base * rangeMul * stateMul * envMul * pelletMul;
+  const rankAccMul = isPlayer && ai.rank ? 1 + ai.rank * (world.config.economy?.cloneXp?.rankAccuracyPerLevel ?? 0.02) : 1;
+  let chance = base * rangeMul * stateMul * envMul * pelletMul * rankAccMul;
   if (!Number.isFinite(chance)) chance = acc.minChance;
   if (isPlayer) chance = clamp(chance, 0.3, acc.maxChance);
   else chance = clamp(chance, acc.minChance, acc.maxChance);

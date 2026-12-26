@@ -14,7 +14,7 @@ export function spawnClone(world, spec) {
   const loadout = spec.loadout || def.defaultLoadout;
   e.add('transform', createTransform(x, y, z, spec.yaw ?? 0));
   e.add('team', createTeam('player', spec.squadId || 'A', def.role, spec.name || def.label));
-  e.add('unit', { def, type: spec.type, isClone: true, rosterId: spec.rosterId || null });
+  e.add('unit', { def, type: spec.type, isClone: true, rosterId: spec.rosterId || null, perks: Array.isArray(spec.perks) ? spec.perks.slice() : [] });
   const health = createHealth(def, data, spec.upgrades || {}, loadout?.armor);
   if (spec.wounds) {
     for (const [part, ratio] of Object.entries(spec.wounds)) {
@@ -38,6 +38,8 @@ export function spawnClone(world, spec) {
     xp, skill: Math.min(1, 0.45 + Math.min(0.45, xp / 3000) + rank * 0.04), morale: 70
   }));
   e.get('ai').rank = rank;
+  e.get('ai').weaponSkill = spec.upgrades?.marksmanship || 0;
+  e.get('ai').rankAccuracyMul = 1 + rank * (data.economy?.cloneXp?.rankAccuracyPerLevel ?? 0.02);
   e.add('bark', { text: '', color: def.barkColor, until: 0, kind: '' });
   if (def.role === 'radio') e.get('ai').radio = true;
   world.spawn(e);
@@ -87,14 +89,16 @@ export function spawnCrate(world, x, z, opts = {}) {
   const e = new Entity(opts.id || ('L-' + Math.floor(world.rng.next() * 1e6)), world);
   const y = world.mapService ? world.mapService.getHeightAt(x, z) : 0;
   e.add('transform', createTransform(x, y, z, 0));
-  e.add('team', createTeam('neutral', 'loot', 'crate', '补给箱'));
+  const crateLabel = opts.label || (opts.kind === 'airdrop' ? '空投箱' : opts.kind === 'objective' ? '任务物资' : '补给箱');
+  const crateSize = opts.kind === 'airdrop' ? 1.35 : opts.kind === 'objective' ? 1.1 : 1.0;
+  e.add('team', createTeam('neutral', 'loot', 'crate', crateLabel));
   e.add('loot', {
     money: opts.money ?? world.rng.int(30, 90),
     items: opts.items || {},
     picked: false, kind: opts.kind || 'supply',
     value: opts.value || 0
   });
-  e.add('visual', { kind: 'crate', size: 1.0 });
+  e.add('visual', { kind: 'crate', size: crateSize, variant: opts.kind || 'supply' });
   world.spawn(e);
   return e;
 }

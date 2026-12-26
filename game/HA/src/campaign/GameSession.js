@@ -11,6 +11,7 @@ import { projectileUpdate } from '../sim/systems/ProjectileSystem.js';
 import { explosionUpdate } from '../sim/systems/ExplosionSystem.js';
 import { missionUpdate } from '../sim/systems/MissionSystem.js';
 import { effectsUpdate } from '../sim/systems/EffectsSystem.js';
+import { perkUpdate } from '../sim/systems/PerkSystem.js';
 import { buildMission } from './MissionBuilder.js';
 
 export class GameSession {
@@ -22,6 +23,7 @@ export class GameSession {
     this.playerUnits = built.playerUnits;
     this.world.session = this.session;
     this.world.sessionRef = this;
+    this.session.facilities = { ...(campaign?.facilities || {}) };
 
     this.sim = new Simulation(this.world);
     this.sim.addSystem(medicalUpdate);
@@ -30,6 +32,7 @@ export class GameSession {
     this.sim.addSystem(dataLineUpdate);
     this.sim.addSystem(commandQueueUpdate);
     this.sim.addSystem(commandUpdate);
+    this.sim.addSystem(perkUpdate);
     this.sim.addSystem(movementUpdate);
     this.sim.addSystem(combatUpdate);
     this.sim.addSystem(projectileUpdate);

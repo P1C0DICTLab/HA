@@ -125,9 +125,14 @@ export function effectiveRanges(world, u, ranges, sand) {
   const env = world.session?.environment || {};
   const visMul = 1 - (sand || 0) * (world.config.sim.environment.sandstormVisionMul || 0.55);
   const nightMul = env.night ? 0.8 : 1;
+  const isPlayer = u.get('team')?.faction === 'player';
+  const ai = u.get('ai');
+  const rankVisionMul = isPlayer && ai?.rank
+    ? 1 + ai.rank * (world.config.economy?.cloneXp?.rankVisionPerLevel ?? 0.03)
+    : 1;
   for (const r of ranges) {
     if ((r.requireSniper || r.requireRangedWeapon) && !hasRangedWeapon) continue;
-    const distance = r.distance * visMul * nightMul;
+    const distance = r.distance * visMul * nightMul * rankVisionMul;
     out.push({ angleDeg: r.angleDeg, distance });
     maxDist = Math.max(maxDist, distance);
   }

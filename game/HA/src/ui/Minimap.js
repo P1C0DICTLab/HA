@@ -82,12 +82,15 @@ export class Minimap {
     }
     // crates
     for (const e of this.world.entities.values()) {
-      if (!e.alive || !e.get('loot')) continue;
+      const loot = e.get('loot');
+      if (!e.alive || !loot) continue;
       const t = e.get('transform');
       if (!t) continue;
       const p = this.toPx(t.x, t.z);
-      ctx.fillStyle = '#ffcf6a';
-      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+      const airdrop = loot.kind === 'airdrop';
+      ctx.fillStyle = airdrop ? '#ff7a5c' : '#ffcf6a';
+      const s = airdrop ? 4 : 3;
+      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
     }
     // units
     for (const e of this.world.entities.values()) {

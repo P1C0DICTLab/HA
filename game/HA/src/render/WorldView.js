@@ -1536,23 +1536,37 @@ syncPods() {
       seen.add(e.id);
       let v = this.crateViews.get(e.id);
       if (!v) {
+        const kind = loot.kind || 'supply';
+        const airdrop = kind === 'airdrop';
+        const objective = kind === 'objective';
+        const size = airdrop ? 1.35 : objective ? 1.1 : 1.0;
         const group = new THREE.Group();
-        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.9), new THREE.MeshLambertMaterial({ color: 0x8a7048, emissive: 0x2a1e0a, emissiveIntensity: 0.5 }));
-        box.position.y = 0.45;
-        const ringGeo = new THREE.RingGeometry(0.8, 1.0, 24);
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(1.0 * size, 0.7 * size, 0.9 * size),
+          new THREE.MeshLambertMaterial(airdrop
+            ? { color: 0xb85a34, emissive: 0x5a1e0c, emissiveIntensity: 0.7 }
+            : objective ? { color: 0x8a7a3c, emissive: 0x3a2e0a, emissiveIntensity: 0.55 }
+              : { color: 0x8a7048, emissive: 0x2a1e0a, emissiveIntensity: 0.5 })
+        );
+        box.position.y = 0.45 * size * 0.7 + 0.15 * size;
+        const ringGeo = new THREE.RingGeometry(0.8 * size, 1.0 * size, 24);
         ringGeo.rotateX(-Math.PI / 2);
-        const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd06a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+        const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
+          color: airdrop ? 0xff8a5c : objective ? 0xa6ff8a : 0xffd06a,
+          transparent: true, opacity: airdrop ? 0.75 : 0.55, side: THREE.DoubleSide, depthWrite: false
+        }));
         ring.position.y = 0.06;
-        const label = this.createTextSprite('补给', '#ffd98a', 0.55);
-        label.position.y = 1.8;
+        const label = this.createTextSprite(airdrop ? '空投' : objective ? '任务物资' : '补给', airdrop ? '#ffb08a' : objective ? '#d8ffb0' : '#ffd98a', airdrop ? 0.68 : 0.55);
+        label.position.y = (airdrop ? 2.25 : 1.8);
         group.add(box, ring, label);
         this.crateGroup.add(group);
-        v = { group, box, ring, label };
+        v = { group, box, ring, label, baseY: box.position.y, size, airdrop };
         this.crateViews.set(e.id, v);
       }
       v.group.position.set(tr.x, tr.y, tr.z);
-      v.box.position.y = 0.45 + Math.sin(this.time * 2 + tr.x) * 0.06;
-      v.ring.rotation.y = this.time * 0.8;
+      v.box.position.y = (v.baseY || 0.45) + Math.sin(this.time * (v.airdrop ? 3.2 : 2) + tr.x) * 0.06;
+      v.ring.rotation.y = this.time * (v.airdrop ? 1.5 : 0.8);
+      if (v.airdrop) v.group.scale.setScalar(1 + Math.sin(this.time * 3) * 0.025);
     }
     for (const [id, v] of this.crateViews) {
       if (!seen.has(id)) {

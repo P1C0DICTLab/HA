@@ -183,7 +183,7 @@ export async function readZip(buffer) {
 export async function exportSaveZip(state, keybinds) {
   const payload = {
     format: 'ha-irikuria-save',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     keybinds: keybinds || state?.settings?.keybinds || {},
     state
@@ -195,15 +195,14 @@ export async function exportSaveZip(state, keybinds) {
   ]);
 }
 
-/** 校验存档根结构与关键字段类型；通过返回 payload，不通过抛出带原因的 Error。 */
+/** 校验当前 v2 存档根结构与关键字段类型；旧版 v1 校验由可抽调 legacy 层在导入时负责。 */
 export function validateSavePayload(payload) {
   if (!isPlainObject(payload)) throw new Error('存档根结构无效');
   if (payload.format !== undefined && payload.format !== 'ha-irikuria-save') throw new Error('存档格式标识无效');
-  if (payload.version !== undefined && payload.version !== 1) throw new Error('存档版本无效');
+  if (payload.version !== undefined && payload.version !== 2) throw new Error('存档版本无效');
   const state = payload.state;
   if (!isPlainObject(state)) throw new Error('存档缺少有效的战役状态');
-  if (state.version !== 1) throw new Error('战役状态版本无效');
-  if (state.money !== undefined && !finiteNonNeg(state.money)) throw new Error('资金数据无效');
+  if (state.version !== 2) throw new Error('战役状态版本无效');
   if (state.roster !== undefined && !Array.isArray(state.roster)) throw new Error('兵营数据格式无效');
   if (state.settings !== undefined) {
     if (!isPlainObject(state.settings)) throw new Error('设置数据格式无效');
@@ -223,7 +222,7 @@ export function validateSavePayload(payload) {
   }
   if (state.warehouse !== undefined) {
     if (!isPlainObject(state.warehouse)) throw new Error('仓库数据格式无效');
-    for (const kind of ['weapons', 'armor', 'ammo', 'items']) {
+    for (const kind of ['currency', 'weapons', 'armor', 'ammo', 'items']) {
       const part = state.warehouse[kind];
       if (part === undefined) continue;
       if (!isPlainObject(part)) throw new Error(`仓库 ${kind} 数据格式无效`);
@@ -258,8 +257,11 @@ export async function importSaveZip(file) {
   } catch {
     throw new Error('存档 JSON 无效');
   }
-  validateSavePayload(payload);
+  // 当前 v2 直接校验；旧版 payload（如 version 1）交给 Campaign.importState 注入的 legacy 兼容层迁移。
+  if (!isPlainObject(payload) || !isPlainObject(payload.state)) throw new Error('存档缺少有效的战役状态');
+  if (payload.state.version === 2) validateSavePayload(payload);
   if (payload.keybinds !== undefined) {
+    if (!isPlainObject(payload.keybinds)) throw new Error('按键设置格式无效');
     payload.state.settings = isPlainObject(payload.state.settings) ? payload.state.settings : {};
     payload.state.settings.keybinds = { ...payload.keybinds };
   }

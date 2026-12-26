@@ -1,7 +1,7 @@
 // 物品图标占位符：用显示名首字生成内联 SVG，同一物品稳定，不同物品可区分。
 // 以后接入真实图片时，只需替换这里的 iconFor 返回值，不改动仓库交互逻辑。
 
-const KIND_HUE = { weapons: 214, armor: 140, ammo: 44, items: 336 };
+const KIND_HUE = { currency: 48, weapons: 214, armor: 140, ammo: 44, items: 336 };
 const FALLBACK_HUE = 200;
 
 export function hashString(text) {

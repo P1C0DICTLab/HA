@@ -1,11 +1,14 @@
 import { Rng } from '../core/Rng.js';
+import { normalizeCost, costEntries, formatCost as formatCostText, costDefaultAmount } from './Resources.js';
 
-const KEY = 'ha_campaign_v1';
+const KEY = 'ha_campaign_v2';
+const SCHEMA_VERSION = 2;
 const NAMES = ['灰隼', '紫噪', '铁屑', '灰烬', '白绷带', '夯土', '冷光', '锈钉', '夜莺', '铅雨', '碎镜', '长风', '盐霜', '黑潮', '赤砂', '静默', '窄门', '残响'];
 
-const KINDS = ['weapons', 'armor', 'ammo', 'items'];
+const KINDS = ['currency', 'weapons', 'armor', 'ammo', 'items'];
 const STACK_KINDS = ['ammo', 'items'];
 const SLOT_KIND = { primary: 'weapons', sidearm: 'weapons', armor: 'armor' };
+const DEFAULT_FACILITIES = { trainingGround: 0 };
 const DEFAULT_SETTINGS = {
   showVision: false,
   showBarks: true,
@@ -60,18 +63,21 @@ function normalizeStackMapLenient(map) {
 }
 
 export class Campaign {
-  constructor(data, storage = undefined) {
+  constructor(data, storage = undefined, opts = {}) {
     this.data = data || {};
     // 只有完全未传 storage 时才回退到 localStorage；显式传 null 表示纯内存（沙盒 / 测试）。
     this.storage = storage !== undefined ? storage : (typeof localStorage !== 'undefined' ? localStorage : null);
+    // 旧版本存档兼容层由外部注入（src/campaign/legacy/）；不传则只认当前 v2 结构，便于发行时整块移除。
+    this.legacy = opts?.legacy || null;
     this.sandbox = false;
     this.lastSaveError = null;
     this.onSaveError = null;
     this.lastAction = null;
+    this.loadWarning = null;
     this.state = this.load() || this.newGame();
   }
 
-  /** 创建独立临时沙盒战役：不读写正式 localStorage，资金视为无限，士兵全部就绪。 */
+  /** 创建独立临时沙盒战役：不读写正式 localStorage，货币/资源视为无限，士兵全部就绪。 */
   static createSandbox(data, source = null) {
     const c = new Campaign(data, null);
     c.sandbox = true;
@@ -80,19 +86,16 @@ export class Campaign {
     const baseState = source?.state;
     if (baseState) {
       try {
-        const s = c.normalizeLoadedState(cloneDeep(baseState), { strict: false });
-        delete s._hadWarehouseField;
-        delete s._legacyMigrated;
-        c.state = s;
+        c.state = c.normalizeLoadedState(cloneDeep(baseState), { strict: false });
       } catch { /* 保留默认状态 */ }
     }
-    c.state.money = 999999999;
     c.state.started = false;
     c.state.ending = null;
     c.state.sandbox = true;
     if (!Array.isArray(c.state.roster)) c.state.roster = [];
     for (const clone of c.state.roster) {
       clone.status = 'ready';
+      clone.death = null;
       clone.recoveryMissions = 0;
       clone.wounds = {};
     }
@@ -106,9 +109,24 @@ export class Campaign {
     return c;
   }
 
+  get defaultCurrency() {
+    return this.data.economy?.defaultCurrency || '通用货币';
+  }
+
+  _currencyMeta(name) {
+    return this.data.economy?.currencies?.[name] || { name, symbol: name === this.defaultCurrency ? '₡' : '' };
+  }
+
+  _blankWarehouse() {
+    const wh = {};
+    for (const kind of KINDS) wh[kind] = {};
+    return wh;
+  }
+
   generousWarehouse() {
-    const wh = { weapons: {}, armor: {}, ammo: {}, items: {} };
+    const wh = this._blankWarehouse();
     const d = this.data;
+    for (const name of Object.keys(d.economy?.currencies || {})) if (!name.startsWith('_')) wh.currency[name] = 999999999;
     for (const name of Object.keys(d.economy?.weaponPrices || {})) wh.weapons[name] = 99;
     for (const name of Object.keys(d.economy?.armor || {})) if (!name.startsWith('_')) wh.armor[name] = 99;
     for (const name of Object.keys(d.ammo || {})) if (!name.startsWith('_')) wh.ammo[name] = 999;
@@ -125,10 +143,10 @@ export class Campaign {
       roster.push(this.makeClone(s.type, s.name, 'C' + (id++)));
     }
     const state = {
-      version: 1,
-      money: this.data.economy?.startingMoney ?? 0,
+      version: SCHEMA_VERSION,
       roster,
       upgrades: { ...DEFAULT_UPGRADES },
+      facilities: { ...DEFAULT_FACILITIES },
       completed: [],
       mainDone: [],
       started: false,
@@ -138,14 +156,12 @@ export class Campaign {
       missionsDone: 0,
       totalKills: 0,
       totalExtracted: 0,
-      armory: { ammo: {}, items: {} },
-      warehouse: { weapons: {}, armor: {}, ammo: {}, items: {} },
+      warehouse: this._initialWarehouse(roster),
       settings: cloneDeep(DEFAULT_SETTINGS),
       nextCloneId: id,
       nextContractId: 1
     };
     this.state = state;
-    this.seedWarehouse();
     return state;
   }
 
@@ -154,7 +170,7 @@ export class Campaign {
     const loadout = cloneDeep(def.defaultLoadout || {});
     return {
       id, name: name || this.randomName(), type, xp: 0, rank: 0,
-      status: 'ready', recoveryMissions: 0,
+      status: 'ready', death: null, recoveryMissions: 0,
       kit: this.defaultKitForType(type),
       equipment: {
         primary: loadout.primary ?? null,
@@ -176,9 +192,10 @@ export class Campaign {
    * strict=true 用于导入：类型结构异常会抛错，避免把坏档写进当前进度。
    */
   normalizeLoadedState(raw, { strict = false } = {}) {
-    if (!isObj(raw) || raw.version !== 1) throw new Error('存档版本或格式无效');
-    const hadWarehouseField = isObj(raw.warehouse);
+    if (!isObj(raw) || raw.version !== SCHEMA_VERSION) throw new Error('存档版本或格式无效');
     const s = cloneDeep(raw);
+    delete s.money;
+    delete s.armory;
 
     const oldSettings = s.settings;
     if (oldSettings !== undefined && !isObj(oldSettings)) {
@@ -220,12 +237,6 @@ export class Campaign {
       delete s.settings._comment;
     }
 
-    if (s.money !== undefined && (!finiteNum(s.money) || s.money < 0)) {
-      if (strict) throw new Error('资金数据无效');
-      s.money = finiteNum(s.money) ? Math.max(0, s.money) : 0;
-    }
-    s.money = finiteNum(s.money) ? Math.max(0, s.money) : 0;
-
     const intField = (key, def = 0) => {
       if (s[key] === undefined) { s[key] = def; return; }
       if (!finiteNum(s[key]) || s[key] < 0) {
@@ -266,6 +277,14 @@ export class Campaign {
     s.upgrades = { ...DEFAULT_UPGRADES, ...(isObj(s.upgrades) ? s.upgrades : {}) };
     for (const k of Object.keys(DEFAULT_UPGRADES)) {
       s.upgrades[k] = nonNegInt(s.upgrades[k]);
+    }
+    if (s.facilities !== undefined && !isObj(s.facilities)) {
+      if (strict) throw new Error('设施数据格式无效');
+      s.facilities = {};
+    }
+    s.facilities = { ...DEFAULT_FACILITIES, ...(isObj(s.facilities) ? s.facilities : {}) };
+    for (const k of Object.keys(DEFAULT_FACILITIES)) {
+      s.facilities[k] = nonNegInt(s.facilities[k]);
     }
 
     if (s.roster !== undefined && !Array.isArray(s.roster)) {
@@ -311,13 +330,18 @@ export class Campaign {
       if (c.wounds !== undefined && !isObj(c.wounds)) {
         if (strict) throw new Error('伤势数据格式无效');
       }
+      const rawStatus = c.status === 'recovering' || c.status === 'dead' ? c.status : 'ready';
+      const death = rawStatus === 'dead'
+        ? { missionId: typeof c.death?.missionId === 'string' ? c.death.missionId : null, at: finiteNum(c.death?.at) ? c.death.at : null }
+        : null;
       cleanRoster.push({
         ...c,
         name: typeof c.name === 'string' && c.name ? c.name : (this.data.units?.[c.type]?.label || c.id),
         xp: finiteNum(c.xp) ? Math.max(0, c.xp) : 0,
         rank: finiteNum(c.rank) ? Math.max(0, Math.floor(c.rank)) : 0,
-        status: c.status === 'recovering' ? 'recovering' : 'ready',
-        recoveryMissions: nonNegInt(c.recoveryMissions),
+        status: rawStatus,
+        death,
+        recoveryMissions: rawStatus === 'recovering' ? nonNegInt(c.recoveryMissions) : 0,
         kit: c.kit || this.defaultKitForType(c.type),
         equipment,
         wounds: isObj(c.wounds) ? c.wounds : {}
@@ -333,65 +357,61 @@ export class Campaign {
     }
     s.nextCloneId = Math.max(nonNegInt(s.nextCloneId) || 1, maxCloneNum + 1);
 
-    // 旧军械库并入共享仓库，避免出现两套来源。
-    const oldArmory = s.armory;
-    if (oldArmory !== undefined && !isObj(oldArmory)) {
-      if (strict) throw new Error('军械库数据格式无效');
-      s.armory = { ammo: {}, items: {} };
-    }
-    const legacy = isObj(oldArmory) ? oldArmory : {};
-    let legacyHadStock = false;
-    for (const kind of KINDS) {
-      if (!isObj(legacy[kind])) continue;
-      if (Object.values(legacy[kind]).some(v => Number(v) > 0)) legacyHadStock = true;
-    }
     if (s.warehouse !== undefined && !isObj(s.warehouse)) {
       if (strict) throw new Error('仓库数据格式无效');
-      s.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} };
+      s.warehouse = null;
     }
-    const rawWh = isObj(s.warehouse) ? s.warehouse : {};
-    const warehouse = {};
-    for (const kind of KINDS) {
-      let base = rawWh[kind];
-      if (base !== undefined && !isObj(base)) {
-        if (strict) throw new Error(`仓库 ${kind} 数据格式无效`);
-        base = {};
+    if (!isObj(s.warehouse)) {
+      // 新档刚建/仓库字段缺失时，按初始资源与默认套装补种。
+      s.warehouse = this._initialWarehouse(cleanRoster);
+    } else {
+      const rawWh = s.warehouse;
+      const warehouse = {};
+      for (const kind of KINDS) {
+        let base = rawWh[kind];
+        if (base !== undefined && !isObj(base)) {
+          if (strict) throw new Error(`仓库 ${kind} 数据格式无效`);
+          base = {};
+        }
+        warehouse[kind] = strict ? normalizeStackMap(base, true) : normalizeStackMapLenient(base);
       }
-      warehouse[kind] = strict ? normalizeStackMap(base, true) : normalizeStackMapLenient(base);
-      // 迁移旧 armory（包含历史 weapons/armor/ammo/items）。
-      const legacyPart = legacy[kind];
-      if (isObj(legacyPart)) {
-        const add = strict ? normalizeStackMap(legacyPart, true) : normalizeStackMapLenient(legacyPart);
-        for (const [name, n] of Object.entries(add)) warehouse[kind][name] = (warehouse[kind][name] || 0) + n;
-      }
+      s.warehouse = warehouse;
     }
-    s.warehouse = warehouse;
-    s.armory = { ammo: {}, items: {} };
-    s._hadWarehouseField = hadWarehouseField;
-    s._legacyMigrated = legacyHadStock;
     return s;
   }
 
   load() {
     if (!this.storage) return null;
-    try {
-      const raw = this.storage.getItem(KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      const s = this.normalizeLoadedState(parsed, { strict: false });
-      const hadWarehouse = s._hadWarehouseField;
-      const legacyMigrated = s._legacyMigrated;
-      delete s._hadWarehouseField;
-      delete s._legacyMigrated;
-      this.state = s;
-      let changed = false;
-      // 仅当旧存档完全没有合法 warehouse 字段时才初始化；合法空仓必须保持为空。
-      if (!hadWarehouse) { this.seedWarehouse(); changed = true; }
-      // 旧军械库并入仓库后立即落盘，避免每次加载重复并入。
-      if (legacyMigrated) changed = true;
-      if (changed) this.save();
-      return s;
-    } catch { return null; }
+    let raw = null;
+    try { raw = this.storage.getItem(KEY); } catch { return null; }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        const s = this.normalizeLoadedState(parsed, { strict: false });
+        this.state = s;
+        this.save();
+        return s;
+      } catch {
+        // 当前版本存档损坏：不崩、不覆盖坏档，直接以新战役运行。
+        this.loadWarning = '当前存档无法读取，已开始新战役（旧存档数据保留未删除）';
+        return null;
+      }
+    }
+    // 旧版本存档交给外部注入的可抽调兼容层处理（删除 legacy 目录后这里直接跳过）。
+    if (this.legacy) {
+      try {
+        const migrated = this.legacy.loadAndMigrate?.(this.storage, this.data);
+        if (migrated) {
+          const s = this.normalizeLoadedState(migrated, { strict: false });
+          this.state = s;
+          this.save();
+          return s;
+        }
+      } catch {
+        this.loadWarning = '旧存档自动迁移失败，已开始新战役（旧存档保留未删除）';
+      }
+    }
+    return null;
   }
 
   hasSave() {
@@ -417,21 +437,30 @@ export class Campaign {
     this.save();
   }
 
-  /** 导入并迁移存档；失败时完整恢复导入前状态。 */
+  /** 导入并迁移存档；失败时完整恢复导入前状态。raw 可以是完整 ZIP payload 或裸 state。 */
   importState(raw) {
     const previous = cloneDeep(this.state);
     try {
-      const hadWarehouse = isObj(raw?.warehouse);
-      const s = this.normalizeLoadedState(raw, { strict: true });
-      delete s._hadWarehouseField;
-      delete s._legacyMigrated;
+      const candidate = isObj(raw) && isObj(raw.state) ? raw.state : raw;
+      if (isObj(raw) && raw.format !== undefined && raw.format !== 'ha-irikuria-save') throw new Error('存档格式标识无效');
+      let s;
+      try {
+        s = this.normalizeLoadedState(candidate, { strict: true });
+      } catch (coreErr) {
+        if (this.legacy?.canMigrate?.(candidate)) {
+          const migrated = this.legacy.migrate(candidate, this.data, { strict: true });
+          s = this.normalizeLoadedState(migrated, { strict: true });
+        } else {
+          throw coreErr;
+        }
+      }
       this.state = s;
-      if (!hadWarehouse) this.seedWarehouse();
       const saved = this.save();
       if (!saved.ok) {
         this.state = previous;
         return { ok: false, reason: saved.reason || '存档写入失败' };
       }
+      this.loadWarning = null;
       return { ok: true, state: this.state };
     } catch (e) {
       this.state = previous;
@@ -439,9 +468,11 @@ export class Campaign {
     }
   }
 
-  get money() { return this.state.money; }
+  /** 默认货币余额（兼容旧调用/只读显示）；实际写入仓库 currency 堆叠。 */
+  get money() { return this.balance('currency', this.defaultCurrency); }
   get roster() { return this.state.roster; }
   get upgrades() { return this.state.upgrades; }
+  get facilities() { return this.state.facilities || (this.state.facilities = { ...DEFAULT_FACILITIES }); }
   get completed() { return this.state.completed; }
 
   readyRoster() { return this.state.roster.filter(c => c.status === 'ready'); }
@@ -449,7 +480,7 @@ export class Campaign {
 
   // ------------------------------------------------------------ warehouse core
   _ensureWarehouse() {
-    if (!isObj(this.state.warehouse)) this.state.warehouse = { weapons: {}, armor: {}, ammo: {}, items: {} };
+    if (!isObj(this.state.warehouse)) this.state.warehouse = this._blankWarehouse();
     for (const kind of KINDS) {
       if (!isObj(this.state.warehouse[kind])) this.state.warehouse[kind] = {};
       for (const [name, n] of Object.entries(this.state.warehouse[kind])) {
@@ -476,26 +507,91 @@ export class Campaign {
     return true;
   }
 
+  balance(kind, name) {
+    const wh = this._ensureWarehouse();
+    return wh[kind]?.[name] || 0;
+  }
+
+  currencyBalance(name = this.defaultCurrency) {
+    return this.sandbox ? 999999999 : this.balance('currency', name);
+  }
+
+  /** 仓库内各货币余额（用于界面显示多货币）。 */
+  currencyList() {
+    const wh = this._ensureWarehouse();
+    const names = new Set([this.defaultCurrency, ...Object.keys(this.data.economy?.currencies || {}), ...Object.keys(wh.currency || {})]);
+    return [...names].filter(n => n && !n.startsWith('_')).map(name => ({
+      name, count: this.currencyBalance(name), ...this._currencyMeta(name)
+    }));
+  }
+
+  normalizeCost(cost) { return normalizeCost(cost, this.defaultCurrency); }
+  costEntries(cost) { return costEntries(cost, this.defaultCurrency); }
+  formatCost(cost) { return formatCostText(cost, this.defaultCurrency, (n) => this._currencyMeta(n)); }
+
+  missingCost(cost) {
+    if (this.sandbox) return [];
+    const wh = this._ensureWarehouse();
+    const out = [];
+    for (const e of this.costEntries(cost)) {
+      const have = wh[e.kind]?.[e.name] || 0;
+      if (have < e.count) out.push({ ...e, have, missing: e.count - have });
+    }
+    return out;
+  }
+
+  canAfford(cost) {
+    if (this.sandbox) return true;
+    return this.missingCost(cost).length === 0;
+  }
+
+  /** 统一多资源扣费；不保存，由调用方做事务/落盘。 */
+  _payCostRaw(cost) {
+    if (this.sandbox) return { ok: true, cost: 0 };
+    const entries = this.costEntries(cost);
+    if (!entries.length) return { ok: true, cost: 0 };
+    const missing = this.missingCost(cost);
+    if (missing.length) {
+      const reason = `资源不足：需要 ${this.formatCost(cost)}`;
+      return { ok: false, reason, missing };
+    }
+    const wh = this._ensureWarehouse();
+    for (const e of entries) this._whTake(wh, e.kind, e.name, e.count);
+    return { ok: true, cost: costDefaultAmount(cost, this.defaultCurrency), entries };
+  }
+
   _snapshot() {
     return {
-      money: this.state.money,
       started: this.state.started,
       warehouse: cloneDeep(this._ensureWarehouse()),
-      roster: cloneDeep(this.state.roster)
+      roster: cloneDeep(this.state.roster),
+      facilities: cloneDeep(this.facilities),
+      upgrades: cloneDeep(this.state.upgrades)
     };
   }
 
   _restore(snapshot) {
     if (!snapshot) return;
-    this.state.money = snapshot.money;
     this.state.started = snapshot.started;
     this.state.warehouse = cloneDeep(snapshot.warehouse);
     this.state.roster = cloneDeep(snapshot.roster);
+    this.state.facilities = cloneDeep(snapshot.facilities);
+    this.state.upgrades = cloneDeep(snapshot.upgrades);
   }
 
   itemMeta(kind, name) {
     if (!kind || !name || typeof name !== 'string' || name.startsWith('_')) return null;
     const d = this.data;
+    if (kind === 'currency') {
+      const meta = this._currencyMeta(name);
+      if (!meta) return null;
+      return {
+        kind, name, label: meta.name || name, symbol: meta.symbol || '',
+        price: 0, mass: 0,
+        desc: meta.desc || '仓库中的货币资源，可在商店与设施中消耗。',
+        category: '货币'
+      };
+    }
     if (kind === 'weapons') {
       const w = d.weapons?.[name];
       const price = d.economy?.weaponPrices?.[name];
@@ -570,7 +666,7 @@ export class Campaign {
         stacks.push({ ...meta, count });
       }
     }
-    const kindOrder = { weapons: 0, armor: 1, ammo: 2, items: 3 };
+    const kindOrder = { currency: 0, weapons: 1, armor: 2, ammo: 3, items: 4 };
     stacks.sort((a, b) => (kindOrder[a.kind] - kindOrder[b.kind]) || a.name.localeCompare(b.name, 'zh-CN'));
     return stacks;
   }
@@ -879,12 +975,7 @@ export class Campaign {
   }
 
   _spendRaw(cost) {
-    if (this.sandbox) return { ok: true, cost: 0 };
-    const c = Math.max(0, Math.ceil(Number(cost) || 0));
-    if (!Number.isFinite(c)) return { ok: false, reason: '费用无效' };
-    if (this.state.money < c) return { ok: false, reason: '资金不足' };
-    this.state.money -= c;
-    return { ok: true, cost: c };
+    return this._payCostRaw(cost);
   }
 
   spend(cost) {
@@ -900,7 +991,7 @@ export class Campaign {
     const limit = this.data.economy?.rosterLimit ?? 24;
     if (this.state.roster.length >= limit) return this._fail('兵营已满');
     const cost = this.sandbox ? 0 : (def.cost || 0);
-    if (!this.sandbox && this.state.money < cost) return this._fail('资金不足');
+    if (!this.canAfford(cost)) return this._fail(`资源不足：招募需要 ${this.formatCost(cost)}`);
     const pay = this._spendRaw(cost);
     if (!pay.ok) return this._fail(pay.reason);
     const c = this.makeClone(type, null, 'C' + (this.state.nextCloneId++));
@@ -915,7 +1006,7 @@ export class Campaign {
     const lv = this.state.upgrades[key] || 0;
     if (lv >= def.max) return this._fail('已满级');
     const price = def.price + lv * def.step;
-    if (!this.sandbox && this.state.money < price) return this._fail('资金不足');
+    if (!this.canAfford(price)) return this._fail(`资源不足：升级需要 ${this.formatCost(price)}`);
     const pay = this._spendRaw(price);
     if (!pay.ok) return this._fail(pay.reason);
     this.state.upgrades[key] = lv + 1;
@@ -934,7 +1025,7 @@ export class Campaign {
     if (cloneId && !clone) return this._fail('请先选择克隆体');
     if (clone && this.data.units?.[clone.type]?.canUseGuns === false) return this._fail('该型号无法使用常规枪械');
     if (clone && slot !== 'primary' && slot !== 'sidearm') return this._fail('未知装备槽位');
-    if (!this.sandbox && this.state.money < meta.price) return this._fail('资金不足');
+    if (!this.canAfford(meta.price)) return this._fail(`资源不足：购买需要 ${this.formatCost(meta.price)}`);
     const snap = this._snapshot();
     const pay = this._spendRaw(meta.price);
     if (!pay.ok) return this._fail(pay.reason);
@@ -952,7 +1043,7 @@ export class Campaign {
     if (!meta) return this._fail('不可购买');
     const clone = cloneId ? this.getClone(cloneId) : null;
     if (cloneId && !clone) return this._fail('没有该克隆体');
-    if (!this.sandbox && this.state.money < meta.price) return this._fail('资金不足');
+    if (!this.canAfford(meta.price)) return this._fail(`资源不足：购买需要 ${this.formatCost(meta.price)}`);
     const snap = this._snapshot();
     const pay = this._spendRaw(meta.price);
     if (!pay.ok) return this._fail(pay.reason);
@@ -973,7 +1064,7 @@ export class Campaign {
     const cost = Math.ceil(meta.price * n);
     const clone = cloneId ? this.getClone(cloneId) : null;
     if (cloneId && !clone) return this._fail('请先选择克隆体');
-    if (!this.sandbox && this.state.money < cost) return this._fail('资金不足');
+    if (!this.canAfford(cost)) return this._fail(`资源不足：购买需要 ${this.formatCost(cost)}`);
     const snap = this._snapshot();
     const pay = this._spendRaw(cost);
     if (!pay.ok) return this._fail(pay.reason);
@@ -994,7 +1085,7 @@ export class Campaign {
     const cost = Math.ceil(meta.price * n);
     const clone = cloneId ? this.getClone(cloneId) : null;
     if (cloneId && !clone) return this._fail('请先选择克隆体');
-    if (!this.sandbox && this.state.money < cost) return this._fail('资金不足');
+    if (!this.canAfford(cost)) return this._fail(`资源不足：购买需要 ${this.formatCost(cost)}`);
     const snap = this._snapshot();
     const pay = this._spendRaw(cost);
     if (!pay.ok) return this._fail(pay.reason);
@@ -1019,19 +1110,28 @@ export class Campaign {
     for (const [name, n] of Object.entries(loadout.items || {})) if (n > 0) this._whAdd(wh, 'items', name, n * mul);
   }
 
-  seedWarehouse() {
-    const wh = { weapons: {}, armor: {}, ammo: {}, items: {} };
+  _initialWarehouse(roster = []) {
+    const wh = this._blankWarehouse();
+    // 初始资源（如通用货币）直接作为仓库堆叠写入。
+    for (const [name, n] of Object.entries(this.data.economy?.startingResources || {})) {
+      this._whAdd(wh, 'currency', name, Number(n) || 0);
+    }
     // 初始仓库按兵营默认套装的 2 倍配置，保证第一次部署不会立刻缺货。
-    for (const clone of this.state?.roster || []) {
+    for (const clone of roster || []) {
       const kit = this.kitDef(clone.kit || this.defaultKitForType(clone.type));
       if (kit) this._warehouseAdd(wh, kit.loadout, 2);
     }
+    return wh;
+  }
+
+  seedWarehouse() {
+    const wh = this._initialWarehouse(this.state?.roster || []);
     if (this.state) this.state.warehouse = wh;
     return wh;
   }
 
   kitRequirements(units) {
-    const req = { weapons: {}, armor: {}, ammo: {}, items: {} };
+    const req = { currency: {}, weapons: {}, armor: {}, ammo: {}, items: {} };
     for (const u of units || []) {
       const clone = this.getClone(u.rosterId || u.id);
       if (!clone) continue;
@@ -1068,7 +1168,7 @@ export class Campaign {
       return this._fail('缺失物资数据无效');
     }
     const cost = this.shortageCost(shortages);
-    if (!this.sandbox && this.state.money < cost) return this._fail(`资金不足：需要 ₡${cost}`);
+    if (!this.canAfford(cost)) return this._fail(`资源不足：补购需要 ${this.formatCost(cost)}`);
     const pay = this._spendRaw(cost);
     if (!pay.ok) return this._fail(pay.reason);
     const wh = this._ensureWarehouse();
@@ -1114,7 +1214,7 @@ export class Campaign {
     if (mission?.sandbox || this.sandbox) {
       return {
         ok: true, sandbox: true, count, airdropCost: 0, shortages: [], shortageCost: 0,
-        totalCost: 0, money: this.state.money, affordable: true, airdropAffordable: true
+        totalCost: 0, money: this.money, affordable: true, airdropAffordable: true
       };
     }
     const econ = this.data.economy || {};
@@ -1125,9 +1225,9 @@ export class Campaign {
     return {
       ok: true, sandbox: false, count,
       airdropCost, shortages, shortageCost, totalCost,
-      money: this.state.money,
-      airdropAffordable: this.state.money >= airdropCost,
-      affordable: shortages.length ? this.state.money >= totalCost : this.state.money >= airdropCost
+      money: this.money,
+      airdropAffordable: this.canAfford(airdropCost),
+      affordable: this.canAfford(shortages.length ? totalCost : airdropCost)
     };
   }
 
@@ -1152,11 +1252,11 @@ export class Campaign {
       });
     }
     const required = quote.airdropCost + (opts.buyShortages ? quote.shortageCost : 0);
-    if (this.state.money < required) {
+    if (!this.canAfford(required)) {
       return this._fail(
         opts.buyShortages && quote.shortages.length
-          ? `资金不足：空投与补购共需 ₡${required}`
-          : `空投费用不足：需要 ₡${required}`,
+          ? `资源不足：空投与补购共需 ${this.formatCost(required)}`
+          : `空投费用不足：需要 ${this.formatCost(required)}`,
         { code: 'insufficient_funds', quote }
       );
     }
@@ -1249,7 +1349,7 @@ export class Campaign {
 
   warehouseSummary() {
     const wh = this.state.warehouse || {};
-    const out = { weapons: [], armor: [], ammo: [], items: [] };
+    const out = { currency: [], weapons: [], armor: [], ammo: [], items: [] };
     for (const kind of KINDS) {
       out[kind] = Object.entries(wh[kind] || {}).filter(([, n]) => n > 0).map(([name, n]) => ({ name, n }));
     }
@@ -1361,7 +1461,12 @@ export class Campaign {
   getContract(id) { return this.state.contracts.find(c => c.id === id); }
 
   applyResult(result) {
-    this.state.money += result.money || 0;
+    const wh = this._ensureWarehouse();
+    // 任务结算的通用货币与带回的战利品全部入共享仓库；战利品不再自动折现。
+    this._whAdd(wh, 'currency', this.defaultCurrency, Math.max(0, Math.floor(result.money || 0)));
+    for (const [name, n] of Object.entries(result.lootItems || {})) {
+      if (name && finiteNum(n) && n > 0) this._whAdd(wh, 'items', name, n);
+    }
     this.state.totalKills += result.kills || 0;
     this.state.totalExtracted += (result.extracted?.length || 0);
     this.state.missionsDone += result.success ? 1 : 0;
@@ -1374,9 +1479,9 @@ export class Campaign {
     }
     for (const u of result.extracted || []) {
       const c = this.getClone(u.rosterId);
-      if (!c) continue;
+      if (!c || c.status === 'dead') continue;
       c.xp = Math.max(c.xp || 0, u.xp || 0);
-      c.rank = Math.max(c.rank || 0, u.rank || 0);
+      c.rank = this.rankForXp(c.xp);
       const hpRatio = u.hpRatio ?? 1;
       if (hpRatio < 0.75) {
         c.status = 'recovering';
@@ -1386,10 +1491,16 @@ export class Campaign {
         c.recoveryMissions = 0;
       }
     }
-    result.deadNames = (result.deadRosterIds || []).map(id => this.getClone(id)?.name || id);
+    // 阵亡克隆体保留在兵营，等待玩家在克隆机手动复原（只保留 50% 经验）。
+    result.deadNames = [];
     for (const id of result.deadRosterIds || []) {
-      const idx = this.state.roster.findIndex(c => c.id === id);
-      if (idx >= 0) this.state.roster.splice(idx, 1);
+      const c = this.getClone(id);
+      if (!c) continue;
+      result.deadNames.push(c.name);
+      if (c.status === 'dead') continue;
+      c.status = 'dead';
+      c.death = { missionId: result.missionId || null, at: Date.now() };
+      c.recoveryMissions = 0;
     }
     if (result.success && result.missionId) {
       if (result.missionId.startsWith('proc-')) {
@@ -1411,9 +1522,103 @@ export class Campaign {
       const def = this.data.economy?.lootItems?.[k];
       total += (def?.price || 0) * n;
     }
-    this.state.money += total;
+    this._whAdd(this._ensureWarehouse(), 'currency', this.defaultCurrency, total);
     this.save();
     return total;
+  }
+
+  // ------------------------------------------------------------ clone progression
+  xpThresholds() {
+    const t = this.data.ai?.xp?.rankThresholds;
+    return Array.isArray(t) && t.length ? t : [0, 100, 260, 520, 900, 1450];
+  }
+
+  rankForXp(xp) {
+    const thresholds = this.xpThresholds();
+    let rank = 0;
+    for (let i = 1; i < thresholds.length; i++) if (xp >= thresholds[i]) rank = i;
+    return rank;
+  }
+
+  /** 克隆体经验条信息：当前等级、本级进度与下一级所需经验。 */
+  cloneXpInfo(clone) {
+    const xp = Math.max(0, clone?.xp || 0);
+    const thresholds = this.xpThresholds();
+    const rank = this.rankForXp(xp);
+    const cur = thresholds[Math.min(rank, thresholds.length - 1)] || 0;
+    const next = thresholds[rank + 1] ?? null;
+    const span = next != null ? Math.max(1, next - cur) : 1;
+    const into = Math.max(0, xp - cur);
+    return {
+      xp, rank, currentThreshold: cur, nextThreshold: next,
+      progress: next != null ? Math.min(1, into / span) : 1,
+      into, span, maxRank: thresholds.length - 1
+    };
+  }
+
+  /** 设施门槛解锁的克隆体经验被动列表。 */
+  clonePerks(clone) {
+    const out = [];
+    const defs = this.data.economy?.cloneXp?.perks || {};
+    for (const [key, def] of Object.entries(defs)) {
+      if (!def || key.startsWith('_')) continue;
+      const lv = this.facilities[def.facility] || 0;
+      if (lv >= (def.facilityLevel || 1) && (clone?.xp || 0) >= (def.minXp || 0)) {
+        out.push({ key, ...def });
+      }
+    }
+    return out;
+  }
+
+  /** 克隆机手动复原：只能由玩家对 status==='dead' 的克隆体逐一手动调用。 */
+  reviveClone(id) {
+    const clone = this.getClone(id);
+    if (!clone) return this._fail('未找到该克隆体');
+    if (clone.status !== 'dead') return this._fail('该克隆体无需复原');
+    const cfg = this.data.economy?.cloneVat || {};
+    const cost = cfg.cost ?? { currency: { [this.defaultCurrency]: 300 } };
+    if (!this.canAfford(cost)) {
+      return this._fail(`资源不足：克隆机复原需要 ${this.formatCost(cost)}`, { missing: this.missingCost(cost) });
+    }
+    const snap = this._snapshot();
+    const pay = this._spendRaw(cost);
+    if (!pay.ok) { this._restore(snap); return this._fail(pay.reason, { missing: pay.missing }); }
+    const keep = Number.isFinite(cfg.xpKeep) ? Math.max(0, Math.min(1, cfg.xpKeep)) : 0.5;
+    const beforeXp = clone.xp || 0;
+    const beforeRank = clone.rank || 0;
+    clone.xp = Math.floor(beforeXp * keep);
+    clone.rank = this.rankForXp(clone.xp);
+    clone.status = 'ready';
+    clone.death = null;
+    clone.recoveryMissions = 0;
+    clone.wounds = {};
+    clone.reviveCount = (clone.reviveCount || 0) + 1;
+    this.save();
+    return this._ok({
+      clone, cost: pay.cost, beforeXp, afterXp: clone.xp,
+      beforeRank, afterRank: clone.rank, kept: keep
+    });
+  }
+
+  facilityPrice(key) {
+    const def = this.data.economy?.facilities?.[key];
+    if (!def) return null;
+    const lv = this.facilities[key] || 0;
+    return def.price + lv * def.step;
+  }
+
+  buyFacility(key) {
+    const def = this.data.economy?.facilities?.[key];
+    if (!def) return this._fail('未知设施');
+    const lv = this.facilities[key] || 0;
+    if (lv >= (def.max || 1)) return this._fail('已满级');
+    const price = def.price + lv * def.step;
+    if (!this.canAfford(price)) return this._fail(`资源不足：设施升级需要 ${this.formatCost(price)}`);
+    const pay = this._spendRaw(price);
+    if (!pay.ok) return this._fail(pay.reason);
+    this.state.facilities[key] = lv + 1;
+    this.save();
+    return this._ok({ level: lv + 1, cost: pay.cost });
   }
 }
 

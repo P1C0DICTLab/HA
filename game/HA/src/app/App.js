@@ -1,4 +1,5 @@
 import { Campaign } from '../campaign/Campaign.js';
+import { legacySave } from '../campaign/legacy/index.js';
 import { GameSession } from '../campaign/GameSession.js';
 import { WorldView } from '../render/WorldView.js';
 import { UI } from '../ui/UI.js';
@@ -82,7 +83,7 @@ export class App {
       return;
     }
     this.setLoading(DATA_FILES.length + 1, LOAD_STEPS, '正在建立战役档案', '读取兵营、仓库与行动记录…');
-    this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null);
+    this.campaign = new Campaign(this.data, typeof localStorage !== 'undefined' ? localStorage : null, { legacy: legacySave });
     this.keybinds = keybindsFor(this.campaign.state.settings);
     this.setLoading(DATA_FILES.length + 2, LOAD_STEPS, '正在准备音频', '读取音频清单…');
     this.audio = await new AudioManager(this.campaign.state.settings?.audio || {}).boot();
@@ -90,6 +91,7 @@ export class App {
     this.ui = new UI(this);
     this.campaign.onSaveError = (e) => this.ui?.toast?.(`存档写入失败：${e?.message || e}`, 'bad');
     this.ui.showMainMenu();
+    if (this.campaign.loadWarning) setTimeout(() => this.ui?.toast?.(this.campaign.loadWarning, 'warn'), 500);
     this.bindGlobal();
     this.finishLoading();
     setInterval(() => this.updateDebug(), 500);
@@ -1461,9 +1463,12 @@ export class App {
           break;
         case 'money': {
           const campaign = this.currentCampaign();
-          campaign.state.money = Math.max(0, Number(args[0] || 0));
+          const n = Math.max(0, Math.floor(Number(args[0] || 0)));
+          const wh = campaign.state.warehouse && typeof campaign.state.warehouse === 'object' ? campaign.state.warehouse : (campaign.state.warehouse = {});
+          if (!wh.currency || typeof wh.currency !== 'object') wh.currency = {};
+          wh.currency[campaign.defaultCurrency] = n;
           campaign.save();
-          this.devLog(`资金 = ₡${campaign.state.money}`, 'ok');
+          this.devLog(`通用货币 = ${campaign.formatCost(n)}`, 'ok');
           break;
         }
         case 'spawn': {
@@ -1856,7 +1861,7 @@ export class App {
     lines.push(`<b>界面</b> ${this.session ? '任务' : (this.ui?.current ? '菜单/部署' : '启动中')} · <b>画质</b> ${this.view?.quality || '-'} · <b>速度</b> ×${this.loop?.timeScale || 1}`);
     if (!this.world) {
       const cc = this.currentCampaign();
-      lines.push(`<b>资金</b> ₡${cc?.money ?? 0} · <b>兵营</b> ${cc?.roster?.length ?? 0} 人`);
+      lines.push(`<b>通用货币</b> ${cc?.formatCost?.(cc.money) ?? 0} · <b>兵营</b> ${cc?.roster?.length ?? 0} 人`);
       body.innerHTML = lines.join('<br>');
       return;
     }

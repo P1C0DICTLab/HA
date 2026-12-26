@@ -1,13 +1,16 @@
 import { WAREHOUSE_COLS, BACKPACK_COLS } from '../campaign/Campaign.js';
 import { iconFor } from './ItemIcons.js';
 
-const KINDS = ['weapons', 'armor', 'ammo', 'items'];
+const KINDS = ['currency', 'weapons', 'armor', 'ammo', 'items'];
+// 货币是仓库里的计量资源，只可查看/在商店消耗，不能拖进背包或装备槽。
+const MOVABLE_KINDS = ['weapons', 'armor', 'ammo', 'items'];
 const SOURCES = ['warehouse', 'backpack', 'slot'];
 const SLOT_LABELS = { primary: '主武器', sidearm: '副武器', armor: '护甲' };
 const SLOT_KIND = { primary: 'weapons', sidearm: 'weapons', armor: 'armor' };
 
 export const WAREHOUSE_TABS = [
   { id: 'all', label: '全部' },
+  { id: 'currency', label: '货币' },
   { id: 'weapons', label: '武器' },
   { id: 'armor', label: '护甲' },
   { id: 'ammo', label: '弹药' },
@@ -45,7 +48,7 @@ export function parseQuantity(value) {
 /** 规范化拖拽/转移描述；非法返回 null。 */
 export function dropSpec(source, data = {}) {
   if (!SOURCES.includes(source)) return null;
-  if (!KINDS.includes(data.kind)) return null;
+  if (!MOVABLE_KINDS.includes(data.kind)) return null;
   if (typeof data.name !== 'string' || !data.name.trim()) return null;
   const count = data.count === undefined ? 1 : parseQuantity(data.count);
   if (!count) return null;
@@ -73,7 +76,7 @@ export function parseDragPayload(text) {
 /** 纯数据层转移路由：DOM 只负责把拖拽描述交给它。 */
 export function applyDrop(campaign, drag, target) {
   if (!campaign) return { ok: false, reason: '缺少战役数据' };
-  if (!drag || !SOURCES.includes(drag.source) || !KINDS.includes(drag.kind) || !drag.name) {
+  if (!drag || !SOURCES.includes(drag.source) || !MOVABLE_KINDS.includes(drag.kind) || !drag.name) {
     return { ok: false, reason: '拖拽数据无效' };
   }
   const count = parseQuantity(drag.count ?? 1);
@@ -115,7 +118,7 @@ export function applyDrop(campaign, drag, target) {
 
 /** 手持物品放到目标格的纯路由：只算操作，不碰存档；由 applyPlan 统一执行。 */
 export function planPlacement(held, target, { count = null } = {}) {
-  if (!held || !SOURCES.includes(held.source) || !KINDS.includes(held.kind) || !held.name) {
+  if (!held || !SOURCES.includes(held.source) || !MOVABLE_KINDS.includes(held.kind) || !held.name) {
     return { ok: false, reason: '手持物品无效' };
   }
   if (!target || !SOURCES.includes(target.source)) return { ok: false, reason: '放置目标无效' };
@@ -217,7 +220,7 @@ export function overlayHandSlots(slots, hand, source, cloneId = '') {
  * 返回 op: 'return'（放回原位/取消）、'noop'（不做任何事）、单步 op（带 args）或 'steps'（原子复合，失败整体回滚）。
  */
 export function planGuiAction(held, target, { button = 'left' } = {}) {
-  if (!held || !SOURCES.includes(held.source) || !KINDS.includes(held.kind) || !held.name) {
+  if (!held || !SOURCES.includes(held.source) || !MOVABLE_KINDS.includes(held.kind) || !held.name) {
     return { ok: false, reason: '手持物品无效' };
   }
   if (!target || !SOURCES.includes(target.source)) return { ok: false, reason: '放置目标无效' };
@@ -366,7 +369,7 @@ export function applyGuiPlan(campaign, plan) {
   return applyPlan(campaign, plan);
 }
 
-const STATUS_TEXT = { ready: '就绪', recovering: '恢复中' };
+const STATUS_TEXT = { ready: '就绪', recovering: '恢复中', dead: '阵亡 · 可在克隆机复活' };
 const DRAG_THRESHOLD = 4;
 
 export class InventoryUI {
@@ -430,17 +433,17 @@ export class InventoryUI {
 
   template(clone, wh, bp) {
     const c = this.campaign;
-    const money = c.sandbox ? '沙盒 · 资金无限' : `₡ ${c.money}`;
+    const money = c.sandbox ? '沙盒 · 货币无限' : (c.currencyList?.().filter(x => x.count > 0).map(x => `${x.symbol || ''}${x.symbol ? ' ' : ''}${x.count}${x.symbol ? '' : ' ' + x.name}`).join(' · ') || '₡ 0');
     const tabs = WAREHOUSE_TABS.map(t =>
       `<button class="inv-tab${this.kind === t.id ? ' active' : ''}" data-tab="${t.id}">${t.label}</button>`
     ).join('');
     const warehouseSlots = wh.slots.map(slot => this.slotHtml(slot, 'warehouse', { kind: this.kind !== 'all' ? this.kind : '' })).join('');
     const cloneOptions = (c.roster || []).map(cl =>
-      `<option value="${esc(cl.id)}"${cl.id === this.selectedCloneId ? ' selected' : ''}>${esc(cl.name)} · ${esc(cl.type)}${cl.status === 'recovering' ? ' · 恢复中' : ''}</option>`
+      `<option value="${esc(cl.id)}"${cl.id === this.selectedCloneId ? ' selected' : ''}>${esc(cl.name)} · ${esc(cl.type)}${cl.status === 'dead' ? ' · 阵亡' : cl.status === 'recovering' ? ' · 恢复中' : ''}</option>`
     ).join('');
     const backpackSlots = bp ? bp.slots.map(slot => this.slotHtml(slot, 'backpack', { cloneId: clone?.id })).join('') : '';
     const sandboxNote = c.sandbox
-      ? '<div class="warning-box" style="margin-bottom:10px">沙盒配装：资金、库存与装备变更只作用于本次演练，不写入正式存档。</div>'
+      ? '<div class="warning-box" style="margin-bottom:10px">沙盒配装：货币、库存与装备变更只作用于本次演练，不写入正式存档。</div>'
       : '';
     const clonePanel = clone ? `
       <div class="panel inv-role-panel">
@@ -509,7 +512,7 @@ export class InventoryUI {
     const name = slot?.name || '';
     const count = slot?.count || 0;
     const attrs = [
-      'class="inv-slot' + (slot ? '' : ' empty') + '"',
+      'class="inv-slot' + (slot ? '' : ' empty') + (kind === 'currency' ? ' readonly' : '') + '"',
       'data-inv-slot="1"',
       `data-source="${source}"`,
       `data-kind="${esc(kind)}"`,
@@ -625,6 +628,7 @@ export class InventoryUI {
   }
 
   onSlotMouseDown(info, el, ev) {
+    if (info.kind === 'currency') return; // 货币为仓库计量资源，不可手持拖动
     if (ev.shiftKey) {
       if (this.hand) this.cancelHand();
       this.quickTransfer(info);
@@ -642,6 +646,7 @@ export class InventoryUI {
   }
 
   onSlotContext(info, el, ev) {
+    if (info.kind === 'currency') return;
     if (this.hand) { this.place(info, 'right'); return; }
     if (!info.name) return;
     const n = info.source === 'slot' ? 1 : Math.max(1, Math.ceil((info.count || 1) / 2));
@@ -697,6 +702,7 @@ export class InventoryUI {
 
   quickTransfer(info) {
     if (!info.name) return;
+    if (info.kind === 'currency') return;
     const plan = planQuickTransfer(info, this.selectedCloneId);
     if (!plan.ok) { this.ui.toast(plan.reason || '快速转移失败', 'bad'); return; }
     const r = applyPlan(this.campaign, plan);
@@ -816,7 +822,7 @@ export class InventoryUI {
     if (massWrap && bp) massWrap.innerHTML = this.massHtml(bp);
 
     const money = root.querySelector('[data-money]');
-    if (money) money.textContent = this.campaign.sandbox ? '沙盒 · 资金无限' : `₡ ${this.campaign.money}`;
+    if (money) money.textContent = this.campaign.sandbox ? '沙盒 · 货币无限' : (this.campaign.currencyList().filter(x => x.count > 0).map(x => `${x.symbol || ''}${x.symbol ? ' ' : ''}${x.count}${x.symbol ? '' : ' ' + x.name}`).join(' · ') || '₡ 0');
 
     if (screen) screen.scrollTop = scrollTop;
   }

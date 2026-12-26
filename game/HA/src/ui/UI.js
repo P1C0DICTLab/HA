@@ -122,8 +122,11 @@ export class UI {
   }
 
   money() {
-    if (this.campaign?.sandbox) return '<span class="amber">沙盒 · 资金无限</span>';
-    return `<span class="amber">₡ ${this.campaign.money}</span>`;
+    const c = this.campaign;
+    if (c?.sandbox) return '<span class="amber">沙盒 · 货币无限</span>';
+    const list = c?.currencyList?.() || [];
+    const parts = list.filter(x => x.count > 0).map(x => `${x.symbol ? x.symbol + ' ' : ''}${x.count}${x.symbol ? '' : ' ' + x.name}`);
+    return `<span class="amber">${parts.length ? parts.join(' · ') : '₡ 0'}</span>`;
   }
 
   // ---------------------------------------------------------------- main menu
@@ -143,7 +146,7 @@ export class UI {
             <div class="main-hero-line"></div>
             <p class="main-tagline">在失联的殖民地边缘，指挥一支克隆小队完成侦察、交战与撤离。<br>每一次呼吸、每一发子弹和每一个留下的人，都会写进行动记录。</p>
             <div class="main-stats">
-              <span>资金 <b class="amber">₡ ${c.money}</b></span>
+              <span>通用货币 <b class="amber">${esc(this.campaign.formatCost(this.campaign.money))}</b></span>
               <span>克隆体 <b>${c.roster.length}</b></span>
               <span>完成任务 <b>${c.state.missionsDone}</b></span>
               <span>累计击杀 <b>${c.state.totalKills}</b></span>
@@ -152,7 +155,7 @@ export class UI {
           <div class="main-actions">
             <div class="main-actions-head"><span>作战终端</span><small>OPERATIONS</small></div>
             ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
-            <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与资金'}</small></button>
+            <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与仓库'}</small></button>
             <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
             <button class="main-action" data-a="sandbox"><span>沙盒模式</span><small>自定义地图、敌军与目标进行测试</small></button>
             <button class="main-action" data-a="settings"><span>设置</span><small>按键、显示与音频</small></button>
@@ -435,7 +438,7 @@ export class UI {
     this.modal(`
       <div class="modal panel">
         <h2>新战役</h2>
-        <p class="muted">当前资金、兵营与任务进度将被清除。确定重新开始？</p>
+        <p class="muted">当前通用货币、兵营与任务进度将被清除。确定重新开始？</p>
         <div class="row" style="justify-content:flex-end;margin-top:18px">
           <button data-x="cancel">取消</button>
           <button class="danger" data-x="ok">清除并开始</button>
@@ -520,7 +523,7 @@ export class UI {
         <div class="brief">${esc(m.briefing || '')}</div>
         <div class="obj-list">${objs}</div>
         <div class="card-foot">
-          <span class="small amber">₡ ${m.reward?.money || 0} + 战利品</span>
+          <span class="small amber">${this.campaign.formatCost(m.reward?.money || 0)} + 战利品入仓</span>
           <button class="primary" data-mission="${esc(m.id)}">部署 →</button>
         </div>
       </div>`;
@@ -878,7 +881,7 @@ export class UI {
   /** 部署页共享仓库：首字图标小格 + 数量（只读缩略）。 */
   warehouseBlockHtml(shortages = []) {
     const wh = this.campaign.warehouseSummary();
-    const kinds = [['weapons', '武器'], ['armor', '护甲'], ['ammo', '弹药'], ['items', '物品']];
+    const kinds = [['currency', '货币'], ['weapons', '武器'], ['armor', '护甲'], ['ammo', '弹药'], ['items', '物品']];
     const cell = (kind, x) => {
       const meta = this.campaign.itemMeta(kind, x.name) || { label: x.name };
       const label = meta.label || x.name;
@@ -937,7 +940,7 @@ export class UI {
     return this.campaign.state?.warehouse?.[kind]?.[name] || 0;
   }
 
-  /** 先扣共享仓库库存，不足部分再用资金补购并返回花费；整单原子，失败时资金与背包都不变。 */
+  /** 先扣共享仓库库存，不足部分再用通用货币补购并返回花费；整单原子，失败时货币与背包都不变。 */
   acquireToClone(kind, name, count, clone) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (!n) return { ok: true, cost: 0 };
@@ -955,7 +958,7 @@ export class UI {
     if (shortage > 0) {
       const price = kind === 'ammo' ? (this.data.ammo?.[name]?.price || 0) : (meta.price || 0);
       cost = Math.ceil(price * shortage);
-      if (c.money < cost) return { ok: false, reason: `资金不足：补购 ${shortage} 需要 ₡${cost}` };
+      if (!c.canAfford(cost)) return { ok: false, reason: `资源不足：补购 ${shortage} 需要 ${c.formatCost(cost)}` };
     }
     const nextMass = c.loadoutMass(clone) + (meta.mass || 0) * n;
     const cap = c.capacity(clone);
@@ -983,7 +986,7 @@ export class UI {
     const price = kind === 'weapons'
       ? (this.data.economy?.weaponPrices?.[name] || 0)
       : (this.data.economy?.armor?.[name]?.price || 0);
-    if (c.money < price) return { ok: false, reason: `资金不足：需 ₡${price}` };
+    if (!c.canAfford(price)) return { ok: false, reason: `资源不足：需要 ${c.formatCost(price)}` };
     const buy = kind === 'weapons' ? c.buyWeapon(name, clone.id, slot) : c.buyArmor(name, clone.id);
     return buy.ok ? { ...buy, cost: buy.cost ?? price } : buy;
   }
@@ -1166,23 +1169,23 @@ showDropSelect(map, onConfirm, onPick) {
     const shortages = q.shortages || [];
     const cost = q.shortageCost ?? q.cost ?? 0;
     const need = q.totalCost ?? cost;
-    const affordable = this.campaign.money >= need;
+    const affordable = this.campaign.canAfford(need);
     const rows = shortages.map(s => `<div class="row between tiny"><span>${esc(s.name)}</span><span>缺 ${s.missing} · ₡${Math.ceil(s.missing * s.price)}</span></div>`).join('');
     this.modal(`
       <div class="modal panel">
         <h2>仓库库存不足</h2>
         <p class="muted small">以下套装物资不足。可以直接购买缺失部分并继续部署，或返回调整编组。</p>
         <div class="shortage-list">${rows}</div>
-        <div class="row between" style="margin-top:14px"><span class="amber">补购 ₡${cost}${need !== cost ? ` · 含空投合计 ₡${need}` : ''}</span><span class="tiny muted">当前 ₡${this.campaign.money}</span></div>
+        <div class="row between" style="margin-top:14px"><span class="amber">补购 ₡${cost}${need !== cost ? ` · 含空投合计 ₡${need}` : ''}</span><span class="tiny muted">当前 ${esc(this.campaign.formatCost(this.campaign.money))}</span></div>
         <div class="row" style="justify-content:flex-end;margin-top:16px">
           <button data-x="cancel">返回调整</button>
-          <button data-x="buy-only" ${this.campaign.money >= cost ? '' : 'disabled'}>仅购买补全（暂不进入）</button>
+          <button data-x="buy-only" ${this.campaign.canAfford(cost) ? '' : 'disabled'}>仅购买补全（暂不进入）</button>
           <button class="primary" data-x="buy" ${affordable ? '' : 'disabled'}>购买缺失并开始</button>
         </div>
       </div>`, (root) => {
       root.querySelector('[data-x="cancel"]').onclick = () => this.closeModal();
       root.querySelector('[data-x="buy-only"]').onclick = () => {
-        if (this.campaign.money < cost) return;
+        if (!this.campaign.canAfford(cost)) return;
         const r = this.campaign.purchaseShortages(shortages);
         if (!r || !r.ok) { this.toast(r?.reason || '购买失败', 'bad'); return; }
         this.closeModal();
@@ -1204,7 +1207,7 @@ showDropSelect(map, onConfirm, onPick) {
     const returnTo = typeof opts.returnTo === 'function' ? opts.returnTo : this.defaultReturn();
     const tabs = [
       ['weapons', '武器'], ['ammo', '弹药'], ['armor', '护甲'], ['medical', '医疗'],
-      ['explosives', '爆炸物'], ['upgrades', '升级']
+      ['explosives', '爆炸物'], ['upgrades', '升级'], ['facilities', '设施']
     ];
     let body = '';
     const card = (title, stats, price, action, disabled = false, label = '购买') => `
@@ -1214,24 +1217,32 @@ showDropSelect(map, onConfirm, onPick) {
         <div class="row between"><span class="price">₡ ${price}</span><button class="buy small-btn ${disabled ? '' : 'primary'}" ${disabled ? 'disabled' : ''} data-buy="${esc(action)}">${label}</button></div>
       </div>`;
 
+    const c = this.campaign;
+    const canBuy = (price) => c.canAfford(price);
     if (tab === 'weapons') {
       body = Object.entries(this.data.economy.weaponPrices).map(([name, price]) => {
         const w = this.data.weapons[name];
-        return card(name, `伤害 ${w.damage}${w.pellets > 1 ? '×' + w.pellets : ''} · ${w.damageType}<br>弹匣 ${w.mag} · 冷却 ${w.cooldown}s · 换弹 ${w.reload}s<br>射程 ${w.range}m · 优势 ${w.preferredRange}m · 质量 ${w.mass}kg`, price, 'weapon:' + name, this.campaign.money < price);
+        return card(name, `伤害 ${w.damage}${w.pellets > 1 ? '×' + w.pellets : ''} · ${w.damageType}<br>弹匣 ${w.mag} · 冷却 ${w.cooldown}s · 换弹 ${w.reload}s<br>射程 ${w.range}m · 优势 ${w.preferredRange}m · 质量 ${w.mass}kg`, price, 'weapon:' + name, !canBuy(price));
       }).join('');
     } else if (tab === 'ammo') {
-      body = Object.entries(this.data.ammo).filter(([name]) => !name.startsWith('_')).map(([name, a]) => card(name, `质量 ${a.mass}kg/发 · 价格 ₡${a.price}/发`, `30 发 · ₡${Math.ceil(a.price * 30)}`, 'ammo:' + name, this.campaign.money < a.price * 30)).join('');
+      body = Object.entries(this.data.ammo).filter(([name]) => !name.startsWith('_')).map(([name, a]) => card(name, `质量 ${a.mass}kg/发 · 价格 ₡${a.price}/发`, `30 发 · ₡${Math.ceil(a.price * 30)}`, 'ammo:' + name, !canBuy(a.price * 30))).join('');
     } else if (tab === 'armor') {
-      body = Object.entries(this.data.economy.armor).map(([name, a]) => card(name, `${esc(a.desc)}<br>减伤 ${(a.reduction * 100).toFixed(0)}% · 质量 ${a.mass}kg · 速度 ×${a.speedMul}${a.sealed ? ' · 密封' : ''}`, a.price, 'armor:' + name, this.campaign.money < a.price)).join('');
+      body = Object.entries(this.data.economy.armor).map(([name, a]) => card(name, `${esc(a.desc)}<br>减伤 ${(a.reduction * 100).toFixed(0)}% · 质量 ${a.mass}kg · 速度 ×${a.speedMul}${a.sealed ? ' · 密封' : ''}`, a.price, 'armor:' + name, !canBuy(a.price))).join('');
     } else if (tab === 'medical') {
-      body = Object.entries(this.data.medical.treatments).filter(([name]) => !name.startsWith('_')).map(([name, t]) => card(name, `${esc(t.desc)}<br>质量 ${t.mass}kg · 使用 ${t.useTime}s${t.cooldown ? ' · 冷却 ' + t.cooldown + 's' : ''}`, `${t.price} / 件`, 'item:' + name, this.campaign.money < t.price)).join('');
+      body = Object.entries(this.data.medical.treatments).filter(([name]) => !name.startsWith('_')).map(([name, t]) => card(name, `${esc(t.desc)}<br>质量 ${t.mass}kg · 使用 ${t.useTime}s${t.cooldown ? ' · 冷却 ' + t.cooldown + 's' : ''}`, `${t.price} / 件`, 'item:' + name, !canBuy(t.price))).join('');
     } else if (tab === 'explosives') {
-      body = Object.entries(this.data.explosives).filter(([name, e]) => !name.startsWith('_') && e.price > 0).map(([name, e]) => card(name, `伤害 ${e.damage} ${e.damageType} · R ${e.R}<br>半径 ${e.radius}m · 延迟 ${e.delay}s · 质量 ${e.mass}kg`, `${e.price} / 件`, 'item:' + name, this.campaign.money < e.price)).join('');
+      body = Object.entries(this.data.explosives).filter(([name, e]) => !name.startsWith('_') && e.price > 0).map(([name, e]) => card(name, `伤害 ${e.damage} ${e.damageType} · R ${e.R}<br>半径 ${e.radius}m · 延迟 ${e.delay}s · 质量 ${e.mass}kg`, `${e.price} / 件`, 'item:' + name, !canBuy(e.price))).join('');
     } else if (tab === 'upgrades') {
       body = Object.entries(this.data.economy.upgrades).map(([key, u]) => {
         const lv = this.campaign.upgrades[key] || 0;
         const price = u.price + lv * u.step;
-        return card(`${u.name} · 等级 ${lv}/${u.max}`, `${esc(u.desc)}`, lv >= u.max ? '已满级' : price, 'upgrade:' + key, lv >= u.max || this.campaign.money < price);
+        return card(`${u.name} · 等级 ${lv}/${u.max}`, `${esc(u.desc)}`, lv >= u.max ? '已满级' : price, 'upgrade:' + key, lv >= u.max || !canBuy(price));
+      }).join('');
+    } else if (tab === 'facilities') {
+      body = Object.entries(this.data.economy.facilities || {}).filter(([key]) => !key.startsWith('_')).map(([key, f]) => {
+        const lv = this.campaign.facilities[key] || 0;
+        const price = this.campaign.facilityPrice(key);
+        return card(`${f.name} · 等级 ${lv}/${f.max}`, `${esc(f.desc)}`, lv >= f.max ? '已满级' : price, 'facility:' + key, lv >= f.max || !canBuy(price));
       }).join('');
     }
 
@@ -1260,8 +1271,9 @@ showDropSelect(map, onConfirm, onPick) {
           else if (kind === 'armor') r = this.campaign.buyArmor(name);
           else if (kind === 'item') r = this.campaign.buyItem(name, 1);
           else if (kind === 'upgrade') r = this.campaign.buyUpgrade(name);
+          else if (kind === 'facility') r = this.campaign.buyFacility(name);
           if (r && !r.ok) this.toast(r.reason || '购买失败', 'bad');
-          else this.toast('已购买并放入共享仓库', 'good');
+          else this.toast(kind === 'facility' ? '设施已升级' : '已购买并放入共享仓库', 'good');
           this.showShop(this.shopTab, { returnTo });
         };
       });
@@ -1269,20 +1281,43 @@ showDropSelect(map, onConfirm, onPick) {
   }
 
   // ------------------------------------------------------------------- roster
+  xpBarHtml(c) {
+    const info = this.campaign.cloneXpInfo(c);
+    const pct = Math.round(info.progress * 100);
+    const perks = this.campaign.clonePerks(c);
+    const perkText = perks.length
+      ? perks.map(p => `<span class="green">${esc(p.name)}</span>`).join(' · ')
+      : '<span class="muted">无已解锁被动</span>';
+    return `<div style="min-width:132px">
+      <div class="tiny muted">等级 ${info.rank} · ${info.xp} 经验${info.nextThreshold != null ? ` / ${info.nextThreshold}` : ' · 满级'}</div>
+      <div style="height:5px;background:#0d1a22;border:1px solid #29414d;margin:3px 0"><div style="height:100%;width:${pct}%;background:#4fd6e8"></div></div>
+      <div class="tiny">${perkText}</div>
+    </div>`;
+  }
+
   showRoster(opts = {}) {
     const returnTo = typeof opts.returnTo === 'function' ? opts.returnTo : this.defaultReturn();
+    const deadCount = this.campaign.roster.filter(c => c.status === 'dead').length;
     const rows = this.campaign.roster.map(c => {
       const def = this.data.units[c.type];
       const e = c.equipment;
       const mass = this.campaign.loadoutMass(c);
       const cap = this.campaign.capacity(c);
-      const status = c.status === 'recovering' ? `<span class="amber">恢复中 (${c.recoveryMissions})</span>` : '<span class="green">就绪</span>';
-      return `<div class="roster-row">
+      const dead = c.status === 'dead';
+      const status = dead
+        ? `<span class="red">阵亡</span>`
+        : c.status === 'recovering'
+          ? `<span class="amber">恢复中 (${c.recoveryMissions})</span>`
+          : '<span class="green">就绪</span>';
+      const actions = dead
+        ? `<button class="small-btn primary" data-revive="${esc(c.id)}">克隆机复原</button>`
+        : `<button class="small-btn" data-equip="${esc(c.id)}">配装</button>`;
+      return `<div class="roster-row${dead ? ' dead' : ''}" style="${dead ? 'opacity:.82' : ''}">
         <span><b>${esc(c.name)}</b><br><span class="tiny muted">${c.id}</span></span>
-        <span>${esc(def.label)}</span>
-        <span>等级 ${c.rank} · ${c.xp} 经验</span>
+        <span>${esc(def?.label || c.type)}</span>
+        <span>${this.xpBarHtml(c)}</span>
         <span class="tiny muted">${esc(e.primary || '无主武器')} / ${esc(e.sidearm || '无副武器')} / ${esc(e.armor)}<br>负重 ${mass.toFixed(1)}/${cap.toFixed(1)}kg</span>
-        <span class="row">${status}<button class="small-btn" data-equip="${c.id}">配装</button></span>
+        <span class="row">${status}${actions}</span>
       </div>`;
     }).join('') || '<div class="empty-note">兵营为空。</div>';
     const recruitHtml = Object.entries(this.data.units).filter(([, u]) => u.kind === 'clone' && u.cost).map(([type, u]) => `
@@ -1295,7 +1330,7 @@ showDropSelect(map, onConfirm, onPick) {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>兵营<small>CLONE ROSTER</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="recruit-toggle">招募新克隆体</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="clone-vat">克隆机${deadCount ? ` · ${deadCount} 待复原` : ''}</button><button data-a="recruit-toggle">招募新克隆体</button>${this.backButton()}</div>
         </div>
         <div class="panel">
           <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
@@ -1309,7 +1344,8 @@ showDropSelect(map, onConfirm, onPick) {
           <div class="panel-title">编制说明</div>
           <div class="small muted" style="line-height:1.8">
             每支小队建议包含 1 名精英（IRI-3）或腐化（IRI-4）作为接收者。接收者阵亡后，小队只能依靠附近友军中继；无中继则失联。<br>
-            克隆体阵亡后永久损失；撤离时生命值低于 75% 的克隆体需要休整 1–2 次任务。
+            克隆体阵亡后会保留在兵营中；可在<b>克隆机</b>逐一手动复原，复原只保留 ${Math.round((this.data.economy?.cloneVat?.xpKeep ?? 0.5) * 100)}% 经验并消耗资源。撤离时生命值低于 75% 的克隆体需要休整 1–2 次任务。<br>
+            每名克隆体独立累积经验；普通等级提升感知与射击精准，升级<b>训练场</b>后达到经验门槛可解锁「废料复装」等经验被动。
           </div>
         </div>
       </div></div>`;
@@ -1327,7 +1363,188 @@ showDropSelect(map, onConfirm, onPick) {
       root.querySelectorAll('[data-equip]').forEach(b => b.onclick = () => {
         this.showInventory({ cloneId: b.dataset.equip, returnTo: () => this.showRoster({ returnTo }) });
       });
+      root.querySelectorAll('[data-revive]').forEach(b => b.onclick = () => {
+        this.showCloneVat({ cloneId: b.dataset.revive, returnTo: () => this.showRoster({ returnTo }) });
+      });
+      root.querySelector('[data-a="clone-vat"]')?.addEventListener('click', () => {
+        this.showCloneVat({ returnTo: () => this.showRoster({ returnTo }) });
+      });
       if (opts._keepRecruit && panel) panel.style.display = '';
+    });
+  }
+
+  // --------------------------------------------------------------- clone vat
+  showCloneVat(opts = {}) {
+    const c = this.campaign;
+    const returnTo = typeof opts.returnTo === 'function' ? opts.returnTo : () => this.showRoster({ returnTo: this.defaultReturn() });
+    const cfg = this.data.economy?.cloneVat || {};
+    const cost = cfg.cost ?? { currency: { [c.defaultCurrency]: 300 } };
+    const keep = Math.round((cfg.xpKeep ?? 0.5) * 100);
+    const holdMs = cfg.holdMs || 1500;
+    const dead = c.roster.filter(x => x.status === 'dead');
+    let selected = opts.cloneId && dead.some(x => x.id === opts.cloneId) ? opts.cloneId : (dead[0]?.id || null);
+    const sel = selected ? c.roster.find(x => x.id === selected) : null;
+    const affordable = sel ? c.canAfford(cost) : false;
+    const listHtml = dead.length ? dead.map(cl => {
+      const def = this.data.units[cl.type] || { label: cl.type };
+      const info = c.cloneXpInfo(cl);
+      const active = cl.id === selected;
+      return `<button class="panel" data-vat-pick="${esc(cl.id)}" style="display:block;width:100%;text-align:left;margin-bottom:8px;cursor:pointer;border:1px solid ${active ? '#4fd6e8' : '#29414d'};background:${active ? 'rgba(79,214,232,.08)' : 'transparent'}">
+        <div class="row between"><b>${esc(cl.name)}</b><span class="tiny muted">${esc(def.label || cl.type)}</span></div>
+        <div class="tiny muted">等级 ${info.rank} · ${cl.xp} 经验 · 复原后约保留 ${Math.floor(cl.xp * (cfg.xpKeep ?? 0.5))} 经验</div>
+        <div class="tiny muted">${cl.id}${cl.death?.missionId ? ` · 阵亡于 ${esc(cl.death.missionId)}` : ''}${cl.reviveCount ? ` · 已复原 ${cl.reviveCount} 次` : ''}</div>
+      </button>`;
+    }).join('') : '<div class="empty-note">没有阵亡的克隆体需要复原。</div>';
+    const selName = sel ? esc(sel.name) : '未选择';
+    const selType = sel ? esc(this.data.units[sel.type]?.label || sel.type) : '';
+    const xpAfter = sel ? Math.floor((sel.xp || 0) * (cfg.xpKeep ?? 0.5)) : 0;
+    const html = `
+      <style>
+        @keyframes vatFloat { 0%,100% { transform: translateY(0); opacity:.75 } 50% { transform: translateY(-6px); opacity:1 } }
+        @keyframes vatPulse { 0%,100% { box-shadow: 0 0 18px rgba(79,214,232,.25) inset } 50% { box-shadow: 0 0 36px rgba(79,214,232,.55) inset } }
+        .vat-tank { position:relative; height:300px; border:1px solid #29414d; border-radius:8px; overflow:hidden; background:radial-gradient(ellipse at 50% 30%, rgba(79,214,232,.18), rgba(8,18,26,.96) 68%); animation:vatPulse 2.6s ease-in-out infinite; }
+        .vat-liquid { position:absolute; left:0; right:0; bottom:0; height:58%; background:linear-gradient(180deg, rgba(79,214,232,.05), rgba(40,150,175,.32)); border-top:1px solid rgba(120,230,245,.5); }
+        .vat-figure { position:absolute; left:50%; bottom:18%; transform:translateX(-50%); width:66px; height:170px; border-radius:28px 28px 14px 14px; background:linear-gradient(180deg, rgba(170,240,250,.85), rgba(50,150,180,.35)); box-shadow:0 0 26px rgba(79,214,232,.55); animation:vatFloat 2.8s ease-in-out infinite; }
+        .vat-figure:before { content:''; position:absolute; left:50%; top:-34px; transform:translateX(-50%); width:44px; height:44px; border-radius:50%; background:rgba(190,245,255,.9); box-shadow:0 0 18px rgba(79,214,232,.7); }
+        .vat-bubble { position:absolute; bottom:12%; width:7px; height:7px; border-radius:50%; background:rgba(180,240,250,.7); animation:vatFloat 1.8s ease-in-out infinite; }
+      </style>
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>克隆机<small>CLONE VAT / RESTORATION</small></h1>
+          <div class="head-actions">${this.money()}${this.backButton()}</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(280px,1.05fr) minmax(300px,1fr);gap:14px">
+          <div class="panel">
+            <div class="panel-title">维生舱 · ${selName} <span class="tiny muted">${selType}</span></div>
+            <div class="vat-tank">
+              <div class="vat-liquid"></div>
+              <div class="vat-bubble" style="left:24%;animation-delay:.2s"></div>
+              <div class="vat-bubble" style="left:70%;animation-delay:.9s"></div>
+              <div class="vat-bubble" style="left:38%;animation-delay:1.4s"></div>
+              ${sel ? '<div class="vat-figure"></div>' : ''}
+            </div>
+            <div style="margin-top:12px">${sel ? `
+              <div class="row between small"><span>当前经验</span><b>${sel.xp || 0}</b></div>
+              <div class="row between small"><span>预计保留（${keep}%）</span><b class="amber">${xpAfter}</b></div>
+              <div class="row between small"><span>复原消耗</span><b class="amber">${esc(c.formatCost(cost))}</b></div>
+              <div class="row between small"><span>当前余额</span><b>${esc(c.formatCost(c.money))}</b></div>
+              <div class="sep"></div>
+              <button id="vat-hold" class="primary" style="width:100%;padding:12px;font-size:15px" ${sel ? '' : 'disabled'}>
+                ${sel ? (affordable ? `按住按钮 / 长按 Y 启动复原（${(holdMs / 1000).toFixed(1)} 秒）` : '资源不足，无法启动复原') : '没有可复原的克隆体'}
+              </button>
+              <div style="height:10px;background:#0d1a22;border:1px solid #29414d;margin-top:8px"><div id="vat-fill" style="height:100%;width:0%;background:linear-gradient(90deg,#4fd6e8,#b6f5ff)"></div></div>
+              <div id="vat-status" class="tiny muted" style="margin-top:6px;min-height:18px">长按满 ${(holdMs / 1000).toFixed(1)} 秒后才会开始复原；中途松开将取消。</div>
+            ` : '<div class="tiny muted">从右侧选择一名阵亡克隆体进行复原。</div>'}</div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">待复原人员（${dead.length}）</div>
+            <div style="max-height:390px;overflow:auto">${listHtml}</div>
+            <div class="sep"></div>
+            <div class="tiny muted" style="line-height:1.7">克隆机逐一手动复原：保留 ${keep}% 经验，清除阵亡与伤口状态，并占用相应资源。复原不会恢复已损失的装备。</div>
+          </div>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      this.bindBack(returnTo);
+      root.querySelectorAll('[data-vat-pick]').forEach(b => {
+        b.onclick = () => this.showCloneVat({ cloneId: b.dataset.vatPick, returnTo });
+      });
+      const btn = root.querySelector('#vat-hold');
+      const fill = root.querySelector('#vat-fill');
+      const status = root.querySelector('#vat-status');
+      if (!btn || !sel) return;
+      let holding = false, done = false, raf = 0, started = 0;
+      const reset = (msg = `长按满 ${(holdMs / 1000).toFixed(1)} 秒后才会开始复原；中途松开将取消。`) => {
+        holding = false;
+        cancelAnimationFrame(raf);
+        if (fill) fill.style.width = '0%';
+        if (status) status.textContent = msg;
+      };
+      const stop = () => { if (!done) reset(); };
+      const finish = () => {
+        if (done) return;
+        done = true;
+        holding = false;
+        cancelAnimationFrame(raf);
+        if (fill) fill.style.width = '100%';
+        if (status) status.textContent = '维生液排空，意识重建中…';
+        const r = c.reviveClone(sel.id);
+        if (!r || !r.ok) {
+          done = false;
+          reset(r?.reason || '复原失败');
+          this.toast(r?.reason || '复原失败', 'bad');
+          return;
+        }
+        this.showVatReveal(r, { returnTo });
+      };
+      const tick = (now) => {
+        if (!holding || done) return;
+        const p = Math.max(0, Math.min(1, (now - started) / holdMs));
+        if (fill) fill.style.width = (p * 100).toFixed(1) + '%';
+        if (status) status.textContent = p < 1 ? `正在灌注维生液… ${Math.round(p * 100)}%` : '';
+        if (p >= 1) { finish(); return; }
+        raf = requestAnimationFrame(tick);
+      };
+      const start = () => {
+        if (holding || done) return;
+        if (!c.canAfford(cost)) { this.toast(`资源不足：克隆机复原需要 ${c.formatCost(cost)}`, 'bad'); return; }
+        holding = true;
+        started = performance.now();
+        if (status) status.textContent = '正在灌注维生液… 0%';
+        raf = requestAnimationFrame(tick);
+      };
+      btn.addEventListener('pointerdown', (ev) => { ev.preventDefault(); start(); });
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointerleave', stop);
+      btn.addEventListener('pointercancel', stop);
+      const onKeyDown = (ev) => {
+        if (ev.repeat) return;
+        if (ev.key && ev.key.toLowerCase() === 'y') { ev.preventDefault(); start(); }
+      };
+      const onKeyUp = (ev) => {
+        if (ev.key && ev.key.toLowerCase() === 'y') stop();
+      };
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('pointerup', stop);
+      this._screenCleanup = () => {
+        holding = false;
+        cancelAnimationFrame(raf);
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('pointerup', stop);
+      };
+    });
+  }
+
+  showVatReveal(r, opts = {}) {
+    const c = this.campaign;
+    const returnTo = typeof opts.returnTo === 'function' ? opts.returnTo : () => this.showRoster({ returnTo: this.defaultReturn() });
+    const clone = r.clone || c.getClone(r.clone?.id) || {};
+    const def = this.data.units[clone.type] || { label: clone.type };
+    const html = `
+      <div class="screen"><div class="screen-inner">
+        <div class="screen-head">
+          <h1>复原完成<small>RESTORATION COMPLETE</small></h1>
+          <div class="head-actions">${this.money()}</div>
+        </div>
+        <div class="panel" style="max-width:640px;margin:0 auto;text-align:center;padding:28px">
+          <div style="font-size:34px;color:#7fe6f5;text-shadow:0 0 22px rgba(79,214,232,.6);margin-bottom:6px">◉</div>
+          <h2 style="margin:6px 0">${esc(clone.name || '克隆体')} · ${esc(def.label || clone.type || '')}</h2>
+          <div class="small muted" style="margin-bottom:18px">维生舱开启，克隆体的意识与记忆碎片被重新缝合。</div>
+          <div class="panel" style="text-align:left;max-width:420px;margin:0 auto 18px">
+            <div class="row between small"><span>复原前经验</span><b>${r.beforeXp ?? 0}</b></div>
+            <div class="row between small"><span>经验保留</span><b class="green">${Math.round((r.kept ?? 0.5) * 100)}%</b></div>
+            <div class="row between small"><span>复原后经验</span><b class="amber">${r.afterXp ?? clone.xp ?? 0}</b></div>
+            <div class="row between small"><span>等级</span><b>${r.beforeRank ?? 0} → ${r.afterRank ?? clone.rank ?? 0}</b></div>
+            <div class="row between small"><span>消耗</span><b class="red">−${esc(c.formatCost(r.cost ?? 0))}</b></div>
+            <div class="row between small"><span>累计复原次数</span><b>${clone.reviveCount || 1}</b></div>
+          </div>
+          <button id="vat-done" class="primary" style="padding:10px 26px">返回兵营</button>
+        </div>
+      </div></div>`;
+    this.show(html, (root) => {
+      root.querySelector('#vat-done').onclick = () => returnTo();
     });
   }
 
@@ -1567,7 +1784,7 @@ showDropSelect(map, onConfirm, onPick) {
         if (!file) return;
         try {
           const payload = await importSaveZip(file);
-          const r = this.campaign.importState(payload.state);
+          const r = this.campaign.importState(payload);
           if (!r.ok) {
             this.toast(`导入失败：${r.reason || '存档无效'}`, 'bad');
             return;
@@ -1586,6 +1803,50 @@ showDropSelect(map, onConfirm, onPick) {
   // -------------------------------------------------------------------- about
   showAbout() {
     const a = this.data.about || {};
+    const activeTab = this.aboutTab || 'people';
+    const personRow = (p) => {
+      if (!p) return '';
+      if (typeof p === 'string') return `<div class="about-person"><b>${esc(p)}</b></div>`;
+      return `<div class="about-person" style="padding:10px 12px;border:1px solid #243944;border-radius:6px;background:rgba(10,24,32,.45);margin-bottom:8px">
+        <div class="row between"><b>${esc(p.name || '未署名')}</b><span class="tiny amber">${esc(p.role || '')}</span></div>
+        ${p.desc ? `<div class="tiny muted" style="margin-top:4px;line-height:1.6">${esc(p.desc)}</div>` : ''}
+      </div>`;
+    };
+    const section = (title, list, empty) => {
+      const arr = Array.isArray(list) ? list : [];
+      if (!arr.length) return empty || '';
+      return `<div class="panel-title">${esc(title)}</div><div>${arr.map(personRow).join('')}</div>`;
+    };
+    const authors = Array.isArray(a.authors) ? a.authors : [];
+    const contributors = Array.isArray(a.contributors) ? a.contributors : [];
+    const thanks = Array.isArray(a.specialThanks) ? a.specialThanks : [];
+    const peoplePanel = `
+      <div class="panel">
+        <div class="row between" style="margin-bottom:12px">
+          <div class="panel-title" style="margin:0">作者与贡献者</div>
+          <div class="row">
+            <button class="small-btn ${activeTab === 'people' ? 'primary' : ''}" data-about-tab="people">人员</button>
+            <button class="small-btn ${activeTab === 'meta' ? 'primary' : ''}" data-about-tab="meta">世界观 / 技术</button>
+          </div>
+        </div>
+        ${activeTab === 'people' ? `
+          ${section('作者', authors, '')}
+          ${section('参与者 / 贡献者', contributors, '')}
+          ${thanks.length ? `<div class="panel-title">特别感谢</div><div class="tiny muted" style="line-height:1.8">${thanks.map(x => `· ${esc(x)}`).join('<br>')}</div>` : ''}
+          ${(!authors.length && !contributors.length && a.credits) ? `<div class="small muted">${esc(a.credits)}</div>` : ''}
+          ${a.extra ? `<div class="sep"></div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
+        ` : `
+          <div class="panel-title">世界观摘要</div>
+          <div class="small muted" style="line-height:1.9">
+            伊利卡拉克隆人由机械帝国培育，用于替代昂贵而脆弱的机器人执行高风险回收与清剿任务。你们被空投到被战争破坏的星球表面，侦察、清除、控制，然后把能带走的东西带回撤离点。<br><br>
+            敌人包括失控的废铁机器人、帝国分裂者、半生物机兵、雇佣兵与叛军。机器人可以被 EMP 有效瘫痪；有机单位会因伤亡与压制而溃退。
+          </div>
+          <div class="sep"></div>
+          <div class="panel-title">技术</div>
+          <div class="small muted" style="line-height:1.9">原生 ES Modules + three.js r160 · 40Hz 固定步长仿真 · 程序化地图 · 本地 localStorage 存档（v2 仓库化资源）</div>
+          ${a.extra ? `<div class="sep"></div><div class="panel-title">操作</div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
+        `}
+      </div>`;
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head"><h1>关于<small>ABOUT</small></h1><div class="head-actions">${this.backButton()}</div></div>
@@ -1596,21 +1857,18 @@ showDropSelect(map, onConfirm, onPick) {
             <div class="small muted" style="line-height:1.9">${esc(a.description || '')}</div>
             <div class="sep"></div>
             <div class="small">版本 <span class="cyan">${esc(a.version || '')}</span></div>
-            <div class="small muted">${esc(a.credits || '')}</div>
+            <div class="small muted">${authors.length ? `作者：${authors.map(p => esc(p.name || p)).join('、')}` : esc(a.credits || '')}</div>
+            ${contributors.length ? `<div class="small muted">贡献者：${contributors.map(p => esc(p.name || p)).join('、')}</div>` : ''}
           </div>
-          <div class="panel">
-            <div class="panel-title">世界观摘要</div>
-            <div class="small muted" style="line-height:1.9">
-              伊利卡拉克隆人由机械帝国培育，用于替代昂贵而脆弱的机器人执行高风险回收与清剿任务。你们被空投到被战争破坏的星球表面，侦察、清除、控制，然后把能带走的东西带回撤离点。<br><br>
-              敌人包括失控的废铁机器人、帝国分裂者、半生物机兵、雇佣兵与叛军。机器人可以被 EMP 有效瘫痪；有机单位会因伤亡与压制而溃退。
-            </div>
-            <div class="sep"></div>
-            <div class="panel-title">技术</div>
-            <div class="small muted">原生 ES Modules + three.js r160 · 40Hz 固定步长仿真 · 程序化地图 · 本地 localStorage 存档</div>
-          </div>
+          ${peoplePanel}
         </div>
       </div></div>`;
-    this.show(html, () => this.bindBack(() => this.showMainMenu()));
+    this.show(html, (root) => {
+      this.bindBack(() => this.showMainMenu());
+      root.querySelectorAll('[data-about-tab]').forEach(b => {
+        b.onclick = () => { this.aboutTab = b.dataset.aboutTab; this.showAbout(); };
+      });
+    });
   }
 
   // ------------------------------------------------------------- after action
@@ -1624,7 +1882,7 @@ showDropSelect(map, onConfirm, onPick) {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>行动报告<small>作战记录</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button></div>
+          <div class="head-actions">${this.money()}${(result.deadRosterIds || []).length ? `<button data-a="clone-vat">克隆机复原（${result.deadRosterIds.length}）</button>` : ''}<button data-a="roster">兵营</button></div>
         </div>
         <div class="aa-grid">
           <div class="panel">
@@ -1640,13 +1898,13 @@ showDropSelect(map, onConfirm, onPick) {
             <div class="sep"></div>
             <div class="panel-title">战利品</div>
             <div class="aa-list">
-              <div>资金回收 <span class="loot">₡ ${result.lootMoney || 0}</span></div>
-              <div>物品价值 <span class="loot">₡ ${result.lootValue || 0}</span></div>
-              <div>物品 ${loot}</div>
+              <div>战场货币回收 <span class="loot">₡ ${result.lootMoney || 0}</span></div>
+              <div>战利品（已入共享仓库） <span class="muted">${loot}</span></div>
+              <div class="tiny muted">战利品估值 ${this.campaign.formatCost(result.lootValue || 0)}，不会自动折现。</div>
               <div>任务奖励 <span class="loot">₡ ${result.baseReward || 0}</span></div>
               <div>空投费用 <span class="red">−₡ ${result.deploymentCost || 0}</span></div>
               <div>返回舱费用 <span class="red">−₡ ${result.returnPodCost || 0}</span></div>
-              <div style="margin-top:8px;font-size:14px">本次结算 <span class="amber">₡ ${result.money || 0}</span></div>
+              <div style="margin-top:8px;font-size:14px">本次货币结算 <span class="amber">₡ ${result.money || 0}</span></div>
             </div>
           </div>
           <div class="stack">
@@ -1674,6 +1932,9 @@ showDropSelect(map, onConfirm, onPick) {
       root.querySelector('[data-a="roster"]').onclick = () => {
         this.showRoster({ returnTo: () => this.showAfterAction(result, sandbox) });
       };
+      root.querySelector('[data-a="clone-vat"]')?.addEventListener('click', () => {
+        this.showCloneVat({ returnTo: () => this.showAfterAction(result, sandbox) });
+      });
     });
   }
 

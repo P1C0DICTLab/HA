@@ -453,7 +453,7 @@ export class Hud {
       for (const [k, n] of Object.entries(inv.lootItems || {})) items[k] = (items[k] || 0) + n;
     }
     const itemText = Object.entries(items).map(([k, n]) => `${k}×${n}`).join(' · ') || '—';
-    el.innerHTML = `携带战利品<br><b>₡ ${money}</b><br><span class="tiny">${itemText}</span><br><span class="tiny muted">撤离后结算</span>`;
+    el.innerHTML = `携带战利品<br><b>₡ ${money}</b><br><span class="tiny">${itemText}</span><br><span class="tiny muted">撤离后入共享仓库</span>`;
   }
 
   updateBarks() {

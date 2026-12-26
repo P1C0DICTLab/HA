@@ -153,6 +153,8 @@ export function buildMission(data, mission, deployment, campaign) {
         const open = map.pathService.findNearbyOpen(x, z, 10);
         x = open.x; z = open.z;
       }
+      const perks = campaign?.clonePerks ? campaign.clonePerks(clone).map(p => p.key) : [];
+      const rank = campaign?.rankForXp ? campaign.rankForXp(clone.xp || 0) : (clone.rank || 0);
       const e = spawnClone(world, {
         id: 'P-' + clone.id,
         rosterId: clone.id,
@@ -163,7 +165,8 @@ export function buildMission(data, mission, deployment, campaign) {
         loadout,
         upgrades,
         xp: clone.xp,
-        rank: clone.rank || 0,
+        rank,
+        perks,
         yaw: Math.atan2(-x, -z)
       });
       e.get('ai').holdPos = { x, z };
@@ -299,6 +302,34 @@ export function buildMission(data, mission, deployment, campaign) {
     if (i === 0 && lootObjective) lootObjective.crateId = crate.id;
   }
 
+  // ---- 随机空投箱：每局 1–3 个，高价值、随机位置，避开建筑/水域/撤离点/已有箱子 ----
+  const adCfg = data.sim.loot?.airdrop;
+  if (adCfg) {
+    const adCount = world.rng.int(adCfg.minCount ?? 1, adCfg.maxCount ?? 3);
+    const gap = adCfg.minGap ?? 45;
+    const placed = session.crates.map(id => world.get(id)).filter(Boolean).map(e => e.get('transform')).filter(Boolean);
+    const avoid = placed.concat((map.extractionZones || []).map(z => ({ x: z.x, z: z.z })));
+    for (let a = 0; a < adCount; a++) {
+      let p = null;
+      for (let tries = 0; tries < 60; tries++) {
+        const q = map.findOpenPoint(world.rng, 65);
+        if (map.isBlocked(q.x, q.z) || map.isWater(q.x, q.z)) continue;
+        if (avoid.some(v => Math.hypot(v.x - q.x, v.z - q.z) < gap)) continue;
+        if (!reachable(q, 12)) continue;
+        p = q; break;
+      }
+      if (!p) continue;
+      const money = world.rng.int(adCfg.money?.[0] ?? 180, adCfg.money?.[1] ?? 480);
+      const items = rollAirdropItems(world, data, adCfg);
+      const crate = spawnCrate(world, p.x, p.z, {
+        money, items, kind: 'airdrop', value: money + itemsValue(data, items)
+      });
+      session.crates.push(crate.id);
+      avoid.push({ x: p.x, z: p.z });
+      world.notify('侦察到高价值空投箱信号，已标入小地图', 'info');
+    }
+  }
+
   // ---- 撤离站点（3 处预定站点；任一站点有玩家进入 → 该站点降落巨型一次性返回舱） ----
   const extractionSites = map.extractionZones.slice(0, 3).map((ez, i) => {
     const zone = spawnZone(world, 'extraction', ez.x, ez.z, session.extractionRadius, {
@@ -409,6 +440,19 @@ function rollLootItems(world, data) {
   for (let i = 0; i < count; i++) {
     const item = weightedPick(world.rng, entries);
     items[item] = (items[item] || 0) + world.rng.int(1, 3);
+  }
+  return items;
+}
+
+function rollAirdropItems(world, data, cfg) {
+  const pool = cfg.lootPool || data.sim.loot.crateLoot;
+  const weights = cfg.lootWeights || data.sim.loot.crateWeights;
+  const entries = pool.map((v, i) => ({ v, w: weights[i] || 1 }));
+  const items = {};
+  const rolls = world.rng.int(cfg.itemRolls?.[0] ?? 2, cfg.itemRolls?.[1] ?? 4);
+  for (let i = 0; i < rolls; i++) {
+    const item = weightedPick(world.rng, entries);
+    items[item] = (items[item] || 0) + world.rng.int(cfg.perItem?.[0] ?? 1, cfg.perItem?.[1] ?? 3);
   }
   return items;
 }
