@@ -317,3 +317,7 @@ game/HA/
 - 登录后云存档弹窗显示当前账号、本地存档大小、云端更新时间与占用；支持「上传到云端」「从云端恢复（二次确认）」和「刷新」；任务进行中禁止操作，恢复云端存档会校验并覆盖本地存档后刷新按键与主菜单。
 - 复用旧项目 Supabase 项目，不修改旧 `submissions` 表；新增幂等 SQL 配置 `supabase/ha_cloud_saves.sql`（独立表 `ha_cloud_saves`、RLS 仅本人、服务端 100 KB CHECK、`updated_at` 触发器）。
 - 从确认邮件跳回页面时自动识别回跳参数并打开云存档窗口恢复会话；`index.html` 版本升至 `?v=81`。
+## v82 修复（松开按键异常 + 登录错误细分）
+- 修复 `App.releaseKey` 在收到没有 `key` 字段的 keyup 事件（浏览器自动填充/输入法/密码管理器等）时读取 `undefined.toLowerCase()` 抛错刷屏的问题；现在会安全忽略空按键并确保 `this.keys` 存在。
+- 登录错误识别补充 Supabase `error_code`（如 `email_not_confirmed`、`invalid_credentials`、`weak_password`、`rate_limit` 等），确保明确提示「邮箱尚未验证」等中文原因。
+- `index.html` 版本升至 `?v=82`。

@@ -13,14 +13,14 @@ const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim())
 
 export function friendlyAuthError(err) {
   const msg = String(err?.message || err || '');
-  const code = String(err?.code || err?.status || '');
+  const code = String(err?.code || err?.error_code || err?.status || '').toLowerCase();
   const low = msg.toLowerCase();
-  if (low.includes('invalid login credentials')) return '邮箱或密码错误';
-  if (low.includes('email not confirmed')) return '邮箱尚未验证，请先点击确认邮件中的链接';
-  if (low.includes('user already registered')) return '该邮箱已注册，请直接登录';
-  if (low.includes('password should be at least')) return '密码至少需要 6 位';
-  if (low.includes('unable to validate email') || low.includes('invalid email')) return '邮箱格式无效';
-  if (low.includes('rate limit') || code === '429') return '操作过于频繁，请稍后再试';
+  if (code.includes('email_not_confirmed') || low.includes('email not confirmed')) return '邮箱尚未验证，请先点击确认邮件中的链接';
+  if (code.includes('invalid_credentials') || low.includes('invalid login credentials')) return '邮箱或密码错误';
+  if (code.includes('user_already_exists') || low.includes('user already registered')) return '该邮箱已注册，请直接登录';
+  if (code.includes('weak_password') || low.includes('password should be at least')) return '密码至少需要 6 位';
+  if (code.includes('email_address_invalid') || low.includes('unable to validate email') || low.includes('invalid email')) return '邮箱格式无效';
+  if (code.includes('rate_limit') || code === '429' || low.includes('rate limit')) return '操作过于频繁，请稍后再试';
   if (low.includes('signup is disabled') || low.includes('signups not allowed')) return '服务端暂未开放注册';
   if (low.includes('failed to fetch') || low.includes('network')) return '无法连接云服务，请检查网络';
   return msg || '云服务请求失败';

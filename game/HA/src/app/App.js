@@ -771,9 +771,12 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
 
   /** 松开按键时清除所有匹配的动作状态（含方向键别名）。 */
   releaseKey(ev) {
-    if (ev.key === 'y' || ev.key === 'Y') { this._yDownStart = null; this._holdFired = false; }
-    const nk = normalizeKey(ev.key);
-    this.keys[ev.key.toLowerCase()] = false;
+    const rawKey = typeof ev?.key === 'string' ? ev.key : '';
+    if (!rawKey) return;
+    if (rawKey === 'y' || rawKey === 'Y') { this._yDownStart = null; this._holdFired = false; }
+    const nk = normalizeKey(rawKey);
+    this.keys = this.keys || {};
+    this.keys[rawKey.toLowerCase()] = false;
     const binds = this.keybinds || {};
     for (const id of Object.keys(KEYBIND_DEFS)) {
       const def = KEYBIND_DEFS[id];

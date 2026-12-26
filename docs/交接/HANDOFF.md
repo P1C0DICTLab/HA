@@ -130,3 +130,5 @@
 - 清理主菜单按钮副文案、行动选择提示、兵营「编制说明」、沙盒/部署说明、设置页说明与「操作提示」、关于页 `extra` 操作说明；加载页去除内部实现元信息。教程页保留。`index.html` 升至 `?v=80`。
 ## v81 更新（可选登录 + Supabase 云存档）
 - 新增 `src/cloud/CloudService.js`（Supabase CDN 按需加载）与 `supabase/ha_cloud_saves.sql`；主菜单/设置新增「登录 / 云存档」，邮箱+密码可选登录，单账号单槽位云存档 100 KB 限额，手动上传/恢复（恢复需确认，任务中禁用）。`index.html` 升至 `?v=81`。
+## v82 修复（keyup 异常 + 登录错误提示）
+- `App.releaseKey` 对无 `key` 的 keyup 事件安全返回；Supabase 登录错误按 `error_code` 细分（邮箱未验证、凭据错误、密码过短、限流等）。`index.html` 升至 `?v=82`。
