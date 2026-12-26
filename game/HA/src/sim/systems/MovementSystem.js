@@ -40,7 +40,9 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
   const knowledgeKey = opts.knowledgeKey || ai.knowledgeKey || (team ? `${team.faction}:${team.squadId || team.role || 'x'}` : null);
   ai.knowledgeKey = knowledgeKey || null;
   // 视线可达时直接走，避免每单位每次巡逻都跑 A*；移动模式额外避开水面。
-  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe', knowledgeKey })) {
+  // 长距离（>70m）不逐 0.35m 采样整条直线（那样要上千次地形采样），改由窗口 A* 分段推进。
+  const straightDist = Math.hypot(goal.x - tr.x, goal.z - tr.z);
+  if (straightDist <= 70 && world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe', knowledgeKey })) {
     return apply([{ x: goal.x, z: goal.z }]);
   }
   const res = world.pathService.findPathDetailed(tr, goal, {
@@ -106,13 +108,19 @@ function updateUnitMovement(world, e, dt, sim, map) {
   if (ai && ai.grounded === undefined) ai.grounded = true;
 
   const looking = applyLookAt(world, ai, tr, dt);
-  // 视野扫过 → 写入本队伍知识层的 tile 记忆（约 1s 一次）。
+  // 视野扫过 → 写入本队伍知识层的 tile 记忆（按 knowledgeKey 节流：每队 0.7s 最多一次，避免整队同帧重复计算 tile）。
   if (ai && !ai.directControl && map.surfaceInfo && world.pathService?.noteVision && world.time >= (ai.nextObserveAt || 0)) {
     const team = e.get('team');
     const kkey = ai.knowledgeKey || (team ? `${team.faction}:${team.squadId || team.role || 'x'}` : null);
     ai.knowledgeKey = kkey;
-    if (kkey) world.pathService.noteVision(kkey, tr.x, tr.z, 26);
-    ai.nextObserveAt = world.time + 0.9;
+    if (kkey) {
+      world._visionNoteAt = world._visionNoteAt || {};
+      if (world.time >= (world._visionNoteAt[kkey] || 0)) {
+        world._visionNoteAt[kkey] = world.time + 0.7;
+        world.pathService.noteVision(kkey, tr.x, tr.z, 22);
+      }
+    }
+    ai.nextObserveAt = world.time + 0.9 + (e.id.charCodeAt(e.id.length - 1) % 5) * 0.05;
   }
 
   if (!ai || health?.downed || health?.empStun > 0 || ai.treating) {

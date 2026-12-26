@@ -95,42 +95,64 @@ export class PathService {
   _computeTile(tx, tz, optimistic) {
     const flags = new Uint8Array(TILE_AREA);
     const surf = new Float32Array(TILE_AREA);
+    const cost = new Float32Array(TILE_AREA);
     const hasVoxelQuery = typeof this.map.surfaceInfo === 'function';
+    // 预采样 (TILE+1)² 个基准高度，格内坡度用相邻差分（原实现每格调用 3 次 baseHeightAt）。
+    const S = TILE_CELLS + 1;
+    let hs = null;
+    if (typeof this.map.baseHeightAt === 'function') {
+      hs = new Float32Array(S * S);
+      for (let lz = 0; lz <= TILE_CELLS; lz++) {
+        for (let lx = 0; lx <= TILE_CELLS; lx++) {
+          const x = ((tx << TILE_BITS) + lx + 0.5) * CELL, z = ((tz << TILE_BITS) + lz + 0.5) * CELL;
+          hs[lz * S + lx] = this.map.baseHeightAt(x, z);
+        }
+      }
+    }
     for (let lz = 0; lz < TILE_CELLS; lz++) {
       for (let lx = 0; lx < TILE_CELLS; lx++) {
         const ix = (tx << TILE_BITS) + lx, iz = (tz << TILE_BITS) + lz;
         const x = (ix + 0.5) * CELL, z = (iz + 0.5) * CELL;
         const idx = lz * TILE_CELLS + lx;
+        let slopeVal;
+        if (hs) {
+          const h0 = hs[lz * S + lx];
+          slopeVal = Math.max(Math.abs(hs[lz * S + lx + 1] - h0), Math.abs(hs[(lz + 1) * S + lx] - h0));
+        } else {
+          slopeVal = typeof this.map.slopeAt === 'function' ? this.map.slopeAt(x, z) : 0;
+        }
         if (hasVoxelQuery) {
           const inB = this.map.inBounds(x, z);
-          if (!inB) { flags[idx] = FLAG_BLOCKED; surf[idx] = 0; continue; }
+          if (!inB) { flags[idx] = FLAG_BLOCKED; surf[idx] = 0; cost[idx] = 4; continue; }
           const bridge = this.map.isBridge ? this.map.isBridge(x, z) : false;
-          const deep = this.map.isDeepWater ? this.map.isDeepWater(x, z) : false;
-          const slope = !bridge && this.map.slopeAt(x, z) > 5.6; // >80° 才不可通行
+          const slopeBlocked = !bridge && slopeVal > 5.6; // >80° 才不可通行
           if (optimistic) {
             // 未知区域：忽略建筑方块，只按已知地形/水面/坡度做乐观假设
-            const base = this.map.baseHeightAt ? this.map.baseHeightAt(x, z) : this.map.getHeightAt(x, z);
-            surf[idx] = base;
-            flags[idx] = slope ? FLAG_BLOCKED : 0; // 深水可游泳，只按坡度阻挡
-            continue;
+            surf[idx] = hs ? hs[lz * S + lx] : this.map.getHeightAt(x, z);
+            flags[idx] = slopeBlocked ? FLAG_BLOCKED : 0; // 深水可游泳，只按坡度阻挡
+          } else {
+            const info = this.map.surfaceInfo(x, z);
+            surf[idx] = info.surface;
+            if (slopeBlocked) flags[idx] = FLAG_BLOCKED; // 深水可游泳通过
+            else if (bridge) flags[idx] = 0;
+            else {
+              const clear = info.clear ?? Infinity;
+              if (clear < CROUCH_CLEARANCE - 0.01) flags[idx] = FLAG_BLOCKED;
+              else if (clear < STAND_CLEARANCE - 0.01) flags[idx] = FLAG_CROUCH;
+              else flags[idx] = 0;
+            }
           }
-          const info = this.map.surfaceInfo(x, z);
-          surf[idx] = info.surface;
-          if (slope) { flags[idx] = FLAG_BLOCKED; continue; } // 深水可游泳通过
-          if (bridge) { flags[idx] = 0; continue; }
-          const clear = info.clear ?? Infinity;
-          if (clear < CROUCH_CLEARANCE - 0.01) flags[idx] = FLAG_BLOCKED;
-          else if (clear < STAND_CLEARANCE - 0.01) flags[idx] = FLAG_CROUCH;
-          else flags[idx] = 0;
+          cost[idx] = this.terrainCost(x, z, slopeVal);
         } else {
           const blocked = this._tileFallbackBlocked(x, z);
-          const slope = !blocked && typeof this.map.slopeAt === 'function' && this.map.slopeAt(x, z) > 5.6;
-          flags[idx] = (blocked || slope) ? FLAG_BLOCKED : 0;
+          const slopeBlocked = !blocked && slopeVal > 5.6;
+          flags[idx] = (blocked || slopeBlocked) ? FLAG_BLOCKED : 0;
           surf[idx] = 0;
+          cost[idx] = blocked ? 4 : this.terrainCost(x, z, slopeVal);
         }
       }
     }
-    return { flags, surf };
+    return { flags, surf, cost };
   }
 
   _getTile(tx, tz, optimistic = false) {
@@ -161,7 +183,7 @@ export class PathService {
     } else {
       tile = this._getTile(tx, tz, !!mode.optimistic);
     }
-    return { flag: tile.flags[idx], surf: tile.surf[idx] };
+    return { flag: tile.flags[idx], surf: tile.surf[idx], cost: tile.cost ? tile.cost[idx] : 1 };
   }
 
   /** 视野扫过：把该队伍/阵营看到的 tile 写入长期记忆（之后按真实方块寻路）。 */
@@ -174,7 +196,7 @@ export class PathService {
         const kk = knowledgeKey + ':' + tx + ',' + tz;
         if (this.knowledge.has(kk)) continue;
         const real = this._getTile(tx, tz, false);
-        this.knowledge.set(kk, { flags: real.flags.slice(), surf: real.surf.slice() });
+        this.knowledge.set(kk, { flags: real.flags.slice(), surf: real.surf.slice(), cost: real.cost ? real.cost.slice() : null });
       }
     }
     if (this.knowledge.size > 12000) {
@@ -369,7 +391,8 @@ export class PathService {
           if (s1.surf - a.surf > STEP_HEIGHT + CELL * 5.6 || s2.surf - a.surf > STEP_HEIGHT + CELL * 5.6) continue;
         }
         const wx = (nix + 0.5) * CELL, wz = (niz + 0.5) * CELL;
-        let terrain = opts.costMode === 'shortest' ? 1 : this.terrainCost(wx, wz, 0);
+        // 地形代价建 tile 时已预计算并缓存，A* 内不再逐邻居调用 terrainCost（含 waterDepth/slopeAt 采样）。
+        let terrain = opts.costMode === 'shortest' ? 1 : (b.cost ?? this.terrainCost(wx, wz, 0));
         if (tr.crouch) terrain *= 1.22;
         if (tr.diff > 0.05) terrain *= 1.08; // 上台阶略慢
         const cost = baseCost * terrain;
