@@ -763,7 +763,7 @@ export class Campaign {
     return this._ok({ cloneId: clone.id, slot, name: old, kind });
   }
 
-  /** 仓库堆叠之间移动 / 合并；只有同分类才能互相转移。 */
+  /** 仓库堆叠合并：只允许同分类同物品，不同物品绝不转换。 */
   moveWarehouseStack(kind, name, targetKind, targetName, count) {
     const n = this._positiveCount(count);
     if (!n) return this._fail('数量必须为正整数');
@@ -771,7 +771,7 @@ export class Campaign {
     if (kind !== targetKind) return this._fail('不同分类的堆叠不能合并');
     if (!this.itemMeta(kind, name)) return this._fail('未知物品');
     if (!this.itemMeta(targetKind, targetName)) return this._fail('目标物品无效');
-    if (name === targetName) return this._fail('目标格与来源相同');
+    if (name !== targetName) return this._fail('只能与同种物品合并');
     const wh = this._ensureWarehouse();
     if ((wh[kind][name] || 0) < n) return this._fail('仓库库存不足');
     this._whTake(wh, kind, name, n);

@@ -1,13 +1,8 @@
-// 物品图标占位符：按分类 + 名称生成稳定且互相可区分的图标。
+// 物品图标占位符：用显示名首字生成内联 SVG，同一物品稳定，不同物品可区分。
 // 以后接入真实图片时，只需替换这里的 iconFor 返回值，不改动仓库交互逻辑。
 
-const PALETTE = [
-  '#4f7cd8', '#d06a48', '#3f9e63', '#bd9b2c',
-  '#8465c9', '#2f9aa8', '#c05478', '#6f8095',
-  '#4f8f5a', '#a8622c', '#5f5bc4', '#2c8b86'
-];
-
-const KIND_GLYPH = { weapons: '刃', armor: '盾', ammo: '弹', items: '物' };
+const KIND_HUE = { weapons: 214, armor: 140, ammo: 44, items: 336 };
+const FALLBACK_HUE = 200;
 
 export function hashString(text) {
   let h = 2166136261;
@@ -18,13 +13,31 @@ export function hashString(text) {
   return h >>> 0;
 }
 
-/** 返回 { key, color, accent, glyph, code }；同一物品永远相同，不同物品尽量不同。 */
-export function iconFor(kind, name) {
+const escSvg = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function firstChar(text) {
+  const chars = Array.from(String(text || '').trim());
+  return chars[0] || '?';
+}
+
+/** 分类决定主色相，名称哈希决定深浅，让同首字的不同物品也能区分。 */
+function colorFor(kind, h) {
+  const hue = KIND_HUE[kind] ?? FALLBACK_HUE;
+  const light = 40 + (h % 4) * 6;
+  const sat = 44 + ((h >>> 4) % 3) * 9;
+  return `hsl(${hue}, ${sat}%, ${light}%)`;
+}
+
+/** 返回 { key, char, svg, color }；同一物品永远相同，不同物品 key 不同。 */
+export function iconFor(kind, name, label) {
   const key = `${kind || ''}:${name || ''}`;
   const h = hashString(key);
-  const color = PALETTE[h % PALETTE.length];
-  const accent = PALETTE[(h >>> 5) % PALETTE.length];
-  const glyph = KIND_GLYPH[kind] || '?';
-  const code = (h % 1296).toString(36).toUpperCase().padStart(2, '0');
-  return { key, color, accent, glyph, code };
+  const char = firstChar(label || name);
+  const color = colorFor(kind, h);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="${escSvg(char)}">`
+    + `<rect x="1.5" y="1.5" width="45" height="45" rx="9" fill="${color}"/>`
+    + '<rect x="1.5" y="1.5" width="45" height="45" rx="9" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>'
+    + `<text x="24" y="24" dy=".36em" text-anchor="middle" font-family="'Noto Sans SC','Microsoft YaHei','PingFang SC',sans-serif" font-size="27" font-weight="600" fill="#fff">${escSvg(char)}</text>`
+    + '</svg>';
+  return { key, char, svg, color };
 }
