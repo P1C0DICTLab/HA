@@ -294,3 +294,7 @@ game/HA/
 ## v76 更新（同步关于页作者条目）
 - 按 `data/about.json` 最新人员调整同步根目录与游戏目录 README 的「作者与制作」：主策划：伊利卡拉；程序：Sig、OpenHands；测试 / 反馈：参与测试的玩家。
 - 关于页仍由 `data/about.json` 的 `credits` 分组直接驱动，删减或合并条目无需改代码；`index.html` 版本升至 `?v=76`。
+## v77 修复（关于页显示 [object Object]）
+- 原因：`about.json` 拆分后 `credits` 变为分组数组；旧兜底文案判断只检查 `a.credits` 是否存在，把数组直接交给 `esc()` 转成字符串，页面出现 `[object Object]`。
+- 修复：仅在 `a.credits` 为纯文本字符串时作为旧版兜底文案渲染；存在 `credits` 分组列表时不再走兜底分支，左侧简介与人员面板均不再输出对象字符串。
+- `index.html` 版本升至 `?v=77`。

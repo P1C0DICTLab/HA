@@ -2213,6 +2213,8 @@ showDropSelect(map, onConfirm, onPick) {
     const authors = Array.isArray(a.authors) ? a.authors : [];
     const contributors = Array.isArray(a.contributors) ? a.contributors : [];
     const thanks = Array.isArray(a.specialThanks) ? a.specialThanks : [];
+    // 旧版 about 的 credits 是一段纯文本；新版 credits 是分组数组，只有字符串才作为兜底文案渲染，避免出现 [object Object]。
+    const legacyCredits = typeof a.credits === 'string' ? a.credits.trim() : '';
     // 按“头衔”分组，渲染为「头衔：名称、名称、…」的紧凑列表，人数很多时也不会撑爆页面。
     // 优先读取 about.json 的 credits:[{ role, names:[...], desc? }]；同时兼容旧的 authors/contributors 结构。
     const groups = new Map();
@@ -2263,7 +2265,7 @@ showDropSelect(map, onConfirm, onPick) {
         </div>
         ${activeTab === 'people' ? `
           ${creditLines ? `<div class="about-credits">${creditLines}</div>` : ''}
-          ${(!authors.length && !contributors.length && a.credits) ? `<div class="small muted">${esc(a.credits)}</div>` : ''}
+          ${(!creditLines && legacyCredits) ? `<div class="small muted">${esc(legacyCredits)}</div>` : ''}
           ${a.extra ? `<div class="sep"></div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
         ` : `
           <div class="panel-title">世界观摘要</div>
@@ -2287,7 +2289,7 @@ showDropSelect(map, onConfirm, onPick) {
             <div class="small muted" style="line-height:1.9">${esc(a.description || '')}</div>
             <div class="sep"></div>
             <div class="small">版本 <span class="cyan">${esc(a.version || '')}</span></div>
-            ${(!(authors.length || contributors.length) && a.credits) ? `<div class="small muted">${esc(a.credits)}</div>` : ''}
+            ${legacyCredits ? `<div class="small muted">${esc(legacyCredits)}</div>` : ''}
           </div>
           ${peoplePanel}
         </div>
