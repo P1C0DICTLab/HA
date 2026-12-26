@@ -153,7 +153,6 @@ export class UI {
             <div class="main-actions-head"><span>作战终端</span><small>OPERATIONS</small></div>
             ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
             <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与资金'}</small></button>
-            <button class="main-action" data-a="inventory"><span>仓库与配装</span><small>整理无限仓库、装备槽与克隆体背包</small></button>
             <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
             <button class="main-action" data-a="sandbox"><span>沙盒模式</span><small>自定义地图、敌军与目标进行测试</small></button>
             <button class="main-action" data-a="settings"><span>设置</span><small>按键、显示与音频</small></button>
@@ -167,7 +166,6 @@ export class UI {
       const continueBtn = root.querySelector('[data-a="continue"]');
       if (continueBtn) continueBtn.onclick = () => this.showMissionSelect();
       root.querySelector('[data-a="new"]').onclick = () => this.confirmNewCampaign();
-      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({ returnTo: () => this.showMainMenu() });
       root.querySelector('[data-a="tutorial"]').onclick = () => this.showTutorial();
       root.querySelector('[data-a="sandbox"]').onclick = () => this.showSandbox();
       const endingBtn = root.querySelector('[data-a="ending"]');
@@ -724,7 +722,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>部署<small>${esc(mission.name)}</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button><button data-a="shop">商店</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button><button data-a="shop">商店</button>${this.backButton()}</div>
         </div>
         <div class="deploy-layout">
           <div class="stack">
@@ -797,7 +795,6 @@ export class UI {
     this.show(html, (root) => {
       this.bindBack(() => this.deployment?.returnTo === 'sandbox' ? this.showSandbox() : this.showMissionSelect());
       const openInventory = () => this.showInventory({ returnTo: () => this.renderDeployment() });
-      root.querySelector('[data-a="inventory"]').onclick = openInventory;
       root.querySelector('[data-a="inventory-panel"]').onclick = openInventory;
       root.querySelector('[data-a="roster"]').onclick = () => {
         this.rosterReturn = () => this.renderDeployment();
@@ -957,6 +954,49 @@ export class UI {
       </details>`;
   }
 
+  warehouseHave(kind, name) {
+    return this.campaign.state?.warehouse?.[kind]?.[name] || 0;
+  }
+
+  /** 先扣共享仓库库存，不足部分再用资金补购并返回花费；资金不足时不改动任何状态。 */
+  acquireToClone(kind, name, count, clone) {
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    if (!n) return { ok: true, cost: 0 };
+    const c = this.campaign;
+    if (c.sandbox) {
+      const r = c.transferToClone(clone.id, kind, name, n);
+      return r.ok ? { ...r, cost: 0 } : r;
+    }
+    const fromWarehouse = Math.min(n, this.warehouseHave(kind, name));
+    const shortage = n - fromWarehouse;
+    let cost = 0;
+    if (shortage > 0) {
+      const price = kind === 'ammo' ? (this.data.ammo?.[name]?.price || 0) : (c.itemMeta(kind, name)?.price || 0);
+      cost = Math.ceil(price * shortage);
+      if (c.money < cost) return { ok: false, reason: `资金不足：补购 ${shortage} 需要 ₡${cost}` };
+      const buy = kind === 'ammo' ? c.buyAmmo(name, shortage, clone.id) : c.buyItem(name, shortage, clone.id);
+      if (!buy.ok) return buy;
+    }
+    if (fromWarehouse > 0 && !c.transferToClone(clone.id, kind, name, fromWarehouse).ok) {
+      return { ok: false, reason: '仓库库存转移失败' };
+    }
+    return { ok: true, cost };
+  }
+
+  /** 装备槽统一规则：仓库有货直接装，缺货才购买；返回 cost 便于提示花费。 */
+  equipViaWarehouseOrBuy(clone, slot, name) {
+    const c = this.campaign;
+    const kind = slot === 'armor' ? 'armor' : 'weapons';
+    const direct = c.equipFromWarehouse(clone.id, slot, name);
+    if (direct.ok || c.sandbox || direct.reason !== '仓库库存不足') return { ...direct, cost: 0 };
+    const price = kind === 'weapons'
+      ? (this.data.economy?.weaponPrices?.[name] || 0)
+      : (this.data.economy?.armor?.[name]?.price || 0);
+    if (c.money < price) return { ok: false, reason: `资金不足：需 ₡${price}` };
+    const buy = kind === 'weapons' ? c.buyWeapon(name, clone.id, slot) : c.buyArmor(name, clone.id);
+    return buy.ok ? { ...buy, cost: buy.cost ?? price } : buy;
+  }
+
   bindLoadout(root) {
     const clone = this.deployment.selectedCloneId ? this.campaign.getClone(this.deployment.selectedCloneId) : null;
     if (!clone) return;
@@ -985,12 +1025,14 @@ export class UI {
             return;
           }
           if (next === e[key]) return;
-          const r = this.campaign.buyWeapon(next, clone.id, key);
+          const r = this.equipViaWarehouseOrBuy(clone, key, next);
           if (!r.ok) { this.toast(r.reason || '无法装备', 'bad'); sel.value = e[key] || ''; return; }
+          this.toast(r.cost ? `已购买并装备 ${next} · 花费 ₡${r.cost}` : `已从仓库装备 ${next}`, 'info');
         } else if (key === 'armor') {
           if (sel.value === e.armor) return;
-          const r = this.campaign.buyArmor(sel.value, clone.id);
+          const r = this.equipViaWarehouseOrBuy(clone, 'armor', sel.value);
           if (!r.ok) { this.toast(r.reason || '无法装备', 'bad'); sel.value = e.armor; return; }
+          this.toast(r.cost ? `已购买并装备 ${sel.value} · 花费 ₡${r.cost}` : `已从仓库装备 ${sel.value}`, 'info');
         }
         this.renderDeployment();
       };
@@ -1001,8 +1043,9 @@ export class UI {
         const old = e.ammo[name] || 0;
         const n = Math.max(0, Math.floor(Number(inp.value) || 0));
         if (n > old) {
-          const r = this.campaign.buyAmmo(name, n - old, clone.id);
-          if (!r.ok) { this.toast(r.reason || '无法购买弹药', 'bad'); inp.value = old; return; }
+          const r = this.acquireToClone('ammo', name, n - old, clone);
+          if (!r.ok) { this.toast(r.reason || '无法补充弹药', 'bad'); inp.value = old; return; }
+          this.toast(r.cost ? `已补充 ${name} ${n - old} 发 · 花费 ₡${r.cost}` : `已从仓库补充 ${name} ${n - old} 发`, 'info');
         } else if (n < old) {
           const r = this.campaign.transferToWarehouse(clone.id, 'ammo', name, old - n);
           if (!r.ok) { this.toast(r.reason || '无法退回弹药', 'bad'); inp.value = old; return; }
@@ -1016,8 +1059,9 @@ export class UI {
         const old = e.items[name] || 0;
         const n = Math.max(0, Math.floor(Number(inp.value) || 0));
         if (n > old) {
-          const r = this.campaign.buyItem(name, n - old, clone.id);
-          if (!r.ok) { this.toast(r.reason || '无法购买物品', 'bad'); inp.value = old; return; }
+          const r = this.acquireToClone('items', name, n - old, clone);
+          if (!r.ok) { this.toast(r.reason || '无法补充物品', 'bad'); inp.value = old; return; }
+          this.toast(r.cost ? `已补充 ${name} ${n - old} 件 · 花费 ₡${r.cost}` : `已从仓库补充 ${name} ${n - old} 件`, 'info');
         } else if (n < old) {
           const r = this.campaign.transferToWarehouse(clone.id, 'items', name, old - n);
           if (!r.ok) { this.toast(r.reason || '无法退回物品', 'bad'); inp.value = old; return; }
@@ -1028,6 +1072,7 @@ export class UI {
     const auto = root.querySelector('[data-autoammo]');
     if (auto) auto.onclick = () => {
       let failed = null;
+      let cost = 0;
       for (const slot of ['primary', 'sidearm']) {
         const name = e[slot];
         const def = name ? this.data.weapons[name] : null;
@@ -1035,16 +1080,18 @@ export class UI {
         const target = def.mag * (slot === 'primary' ? 6 : 3);
         const need = Math.max(0, target - (e.ammo[def.ammo] || 0));
         if (need > 0) {
-          const r = this.campaign.buyAmmo(def.ammo, need, clone.id);
+          const r = this.acquireToClone('ammo', def.ammo, need, clone);
           if (!r.ok) failed = r.reason || '资金不足';
+          else cost += r.cost || 0;
         }
       }
       if ((e.items['绷带'] || 0) < 2) {
-        const r = this.campaign.buyItem('绷带', 2 - (e.items['绷带'] || 0), clone.id);
+        const r = this.acquireToClone('items', '绷带', 2 - (e.items['绷带'] || 0), clone);
         if (!r.ok) failed = r.reason || '资金不足';
+        else cost += r.cost || 0;
       }
       if (failed) this.toast(`补满未完成：${failed}`, 'bad');
-      else this.toast('弹药与绷带已补满', 'good');
+      else this.toast(cost ? `弹药与绷带已补满 · 花费 ₡${cost}` : '弹药与绷带已从仓库补满', 'good');
       this.renderDeployment();
     };
     const clear = root.querySelector('[data-clear]');
@@ -1238,7 +1285,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>装备商店<small>ARMORY / RECRUITMENT</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button>${this.backButton()}</div>
         </div>
         <div class="panel" style="margin-bottom:14px">
           <div class="row wrap">
@@ -1253,10 +1300,6 @@ export class UI {
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(() => this.shopReturn ? this.shopReturn() : (this.deployment ? this.renderDeployment() : this.showMainMenu()));
-      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
-        cloneId: this.shopCloneId,
-        returnTo: () => this.showShop(this.shopTab)
-      });
       root.querySelector('[data-a="roster"]').onclick = () => {
         this.rosterReturn = () => this.showShop(this.shopTab);
         this.showRoster();
@@ -1302,7 +1345,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>兵营<small>CLONE ROSTER</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="shop">装备商店</button><button data-a="recruit">招募</button>${this.backButton()}</div>
+          <div class="head-actions">${this.money()}<button data-a="shop">装备商店</button><button data-a="recruit">招募</button>${this.backButton()}</div>
         </div>
         <div class="panel">
           <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
@@ -1318,10 +1361,6 @@ export class UI {
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(() => this.rosterReturn ? this.rosterReturn() : (this.deployment ? this.renderDeployment() : this.showMainMenu()));
-      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
-        cloneId: this.shopCloneId,
-        returnTo: () => this.showRoster()
-      });
       root.querySelector('[data-a="shop"]').onclick = () => {
         this.shopReturn = () => this.showRoster();
         this.showShop();
@@ -1630,7 +1669,7 @@ export class UI {
       <div class="screen"><div class="screen-inner">
         <div class="screen-head">
           <h1>行动报告<small>作战记录</small></h1>
-          <div class="head-actions">${this.money()}<button data-a="inventory">仓库与配装</button><button data-a="roster">兵营</button></div>
+          <div class="head-actions">${this.money()}<button data-a="roster">兵营</button></div>
         </div>
         <div class="aa-grid">
           <div class="panel">
@@ -1677,9 +1716,6 @@ export class UI {
       root.querySelector('#aa-continue').onclick = () => sandbox ? this.showSandbox() : this.showMissionSelect();
       const aaEnding = root.querySelector('#aa-ending');
       if (aaEnding) aaEnding.onclick = () => this.showEndingChoice();
-      root.querySelector('[data-a="inventory"]').onclick = () => this.showInventory({
-        returnTo: () => this.showAfterAction(result, sandbox)
-      });
       root.querySelector('[data-a="roster"]').onclick = () => {
         this.rosterReturn = () => this.showAfterAction(result, sandbox);
         this.showRoster();

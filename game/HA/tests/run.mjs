@@ -20,7 +20,8 @@ import { isPointReachable, prepareMissionPoints } from '../src/campaign/MissionB
 import { PathService } from '../src/map/PathService.js';
 import { requestArtillery } from '../src/sim/command/SquadCommand.js';
 import { SfxRouter, SFX_EVENT_MAP, SFX_THROTTLE_MS, SFX_MAX_DISTANCE } from '../src/audio/AudioManager.js';
-import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
+import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, planPlacement, planQuickTransfer, applyPlan, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
+import { iconFor } from '../src/ui/ItemIcons.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -142,7 +143,7 @@ assert.equal(DEFAULT_KEYBINDS.split, ';');
 assert.equal(DEFAULT_KEYBINDS.merge, "'");
 assert.equal(DEFAULT_KEYBINDS.direct, 'c');
 assert.equal(DEFAULT_KEYBINDS.view, 'v');
-assert.equal(KEYBIND_ORDER.length, 52);
+assert.equal(KEYBIND_ORDER.length, 45);
 assert.equal(MOUSE_BINDINGS.length, 7);
 assert.equal(normalizeKey(' '), 'space');
 assert.equal(normalizeKey(','), ',');
@@ -711,7 +712,7 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.ok(notes.some(n => n.includes('超出')));
 }
 
-// 8. 增援/全灭/超时：有预备队时保持 active；超时优先判失败；无预备队全灭判失败。
+// 8. 全灭/超时：地面全灭立即判失败（不再等待增援）；超时优先判失败。
 {
   const endSession = (over = {}) => ({
     status: 'active', elapsed: 0, objectives: [{ done: true }], extracted: [],
@@ -730,10 +731,8 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   let s = endSession({ reserve: ['C1'] });
   let w = endWorld([]);
   checkEnd(w, s);
-  assert.equal(s.status, 'active', '有预备队时地面全灭不应立即失败');
-  assert.equal(w.notes.filter(n => n.includes('预备队')).length, 1);
-  checkEnd(w, s);
-  assert.equal(w.notes.filter(n => n.includes('预备队')).length, 1, '预备队提示只出现一次');
+  assert.equal(s.status, 'ended', '地面全灭应立即判失败，不等待预备队增援');
+  assert.equal(s.result.success, false);
 
   s = endSession({ reserve: ['C1'], elapsed: 3601 });
   w = endWorld([]);
@@ -769,24 +768,24 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
 {
   assert.equal(scopesConflict('direct', 'command'), true);
   assert.equal(scopesConflict('direct', 'camera'), false);
-  assert.equal(scopesConflict('tactics', 'support'), true);
+  assert.equal(scopesConflict('command', 'time'), true);
   assert.equal(scopesConflict('system', 'command'), false);
 
   const original = {};
-  const ok = applyKeybind(original, 'hold', 'z');
+  const ok = applyKeybind(original, 'pause', 'z');
   assert.equal(ok.ok, true);
-  assert.equal(ok.settings.keybinds.hold, 'z');
+  assert.equal(ok.settings.keybinds.pause, 'z');
   assert.equal(original.keybinds, undefined, 'applyKeybind 不能原地修改入参');
-  assert.equal(applyKeybind({}, 'hold', 'w').ok, false, '战术键与镜头键不能共用');
+  assert.equal(applyKeybind({}, 'pause', 'w').ok, false, '全局键与镜头键不能共用');
   assert.equal(applyKeybind({}, 'directForward', 'q').ok, false, '接管键与全选不能共用');
   assert.equal(applyKeybind({}, 'pause', 'f1').ok, false, '固定键不能绑定');
   assert.equal(applyKeybind({}, 'devConsole', 'x').ok, false, '系统固定动作不能改键');
   assert.ok(conflictText({ kind: 'reserved' }, 'f1').includes('固定'));
 
-  const reset = resetKeybind({ keybinds: { hold: 'z' } }, 'hold');
+  const reset = resetKeybind({ keybinds: { pause: 'z' } }, 'pause');
   assert.equal(reset.ok, true);
-  assert.equal(reset.settings.keybinds.hold, undefined);
-  assert.equal(resetKeybind({ keybinds: { selectAll: 'h', hold: 'z' } }, 'hold').ok, false, '默认键被占用时应拒绝恢复');
+  assert.equal(reset.settings.keybinds.pause, undefined);
+  assert.equal(resetKeybind({ keybinds: { selectAll: 'p', pause: 'z' } }, 'pause').ok, false, '默认键被占用时应拒绝恢复');
 
   assert.throws(() => validateSavePayload(null));
   assert.throws(() => validateSavePayload({ version: 2, state: { version: 1 } }));
@@ -796,10 +795,44 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(valid.state.money, 7);
   await assert.rejects(importSaveZip({ arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }));
 
-  assert.equal(KEYBIND_DEFS.hold.default, 'h');
-  assert.equal(KEYBIND_DEFS.artillery.default, 'y');
+  assert.equal(KEYBIND_DEFS.stop.default, 'delete');
   assert.ok(WAREHOUSE_TABS.some(t => t.id === 'weapons'));
   assert.equal(SLOT_LABELS.primary, '主武器');
+}
+
+// 9b. 仓库 MC 交互：拾取 / 放置路由、快速转移与图标占位符。
+{
+  const heldAmmo = { source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 12 };
+  assert.equal(planPlacement(heldAmmo, { source: 'backpack', cloneId: 'C1' }).op, 'transferToClone');
+  assert.deepEqual(planPlacement(heldAmmo, { source: 'backpack', cloneId: 'C1' }, { count: 5 }).args, ['C1', 'ammo', '步枪弹', 5]);
+  assert.equal(planPlacement(heldAmmo, { source: 'slot', slot: 'armor', cloneId: 'C1' }).ok, false);
+  assert.equal(planPlacement({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'slot', slot: 'primary', cloneId: 'C1' }).op, 'equipFromWarehouse');
+  assert.equal(planPlacement({ source: 'backpack', cloneId: 'C1', kind: 'items', name: '绷带', count: 3 }, { source: 'warehouse' }).op, 'transferToWarehouse');
+  assert.equal(planPlacement({ source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'warehouse' }).op, 'unequipToWarehouse');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'weapons', name: '手枪' }).op, 'cancel');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '手枪弹' }).op, 'moveWarehouseStack');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '步枪弹' }).op, 'cancel');
+
+  assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, 'C1').args[1], 'primary');
+  assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'armor', name: '标准护甲', count: 1 }, 'C1').args[1], 'armor');
+  assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 9 }, 'C1').args[3], 9);
+  assert.equal(planQuickTransfer({ source: 'backpack', kind: 'items', name: '绷带', count: 2, cloneId: 'C1' }).op, 'transferToWarehouse');
+  assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 1 }, null).ok, false);
+
+  const fake = { transferToClone: (...args) => ({ ok: true, args }) };
+  assert.deepEqual(applyPlan(fake, { ok: true, op: 'transferToClone', args: ['C1', 'ammo', '步枪弹', 4] }).args, ['C1', 'ammo', '步枪弹', 4]);
+  assert.equal(applyPlan(fake, { ok: true, op: 'cancel' }).cancelled, true);
+  assert.equal(applyPlan(fake, { ok: false, reason: '拒绝' }).reason, '拒绝');
+
+  const a1 = iconFor('ammo', '步枪弹');
+  const a2 = iconFor('ammo', '步枪弹');
+  const w1 = iconFor('weapons', '制式步枪');
+  assert.equal(a1.key, a2.key);
+  assert.equal(a1.color, a2.color);
+  assert.equal(a1.code, a2.code);
+  assert.notEqual(a1.key, w1.key);
+  assert.ok(a1.glyph && w1.glyph);
+  assert.notEqual(iconFor('items', '绷带').key, iconFor('items', '绷条').key, '首字相同的物品也必须可区分');
 }
 
 // 10. 音频：事件映射、节流、距离过滤、无播放器/无 AudioContext 静默降级。

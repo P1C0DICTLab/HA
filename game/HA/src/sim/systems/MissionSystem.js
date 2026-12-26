@@ -350,7 +350,6 @@ function updateWaves(world, s, dt) {
 }
 
 export function checkEnd(world, s) {
-  // 超时独立判定：即使地面全灭、仍有预备队等待增援，超过 3600 秒也必须判失败。
   if (s.elapsed > 3600) {
     finishMission(world, s, false, '任务超时');
     return;
@@ -360,13 +359,6 @@ export function checkEnd(world, s) {
   if (alive.length === 0) {
     if (allDone && s.extracted.length > 0) {
       finishMission(world, s, true, s.extracted.length >= s.startPlayerCount ? '任务完成，全员撤离' : '任务完成，部分人员撤离');
-      return;
-    }
-    if (s.reserve?.length) {
-      if (!s._reserveNotified) {
-        s._reserveNotified = true;
-        world.notify('地面小队全灭 · 预备队仍可空投增援', 'warn');
-      }
       return;
     }
     finishMission(world, s, false, allDone ? '全员阵亡' : '任务未完成且全员阵亡');
