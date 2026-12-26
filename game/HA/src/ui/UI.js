@@ -2457,12 +2457,71 @@ showDropSelect(map, onConfirm, onPick) {
   }
 
   _mountCloudModal(html, onMount) {
+    // 云存档/登录面板只能通过「关闭」按钮退出，点击遮罩空白处不会触发关闭，避免误触。
     this.modal(html, (root) => {
       root.querySelectorAll('[data-x="close"]').forEach(b => { b.onclick = () => this.closeModal(); });
-      const bg = root.querySelector('.modal-bg');
-      if (bg) bg.onclick = (ev) => { if (ev.target === bg) this.closeModal(); };
       if (onMount) onMount(root);
     });
+  }
+
+  _closeAvatarHelp() {
+    if (this._avatarHelpKeyHandler) {
+      document.removeEventListener('keydown', this._avatarHelpKeyHandler);
+      this._avatarHelpKeyHandler = null;
+    }
+    const overlay = document.getElementById('cloud-avatar-help-overlay');
+    if (overlay) overlay.remove();
+  }
+
+  _openAvatarHelpModal() {
+    this._closeAvatarHelp();
+    const overlay = document.createElement('div');
+    overlay.id = 'cloud-avatar-help-overlay';
+    overlay.className = 'cloud-help-bg';
+    overlay.innerHTML = `
+      <div class="panel cloud-help-modal" role="dialog" aria-modal="true" aria-labelledby="cloud-help-title">
+        <div class="cloud-head cloud-help-head">
+          <div><div class="cloud-eyebrow">AVATAR HOSTING GUIDE</div><h2 id="cloud-help-title">如何使用第三方托管图像</h2></div>
+          <button type="button" class="small-btn" data-help-close>关闭</button>
+        </div>
+        <div class="cloud-help-body">
+          <p class="cloud-help-lead">游戏只保存头像图片链接，不会上传或托管图片文件。请先把图片上传到第三方图床，再把<strong>图片直链</strong>填入“头像链接”。</p>
+          <div class="cloud-help-callout">
+            <b>示例图床：Snipboard.io</b>
+            <span>免费、免注册，适合快速托管头像截图。</span>
+          </div>
+          <ol class="cloud-help-steps">
+            <li><b>打开网站</b>：访问 <a href="https://snipboard.io/" target="_blank" rel="noopener noreferrer">https://snipboard.io/</a>。</li>
+            <li><b>上传图片</b>：截图到剪贴板后在网页中按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴；或点击页面下方的 <code>pick a file</code> 选择本地图片。</li>
+            <li><b>确认上传</b>：按页面提示裁剪/编辑并保存，等待生成图片结果页。</li>
+            <li><b>复制图片直链</b>：在图片上右键选择“复制图片地址”；Snipboard 的图片直链通常形如 <code>https://i.snipboard.io/xxxxxx.jpg</code>。若地址栏是 <code>https://snipboard.io/xxxxxx</code>，可尝试改成 <code>https://i.snipboard.io/xxxxxx.jpg</code>。</li>
+            <li><b>填回游戏</b>：把直链粘贴到“头像链接”输入框，点击“保存头像”。预览正常后，左上角账号卡片与云存档面板会同步显示新头像。</li>
+          </ol>
+          <div class="cloud-help-examples">
+            <div class="cloud-help-example good"><span>可用直链</span><code>https://i.snipboard.io/abc123.jpg</code></div>
+            <div class="cloud-help-example bad"><span>不可用</span><code>https://snipboard.io/abc123</code>（分享页）<br><code>file:///C:/avatar.png</code>（本地路径）</div>
+          </div>
+          <div class="cloud-help-notes">
+            <b>注意事项</b>
+            <ul>
+              <li>链接必须以 <code>http://</code> 或 <code>https://</code> 开头，并指向图片文件本身（常见后缀 .jpg / .jpeg / .png / .webp / .gif）。</li>
+              <li>第三方图床可能存在防盗链、访问限制、限流或自动清理；图片加载失败时，游戏会自动回退为邮箱首字母头像。</li>
+              <li>头像目前仅自己可见，不会上传到游戏服务器，也不占用 100 KB 云存档配额。</li>
+              <li>不要在公共图床放置包含隐私信息的图片。</li>
+            </ul>
+          </div>
+          <div class="cloud-help-foot">
+            <span>点击空白处、按 Esc 或点击关闭按钮退出本说明</span>
+            <button type="button" class="primary" data-help-close>我知道了</button>
+          </div>
+        </div>
+      </div>`;
+    const close = () => this._closeAvatarHelp();
+    this._avatarHelpKeyHandler = (ev) => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', this._avatarHelpKeyHandler);
+    overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
+    overlay.querySelectorAll('[data-help-close]').forEach((b) => { b.onclick = close; });
+    document.body.appendChild(overlay);
   }
 
   async openCloudModal(opts = {}) {
@@ -2719,7 +2778,10 @@ showDropSelect(map, onConfirm, onPick) {
               <div class="cloud-quota-meta"><span>本地存档</span><span>${fmtBytes(localBytes)}</span></div>
             </div>
             <div class="cloud-avatar-form">
-              <div class="cloud-pane-title">头像链接</div>
+              <div class="cloud-pane-title-row">
+                <div class="cloud-pane-title">头像链接</div>
+                <button type="button" class="cloud-help-btn" id="cloud-avatar-help" title="点击此处查看如何使用第三方托管图像" aria-label="点击此处查看如何使用第三方托管图像">?</button>
+              </div>
               <input id="cloud-avatar-url" class="cloud-input" type="url" maxlength="1024" placeholder="https://example.com/avatar.png" value="${esc(avatarUrl)}">
               <div class="cloud-avatar-row">
                 <button type="button" class="small-btn primary" id="cloud-avatar-save">保存头像</button>
@@ -2940,6 +3002,8 @@ showDropSelect(map, onConfirm, onPick) {
       const avatarPreview = root.querySelector('#cloud-avatar-preview');
       const avatarSave = root.querySelector('#cloud-avatar-save');
       const avatarClear = root.querySelector('#cloud-avatar-clear');
+      const avatarHelp = root.querySelector('#cloud-avatar-help');
+      if (avatarHelp) avatarHelp.onclick = () => this._openAvatarHelpModal();
       const updateAvatarPreview = () => {
         const val = avatarInput.value.trim();
         const safe = safeAvatarUrl(val);
@@ -2985,6 +3049,7 @@ showDropSelect(map, onConfirm, onPick) {
     if (mount) mount(this.modalRoot);
   }
   closeModal() {
+    this._closeAvatarHelp?.();
     this._cloudModalSeq = (this._cloudModalSeq || 0) + 1;
     this.modalRoot.innerHTML = '';
   }
