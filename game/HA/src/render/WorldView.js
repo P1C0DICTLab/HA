@@ -370,8 +370,18 @@ export class WorldView {
   /** 低模草树装饰：每个 16m 区块一个 InstancedMesh；按相机距离/缩放置换 visible，缩小后不渲染。 */
   buildDecor() {
     const decor = this.map.decor || [];
-    if (!this.decorGroup || !decor.length) return;
-    const chunkSize = 16;
+    if (!this.decorGroup) return;
+    // 先清掉上一批子网格与几何体，避免清场重建后重复渲染/显存泄漏。
+    for (const child of [...this.decorGroup.children]) {
+      this.decorGroup.remove(child);
+      try { child.geometry?.dispose?.(); } catch {}
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) { try { m?.dispose?.(); } catch {} }
+    }
+    this.decorChunks = [];
+    this._decorMaskApplied = false;
+    if (!decor.length) return;
+    const chunkSize = 32;
     const chunks = new Map();
     for (const d of decor) {
       if (!d.alive) continue;
@@ -473,28 +483,31 @@ export class WorldView {
   updateDecorVisibility() {
     if (!this.decorChunks?.length) return;
     const q = this.quality || this.qualityLevel || 'medium';
-    const treeMax = q === 'low' ? 115 : 165;
-    const grassMax = q === 'low' ? 50 : 80;
+    const treeMax = q === 'low' ? 200 : 300;
+    const grassMax = q === 'low' ? 100 : 165;
     if (this.mode === 'rts' && this.rts) {
       // RTS 正交相机本体在 800m 外（固定距离），不能用 camera.position 判断，必须用镜头焦点 target + 当前缩放 zoom。
       const t = this.rts.target;
       const zoom = this.rts.zoom || 42;
       const span = zoom * (this.rts.aspect || 1.6);
-      const treeVisible = zoom <= 150;
-      const grassVisible = zoom <= 78;
+      const treeVisible = zoom <= 220;
+      const grassVisible = zoom <= 115;
       for (const c of this.decorChunks) {
         const d = Math.hypot(t.x - c.x, t.z - c.z);
-        if (c.treeMesh) c.treeMesh.visible = treeVisible && d <= Math.max(treeMax, span + 30);
-        if (c.grassMesh) c.grassMesh.visible = grassVisible && d <= Math.max(grassMax, span + 18);
+        if (c.treeMesh) c.treeMesh.visible = treeVisible && d <= Math.max(treeMax, span + 40);
+        if (c.grassMesh) c.grassMesh.visible = grassVisible && d <= Math.max(grassMax, span + 24);
       }
       return;
     }
     let ref = null;
+    let focus = null;
     if (this.mode === 'direct' && this.directCamera) ref = this.directCamera.position;
-    else if (this.mode === '3d' && this.orbitCamera) ref = this.orbitCamera.position;
+    else if (this.mode === '3d' && this.orbitCamera) { ref = this.orbitCamera.position; focus = this.orbit?.target || null; }
     if (!ref) return;
     for (const c of this.decorChunks) {
-      const d = Math.hypot(ref.x - c.x, ref.y - c.y, ref.z - c.z);
+      // 3D 轨道视角：既按镜头距离，也按镜头焦点距离做双重宽松判定，避免镜头较高时整片消失。
+      let d = Math.hypot(ref.x - c.x, ref.y - c.y, ref.z - c.z);
+      if (focus && Number.isFinite(focus.x)) d = Math.min(d, Math.hypot(focus.x - c.x, focus.z - c.z) + 30);
       if (c.treeMesh) c.treeMesh.visible = d <= treeMax;
       if (c.grassMesh) c.grassMesh.visible = d <= grassMax;
     }
@@ -774,7 +787,11 @@ syncPods() {
       }
     }
     for (const [key, m] of this._podViews) {
-      if (!seen.has(key)) { this.podGroup.remove(m); this._podViews.delete(key); }
+      if (!seen.has(key)) {
+        this.podGroup.remove(m);
+        this._podViews.delete(key);
+        m.traverse?.(o => { try { o.geometry?.dispose?.(); } catch {} try { o.material?.dispose?.(); } catch {} });
+      }
     }
   }
 
