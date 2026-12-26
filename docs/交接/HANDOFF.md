@@ -118,3 +118,5 @@
 - 关于页数据从 `campaign.json` 拆到 `data/about.json`（`credits:[{role,names,desc?}]` 直接对应「头衔：名称列表」）；`manifest.json` 增加 about 模块，`campaign.json` 仅保留 economy/missions；UI 兼容旧 authors/contributors。`index.html` 升至 `?v=74`。
 ## v75 修复（about.json root 加载）
 - `manifest.json` 的 about 模块增加 `"root": true`，`App.loadData` 对 root 模块直接将整份 JSON 挂到 `data.about`，修复“缺少字段 about”。`index.html` 升至 `?v=75`。
+## v76 更新（作者条目同步）
+- 同步 `data/about.json` 精简后的作者分组到两份 README（主策划 / 程序 / 测试反馈）。`index.html` 升至 `?v=76`。

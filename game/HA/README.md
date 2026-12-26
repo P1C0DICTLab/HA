@@ -207,10 +207,11 @@ game/HA/
 
 ## 作者与制作
 
-- 设定：伊利卡拉
+- 主策划：伊利卡拉
 - 程序：Sig、OpenHands
+- 测试 / 反馈：参与测试的玩家
 
-版本与制作信息同时记录在 `data/about.json`。
+版本与制作信息以 `data/about.json` 为准，并同步显示在游戏内「关于」页面。
 
 ## 许可证
 
@@ -290,3 +291,6 @@ game/HA/
 - 原因：`about.json` 根对象直接是 `{ title, credits, ... }`，而数据加载器仍按普通模块要求在根下读取 `parsed["about"]`。
 - 修复：`data/manifest.json` 的 `about.json` 模块新增 `"root": true`；`App.loadData` 支持 root 模块，将整份 JSON 对象直接挂到 `data.about`，其余模块逻辑不变。
 - `about.json` 保持扁平易编辑结构，无需额外套一层 `"about"`；`index.html` 版本升至 `?v=75`。
+## v76 更新（同步关于页作者条目）
+- 按 `data/about.json` 最新人员调整同步根目录与游戏目录 README 的「作者与制作」：主策划：伊利卡拉；程序：Sig、OpenHands；测试 / 反馈：参与测试的玩家。
+- 关于页仍由 `data/about.json` 的 `credits` 分组直接驱动，删减或合并条目无需改代码；`index.html` 版本升至 `?v=76`。
