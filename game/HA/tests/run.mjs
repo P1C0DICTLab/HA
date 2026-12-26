@@ -22,6 +22,7 @@ import { requestArtillery } from '../src/sim/command/SquadCommand.js';
 import { SfxRouter, SFX_EVENT_MAP, SFX_THROTTLE_MS, SFX_MAX_DISTANCE } from '../src/audio/AudioManager.js';
 import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, planPlacement, planQuickTransfer, applyPlan, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
 import { iconFor } from '../src/ui/ItemIcons.js';
+import { UI } from '../src/ui/UI.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -504,12 +505,13 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(c.unequipToWarehouse('C1', 'primary').ok, true);
   assert.equal(c.unequipToWarehouse('C1', 'primary').ok, false);
 
-  // 仓库内移动/合并：同分类守恒，不同分类和同物品拒绝。
-  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 4).ok, true);
-  assert.equal(c.state.warehouse.ammo['步枪弹'], 1481);
-  assert.equal(c.state.warehouse.ammo['手枪弹'], 9);
+  // 仓库内只允许同物品合并：不同物品绝不转换，数据保持不变。
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 4).ok, false);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 1485);
+  assert.equal(c.state.warehouse.ammo['手枪弹'], 5);
+  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '步枪弹', 4).ok, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 1485);
   assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'weapons', '手枪', 1).ok, false);
-  assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '步枪弹', 1).ok, false);
   assert.equal(c.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 0).ok, false);
 }
 
@@ -665,7 +667,7 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
 
   assert.equal(sandbox.buyWeapon('手枪').ok, true);
   assert.equal(sandbox.buyAmmo('步枪弹', 10).ok, true);
-  assert.equal(sandbox.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 1).ok, true);
+  assert.equal(sandbox.moveWarehouseStack('ammo', '步枪弹', 'ammo', '手枪弹', 1).ok, false);
   assert.equal(sandbox.equipFromWarehouse('C1', 'primary', '手枪').ok, true);
   assert.equal(sandbox.save().skipped, true);
   assert.equal(JSON.stringify(official.state), officialBefore, '沙盒操作不能修改正式战役');
@@ -809,9 +811,11 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(planPlacement({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'slot', slot: 'primary', cloneId: 'C1' }).op, 'equipFromWarehouse');
   assert.equal(planPlacement({ source: 'backpack', cloneId: 'C1', kind: 'items', name: '绷带', count: 3 }, { source: 'warehouse' }).op, 'transferToWarehouse');
   assert.equal(planPlacement({ source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'warehouse' }).op, 'unequipToWarehouse');
-  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'weapons', name: '手枪' }).op, 'cancel');
-  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '手枪弹' }).op, 'moveWarehouseStack');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'weapons', name: '手枪' }).ok, false, '不同物品不能合并');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '手枪弹' }).ok, false, '不同物品不能合并');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '手枪弹' }).reason, '只能与同种物品合并');
   assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '步枪弹' }).op, 'cancel');
+  assert.equal(planPlacement(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '' }).op, 'cancel', '空白仓库格表示取消 / 放回');
 
   assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, 'C1').args[1], 'primary');
   assert.equal(planQuickTransfer({ source: 'warehouse', kind: 'armor', name: '标准护甲', count: 1 }, 'C1').args[1], 'armor');
@@ -828,10 +832,14 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   const a2 = iconFor('ammo', '步枪弹');
   const w1 = iconFor('weapons', '制式步枪');
   assert.equal(a1.key, a2.key);
-  assert.equal(a1.color, a2.color);
-  assert.equal(a1.code, a2.code);
+  assert.equal(a1.char, '步');
+  assert.equal(a1.svg, a2.svg);
+  assert.ok(a1.svg.startsWith('<svg') && a1.svg.includes('步'), '图标必须是含首字的内联 SVG');
+  assert.equal(w1.char, '制');
+  assert.equal(iconFor('armor', '标准护甲').char, '标');
+  assert.equal(iconFor('items', '绷带').char, '绷');
+  assert.equal(iconFor('items', '绷带', '急救绷带').char, '急', '优先使用显示名 label 的首字');
   assert.notEqual(a1.key, w1.key);
-  assert.ok(a1.glyph && w1.glyph);
   assert.notEqual(iconFor('items', '绷带').key, iconFor('items', '绷条').key, '首字相同的物品也必须可区分');
 }
 
@@ -936,14 +944,50 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(c.getClone('C1').equipment.primary, null);
 
   r = applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '手枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '步枪弹' });
+  assert.equal(r.ok, false, '不同物品不能合并/转换');
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 9);
+  assert.equal(c.state.warehouse.ammo['手枪弹'], 3);
+
+  r = applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '步枪弹' });
   assert.equal(r.ok, true);
-  assert.equal(c.state.warehouse.ammo['步枪弹'], 10);
-  assert.equal(c.state.warehouse.ammo['手枪弹'], 2);
+  assert.equal(r.cancelled, true);
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 9);
 
   assert.equal(applyDrop(c, null, { source: 'warehouse' }).ok, false);
   assert.equal(applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'slot', cloneId: 'C1', slot: 'armor' }).ok, false);
   assert.equal(applyDrop(c, dropSpec('backpack', { kind: 'ammo', name: '步枪弹', count: 1, cloneId: 'C1' }), { source: 'backpack', cloneId: 'C1' }).ok, false);
-  assert.equal(applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '' }).ok, false);
+  assert.equal(applyDrop(c, dropSpec('warehouse', { kind: 'ammo', name: '步枪弹', count: 1 }), { source: 'warehouse', kind: 'ammo', name: '' }).cancelled, true);
+}
+
+// 13. acquireToClone 原子性：仓库库存 + 补购合计超重时，资金、背包与仓库都不变。
+{
+  const ui = Object.create(UI.prototype);
+  ui.data = realData;
+
+  const { c } = freshCampaign({
+    money: 10000,
+    warehouse: { weapons: {}, armor: {}, ammo: { '步枪弹': 400 }, items: {} }
+  });
+  ui.campaign = c;
+  const beforeMoney = c.money;
+  const bad = ui.acquireToClone('ammo', '步枪弹', 501, c.getClone('C3'));
+  assert.equal(bad.ok, false);
+  assert.equal(c.money, beforeMoney, '超重失败不能扣款');
+  assert.equal(c.getClone('C3').equipment.ammo['步枪弹'] || 0, 0, '超重失败不能留下补购弹药');
+  assert.equal(c.state.warehouse.ammo['步枪弹'], 400, '超重失败不能动仓库库存');
+
+  const { c: c2 } = freshCampaign({
+    money: 10000,
+    warehouse: { weapons: {}, armor: {}, ammo: { '步枪弹': 40 }, items: {} }
+  });
+  ui.campaign = c2;
+  const before2 = c2.money;
+  const ok = ui.acquireToClone('ammo', '步枪弹', 100, c2.getClone('C3'));
+  assert.equal(ok.ok, true);
+  assert.equal(ok.cost, 87);
+  assert.equal(c2.money, before2 - 87);
+  assert.equal(c2.getClone('C3').equipment.ammo['步枪弹'], 100);
+  assert.equal(c2.state.warehouse.ammo['步枪弹'], undefined, '仓库库存应全部转入背包');
 }
 
 console.log('ALL_TESTS_OK');

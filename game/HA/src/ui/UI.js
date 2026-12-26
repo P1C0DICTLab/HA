@@ -958,11 +958,14 @@ export class UI {
     return this.campaign.state?.warehouse?.[kind]?.[name] || 0;
   }
 
-  /** 先扣共享仓库库存，不足部分再用资金补购并返回花费；资金不足时不改动任何状态。 */
+  /** 先扣共享仓库库存，不足部分再用资金补购并返回花费；整单原子，失败时资金与背包都不变。 */
   acquireToClone(kind, name, count, clone) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (!n) return { ok: true, cost: 0 };
     const c = this.campaign;
+    if (!clone) return { ok: false, reason: '请先选择克隆体' };
+    const meta = c.itemMeta(kind, name);
+    if (!meta) return { ok: false, reason: '未知物品' };
     if (c.sandbox) {
       const r = c.transferToClone(clone.id, kind, name, n);
       return r.ok ? { ...r, cost: 0 } : r;
@@ -971,14 +974,23 @@ export class UI {
     const shortage = n - fromWarehouse;
     let cost = 0;
     if (shortage > 0) {
-      const price = kind === 'ammo' ? (this.data.ammo?.[name]?.price || 0) : (c.itemMeta(kind, name)?.price || 0);
+      const price = kind === 'ammo' ? (this.data.ammo?.[name]?.price || 0) : (meta.price || 0);
       cost = Math.ceil(price * shortage);
       if (c.money < cost) return { ok: false, reason: `资金不足：补购 ${shortage} 需要 ₡${cost}` };
-      const buy = kind === 'ammo' ? c.buyAmmo(name, shortage, clone.id) : c.buyItem(name, shortage, clone.id);
-      if (!buy.ok) return buy;
     }
-    if (fromWarehouse > 0 && !c.transferToClone(clone.id, kind, name, fromWarehouse).ok) {
-      return { ok: false, reason: '仓库库存转移失败' };
+    const nextMass = c.loadoutMass(clone) + (meta.mass || 0) * n;
+    const cap = c.capacity(clone);
+    if (nextMass > cap + 1e-9) {
+      return { ok: false, reason: `超出负重上限（${nextMass.toFixed(1)}/${cap.toFixed(1)} kg）` };
+    }
+    const snapshot = c._snapshot();
+    if (shortage > 0) {
+      const buy = kind === 'ammo' ? c.buyAmmo(name, shortage, clone.id) : c.buyItem(name, shortage, clone.id);
+      if (!buy.ok) { c._restore(snapshot); c.save(); return buy; }
+    }
+    if (fromWarehouse > 0) {
+      const r = c.transferToClone(clone.id, kind, name, fromWarehouse);
+      if (!r.ok) { c._restore(snapshot); c.save(); return r; }
     }
     return { ok: true, cost };
   }
