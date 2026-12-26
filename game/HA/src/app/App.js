@@ -181,6 +181,10 @@ export class App {
       }).attach(this.world.eventBus);
     }
     this.selected = new Set(this.world.queryTeam('player'));
+    if (!this.session.awaitingDrop) {
+      // 非投放流程（例如直接开局）：确保单位不是休眠状态。
+      for (const e of this.world.queryTeam('player')) { const u = e.get('unit'); if (u) u.dormant = false; }
+    }
     this.view = new WorldView(document.getElementById('game-canvas'), this.world, this.data);
     this.view.setRenderResolution(campaign.state.settings?.renderResolution || '1080p');
     this.applyQualityPreference();

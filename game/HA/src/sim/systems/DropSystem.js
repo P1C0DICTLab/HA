@@ -3,6 +3,8 @@ import { applyDamage } from '../Damage.js';
 /** 投放舱落地冲击默认参数（可被 data/drop.json 覆盖）。 */
 export const DEFAULT_DROP = {
   impactRadius: 15,
+  // 落点整片杀伤：impactRadius 内所有生物直接致死；person 曲线保留作数据/兼容用途。
+  killAllInRadius: true,
   person: { inner: 2.5, innerDamage: 300, mid: 6, midDamage: 120, outer: 15, outerDamage: 60 },
   block: { inner: 4, innerDamage: 800, radius: 15 },
   decorRadius: 15,
@@ -25,10 +27,13 @@ export function dropConfig(world) {
   };
 }
 
-/** 落地冲击的人员伤害曲线：0–2.5m 约 300；2.5–6m 120→60；6–15m 60→0；15m 外 0。 */
+/** 落地冲击人员伤害：默认整片必杀（impactRadius 内任意生物直接致死，半径外 0）；关掉 killAllInRadius 才走原衰减曲线。 */
 export function dropImpactPersonDamage(dist, cfg = DEFAULT_DROP) {
+  if (!Number.isFinite(dist)) return 0;
+  const killR = cfg.impactRadius ?? DEFAULT_DROP.impactRadius;
+  if (cfg.killAllInRadius !== false) return dist <= killR ? 99999 : 0;
   const p = cfg.person || DEFAULT_DROP.person;
-  if (!Number.isFinite(dist) || dist > p.outer) return 0;
+  if (dist > p.outer) return 0;
   if (dist <= p.inner) return p.innerDamage;
   if (dist <= p.mid) {
     const t = (dist - p.inner) / Math.max(0.001, p.mid - p.inner);
@@ -90,12 +95,62 @@ function placeSquad(world, squadId, pt, groundY, map, cfg) {
     tr.x = Math.max(-map.half + 1, Math.min(map.half - 1, ux));
     tr.z = Math.max(-map.half + 1, Math.min(map.half - 1, uz));
     tr.y = map.getHeightAt(tr.x, tr.z) + 0.05;
-    tr.vx = 0; tr.vz = 0;
+    tr.vx = 0; tr.vz = 0; tr.vy = 0;
+    // 投放舱落地碎裂前，玩家单位处于休眠：不渲染、不进 F1/小地图/寻路/感知。
+    const unit = e.get('unit');
+    if (unit) unit.dormant = true;
     if (ai) {
       ai.path = null; ai.pathIndex = 0; ai.moveTarget = null; ai.pathGoal = null; ai.pathPartial = false;
-      ai.stuck = 0; ai.holdPos = { x: tr.x, z: tr.z }; ai.home = { x: tr.x, z: tr.z };
+      ai.stuck = 0; ai.heldPos = { x: tr.x, z: tr.z }; ai.home = { x: tr.x, z: tr.z };
+      ai.vy = 0; ai.grounded = true; ai.swimming = false;
     }
   });
+}
+
+/** 落点触地结算：整片杀伤 radius 内所有非友方生物 + 砸毁方块 + 清除草树。只执行一次。 */
+export function settleDropImpact(world) {
+  const s = world?.session;
+  const pt = s?.drop?.point;
+  if (!s || !pt || s.drop.impactSettled) return { ok: false };
+  s.drop.impactSettled = true;
+  const map = world.mapService;
+  const cfg = dropConfig(world);
+  const terrain = map.baseHeightAt ? map.baseHeightAt(pt.x, pt.z) : map.getHeightAt(pt.x, pt.z);
+  // ① 方块：落点正下方的建筑/方块被砸毁（球心取地表 +1m）
+  const blocks = map.blocks;
+  if (blocks && blocks.damageSphere) {
+    const destroyed = blocks.damageSphere(pt.x, terrain + 1.0, pt.z, cfg.block.radius, cfg.block.innerDamage * 1.25);
+    for (const f of destroyed) { f.destroyed = true; world.pathService?.removeFeature?.(f); }
+    world.pathService?.refreshArea?.(pt.x, pt.z, cfg.block.radius + 2);
+    world.onExplosionTerrain?.({ x: pt.x, y: terrain + 1, z: pt.z, radius: cfg.block.radius, blast: { damage: cfg.block.innerDamage * 2, damageType: 'impact' }, removed: blocks.lastDamage?.removed || [], destroyedFeatures: destroyed });
+  }
+  // ② 草/树：投放点半径内清场（视图层下一帧重建 decor）
+  clearDecorRadius(map, pt.x, pt.z, cfg.decorRadius, world.rng);
+  world.decorDirty = true;
+  // ③ 生物：整片radius内全部直接杀死（敌方 + 中立等所有非玩家阵营）；半径外只被巨响惊动。
+  const radius = cfg.impactRadius;
+  let killed = 0;
+  for (const e of world.query(ent => ent.get('unit') && ent.get('health') && ent.get('transform'))) {
+    const team = e.get('team');
+    if (team?.faction === 'player') continue;
+    const tr = e.get('transform');
+    const d = Math.hypot(tr.x - pt.x, tr.z - pt.z);
+    if (d <= radius) {
+      const dmg = dropImpactPersonDamage(d, cfg);
+      if (dmg > 0) {
+        applyDamage(world, e, dmg, 'impact', null, { preferCenter: true });
+        if (e.get('health')?.dead || e.get('health')?.hp <= 0) killed++;
+      }
+    } else if (team?.faction === 'enemy' && d <= radius + 50) {
+      const ai = e.get('ai');
+      if (ai) {
+        ai.alert = 1;
+        ai.lastBark = ai.lastBark || {};
+        ai.investigate = { x: pt.x, z: pt.z, until: world.time + 28 };
+      }
+    }
+  }
+  return { ok: true, killed };
 }
 
 /**
@@ -105,9 +160,16 @@ function placeSquad(world, squadId, pt, groundY, map, cfg) {
 export function finishDrop(world) {
   const s = world?.session;
   if (!s || !s.drop) return;
+  // 投放舱触地/碎裂时才结算冲击（避免确认瞬间提前杀人/提前爆炸）。
+  settleDropImpact(world);
   s.drop.animating = false;
   s.drop.finished = true;
   for (const pod of s.drop.pods || []) pod.gone = true;
+  // 解除玩家单位休眠：落地后正式出现在战场。
+  for (const e of world.queryTeam('player')) {
+    const unit = e.get('unit');
+    if (unit) unit.dormant = false;
+  }
 }
 
 export function confirmDrop(world, rawX, rawZ) {
@@ -125,35 +187,9 @@ export function confirmDrop(world, rawX, rawZ) {
   s.drop.finished = false;
   s.drop.point = { x: pt.x, z: pt.z };
   s.drop.confirmedAt = nowReal;
-  // ① 方块：落点正下方的建筑/方块被砸毁（球心取地表 +1m）
-  const blocks = map.blocks;
-  if (blocks && blocks.damageSphere) {
-    const destroyed = blocks.damageSphere(pt.x, terrain + 1.0, pt.z, cfg.block.radius, cfg.block.innerDamage * 1.25);
-    for (const f of destroyed) { f.destroyed = true; world.pathService?.removeFeature?.(f); }
-    world.pathService?.refreshArea?.(pt.x, pt.z, cfg.block.radius + 2);
-    world.onExplosionTerrain?.({ x: pt.x, y: terrain + 1, z: pt.z, radius: cfg.block.radius, blast: { damage: cfg.block.innerDamage * 2, damageType: 'impact' }, removed: blocks.lastDamage?.removed || [], destroyedFeatures: destroyed });
-  }
-  // ② 草/树：投放点 15m 内清场（动画之后生效由视图层重建 decor）
-  clearDecorRadius(map, pt.x, pt.z, cfg.decorRadius, world.rng);
-  world.decorDirty = true;
-  // ③ 人员：只伤敌方（按距离衰减至 15m 外为 0），只惊动不眩晕
-  const radius = cfg.impactRadius;
-  for (const e of world.query(ent => ent.get('unit') && ent.get('health') && ent.get('transform'))) {
-    const team = e.get('team');
-    if (!team || team.faction === 'player' || team.faction === 'neutral') continue;
-    const tr = e.get('transform');
-    const d = Math.hypot(tr.x - pt.x, tr.z - pt.z);
-    if (d > radius) continue;
-    const dmg = dropImpactPersonDamage(d, cfg);
-    if (dmg > 0) applyDamage(world, e, dmg, 'impact', null, { preferCenter: true });
-    const ai = e.get('ai');
-    if (ai) {
-      ai.alert = 1;
-      ai.lastBark = ai.lastBark || {};
-      ai.investigate = { x: pt.x, z: pt.z, until: world.time + 28 };
-    }
-  }
-  // ④ 传送玩家小队到投放点周围落地散开
+  s.drop.impactSettled = false;
+  // 冲击结算（方块/草树/整片杀伤）延迟到投放舱触地时由 settleDropImpact 执行。
+  // ① 投放舱触地前把玩家小队隐藏摆到落点周围散开位置（dormant，落地动画结束才显形）
   const squads = new Map();
   for (const e of world.queryTeam('player')) {
     const sid = e.get('team')?.squadId || 'A';

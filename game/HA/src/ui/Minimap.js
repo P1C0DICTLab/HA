@@ -92,6 +92,7 @@ export class Minimap {
     // units
     for (const e of this.world.entities.values()) {
       if (!e.alive || !e.get('unit')) continue;
+      if (e.get('unit')?.dormant) continue; // 投放前休眠单位不在小地图显示
       const t = e.get('transform');
       if (!t) continue;
       const team = e.get('team');

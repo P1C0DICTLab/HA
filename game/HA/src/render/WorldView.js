@@ -1204,8 +1204,9 @@ syncPods() {
         this.unitViews.set(e.id, view);
       }
       const ud = view.userData;
-      // 第三人称接管：自己的模型也要显示（以前第一人称才隐藏）；投放选点/降落动画期间隐藏玩家单位，落地后才抛出。
-      const hideForDrop = isPlayer && (this.world?.session?.awaitingDrop || this.world?.session?.drop?.animating);
+      // 第三人称接管：自己的模型也要显示；投放前/降落中（休眠或等待投放）隐藏玩家单位，落地后才显示。
+      const dormant = !!e.get('unit')?.dormant;
+      const hideForDrop = dormant || (isPlayer && (this.world?.session?.awaitingDrop || this.world?.session?.drop?.animating));
       view.visible = !hideForDrop;
       view.position.set(tr.x, tr.y, tr.z);
       view.rotation.y = tr.yaw;
@@ -1320,7 +1321,7 @@ syncPods() {
     const seen = new Set();
     for (const e of this.world.queryTeam('player')) {
       const tr = e.get('transform');
-      if (!tr || !e.alive) continue;
+      if (!tr || !e.alive || e.get('unit')?.dormant) continue;
       seen.add(e.id);
       const aw = activeWeapon(e);
       const hasSniper = aw?.def?.class === 'sniper' || aw?.def?.class === 'laserSniper';
@@ -1372,7 +1373,7 @@ syncPods() {
       if (!e.alive) continue;
       const tr = e.get('transform');
       const ai = e.get('ai');
-      if (!tr || !ai) continue;
+      if (!tr || !ai || e.get('unit')?.dormant) continue;
       const path = ai.path;
       if (!Array.isArray(path) || !path.length) continue;
       const startIdx = Math.max(0, Math.min(path.length - 1, ai.pathIndex || 0));

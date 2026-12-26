@@ -1,6 +1,7 @@
 {
   "_doc": "投放舱 / 返回舱参数（可在运行时调整）。",
   "impactRadius": 15,
+  "killAllInRadius": true,
   "person": { "inner": 2.5, "innerDamage": 300, "mid": 6, "midDamage": 120, "outer": 15, "outerDamage": 60 },
   "block": { "inner": 4, "innerDamage": 800, "radius": 15 },
   "decorRadius": 15,

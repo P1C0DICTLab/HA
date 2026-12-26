@@ -168,6 +168,11 @@ export function buildMission(data, mission, deployment, campaign) {
       });
       e.get('ai').holdPos = { x, z };
       e.get('ai').home = { x, z };
+      if (session.awaitingDrop) {
+        // 未选投放点前玩家单位处于休眠：所有渲染/F1/小地图/感知都看不到他们在初始占位点。
+        const unitComp = e.get('unit');
+        if (unitComp) unitComp.dormant = true;
+      }
       e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
       e.get('ai').weaponSkill = upgrades.marksmanship || 0;
       session.playerUnitIds.add(e.id);
