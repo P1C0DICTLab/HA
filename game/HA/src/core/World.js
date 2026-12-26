@@ -32,6 +32,8 @@ export class World {
     this.perfStats = new Map();
     this.logLines = [];
     this._tickCache = new Map();
+    this._obsByFaction = new Map(); // 阵营 -> (目标 id -> 最新敌方目击观察)
+    this._knowledgeCursor = 0;
   }
 
   /** 每个模拟 tick 开始时清空；同 tick 内复用 queryTeam/querySquad 等结果，避免重复全表扫描。 */
@@ -90,14 +92,31 @@ export class World {
   pruneDataLine(now, ttl) {
     const cut = now - ttl;
     if (this.dataLine.length && this.dataLine[0].timestamp < cut) {
+      const before = this.dataLine.length;
       this.dataLine = this.dataLine.filter(o => o.timestamp >= cut);
+      const removed = before - this.dataLine.length;
+      if (removed > 0) this._knowledgeCursor = Math.max(0, this._knowledgeCursor - removed);
     }
-    if (this.dataLine.length > 4096) this.dataLine.splice(0, this.dataLine.length - 4096);
+    if (this.dataLine.length > 4096) {
+      const removed = this.dataLine.length - 4096;
+      this.dataLine.splice(0, removed);
+      this._knowledgeCursor = Math.max(0, this._knowledgeCursor - removed);
+    }
   }
 
   addObservation(obs) {
     this.dataLine.push(obs);
-    if (this.dataLine.length > 4096) this.dataLine.splice(0, this.dataLine.length - 4096);
+    if (obs.type === 'enemy' && obs.target && obs.sourceFaction) {
+      let byTarget = this._obsByFaction.get(obs.sourceFaction);
+      if (!byTarget) { byTarget = new Map(); this._obsByFaction.set(obs.sourceFaction, byTarget); }
+      const prev = byTarget.get(obs.target);
+      if (!prev || prev.timestamp <= obs.timestamp) byTarget.set(obs.target, obs);
+    }
+    if (this.dataLine.length > 4096) {
+      const removed = this.dataLine.length - 4096;
+      this.dataLine.splice(0, removed);
+      this._knowledgeCursor = Math.max(0, this._knowledgeCursor - removed);
+    }
   }
 
   know(entity, now, ttl = 6) {
@@ -106,8 +125,11 @@ export class World {
   }
 
   updateKnowledge() {
-    const ttl = this.config.sim?.dataLine?.observationTTL || 6;
-    for (const o of this.dataLine) {
+    const line = this.dataLine;
+    if (this._knowledgeCursor > line.length) this._knowledgeCursor = 0;
+    // 数据链按时间追加且只从头部裁剪：每 tick 只处理新追加的尾部观察，避免反复遍历数千条旧记录。
+    for (let i = this._knowledgeCursor; i < line.length; i++) {
+      const o = line[i];
       if (o.type !== 'enemy') continue;
       if (o.sourceFaction !== 'player') continue;
       const target = this.entities.get(o.target);
@@ -120,6 +142,7 @@ export class World {
         });
       }
     }
+    this._knowledgeCursor = line.length;
   }
 
   notify(text, kind = 'info') {

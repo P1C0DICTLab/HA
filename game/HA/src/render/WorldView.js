@@ -858,7 +858,18 @@ syncPods() {
     if (this.world?.decorDirty) { this.world.decorDirty = false; this.buildDecor(); }
     this.syncFeatures();
     this.syncUnits();
-    this.syncVision();
+    // F1 调试视图含逐帧重建的路径线/胶囊环：~10Hz 刷新即可，避免每个单位每帧新建几何体与材质造成 GC 抖动。
+    if (this.showVision) {
+      const now = performance.now();
+      if (this._visionShown !== true || now - (this._visionSyncAt || 0) >= 100) {
+        this._visionShown = true;
+        this._visionSyncAt = now;
+        this.syncVision();
+      }
+    } else if (this._visionShown !== false) {
+      this._visionShown = false;
+      this.syncVision();
+    }
     this.syncZones();
     this.syncCrates();
     this.syncEffects();

@@ -24,28 +24,23 @@ export function recentTargets(world, faction, ttl = 5.0) {
   // 数据链由精英（IRI-3）读写；没有精英时成员只能依赖自身目视。
   if (faction === 'player' && !world.queryTeam('player').some(e =>
     e.get('unit')?.def?.role === 'commander' && !e.get('health')?.downed)) return [];
-  const map = new Map();
-  for (const o of world.dataLine) {
-    if (o.type !== 'enemy') continue;
-    if (o.sourceFaction !== faction) continue;
+  const byTarget = world._obsByFaction?.get(faction);
+  if (!byTarget) return [];
+  const out = [];
+  for (const o of byTarget.values()) {
     if (world.time - o.timestamp > ttl) continue;
     const t = world.get(o.target);
     if (!t || !t.alive) continue;
-    const prev = map.get(o.target);
-    if (!prev || prev.timestamp < o.timestamp) map.set(o.target, o);
+    out.push(o);
   }
-  return [...map.values()];
+  return out;
 }
 
 export function recentTargetObservation(world, faction, targetId, ttl = 4.0) {
-  // 数据链按时间追加；从尾部找最新一条即可，避免每个单位每 tick 全表扫描。
-  for (let i = world.dataLine.length - 1; i >= 0; i--) {
-    const o = world.dataLine[i];
-    if (o.type !== 'enemy' || o.target !== targetId || o.sourceFaction !== faction) continue;
-    if (world.time - o.timestamp > ttl) continue;
-    return o;
-  }
-  return null;
+  // 每阵营保留每个目标最新一条目击观察（World.addObservation 维护），O(1) 取用。
+  const o = world._obsByFaction?.get(faction)?.get(targetId);
+  if (!o || world.time - o.timestamp > ttl) return null;
+  return o;
 }
 
 export function threatsForSquad(world, squadId, ttl = 5.0) {
