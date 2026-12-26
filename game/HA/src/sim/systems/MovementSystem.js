@@ -1,5 +1,6 @@
 import { clamp, dist2, yawTo, normAngle } from '../../core/math.js';
 import { encumbrance, bodyProfile, COLLIDER_DEFAULTS } from '../components/index.js';
+import { tierOf } from './ActivationSystem.js';
 
 /** 统一胶囊运动参数：重力 18m/s²、跳跃高 1.2m（v0≈6.57m/s）、蹲跳约 0.6m、无摔落伤害。 */
 export const GRAVITY = 18;
@@ -69,7 +70,18 @@ export function stopMovement(entity) {
 export function movementUpdate(world, dt) {
   const sim = world.config.sim.movement;
   const map = world.mapService;
-  const units = world.query(e => e.get('transform') && e.get('unit'));
+  const all = world.query(e => e.get('transform') && e.get('unit'));
+  const units = [];
+  for (const e of all) {
+    if (e.get('team')?.faction !== 'player' && tierOf(e) === 'cold') {
+      const tr = e.get('transform');
+      if (tr) { tr.vx = 0; tr.vz = 0; tr.vy = 0; }
+      const ai = e.get('ai');
+      if (ai) { ai.jumpVel = 0; ai.jumpY = 0; ai.swimming = false; ai.grounded = true; }
+      continue;
+    }
+    units.push(e);
+  }
   for (const e of units) updateUnitMovement(world, e, dt, sim, map);
   // 单位间软碰撞：胶囊-胶囊水平轻推分离，不硬阻挡（窄门/挤在一起可慢慢通过）。
   softSeparateUnits(world, units, dt, map);

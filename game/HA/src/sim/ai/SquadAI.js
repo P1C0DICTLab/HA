@@ -6,6 +6,7 @@ import { bark } from '../Bark.js';
 import { setMoveTarget } from '../systems/MovementSystem.js';
 import { cancelSquadQueue } from '../command/SquadCommand.js';
 import { canSeeEntity } from '../systems/PerceptionSystem.js';
+import { tierOf } from '../systems/ActivationSystem.js';
 
 export function squadAIUpdate(world, dt) {
   installMoraleHook(world);
@@ -154,6 +155,7 @@ function updateEnemySquad(world, squadId, members, dt) {
   if (world.tick % 25 === 0) {
     const players = world.queryTeam('player');
     for (const m of alive) {
+      if (tierOf(m) === 'cold') continue;
       const ai = m.get('ai');
       const current = ai.targetId ? world.get(ai.targetId) : null;
       if (current?.alive && canSeeEntity(world, m, current)) continue;

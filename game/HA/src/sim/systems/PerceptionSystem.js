@@ -1,27 +1,54 @@
 import { angleDiff, dist2, yawTo } from '../../core/math.js';
 import { activeWeapon, bodyProfile } from '../components/index.js';
 import { barkIf } from '../Bark.js';
+import { tierOf, wakeEntity } from './ActivationSystem.js';
+
+const GRID_CELL = 64;
+const hashOf = (id) => {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return Math.abs(h);
+};
 
 /**
  * 视觉：360°/5m、140°/150m、60°/400m、20°/1300m（需远程武器）。
  * 观察写入数据链；枪声/投掷物由 Combat/Projectile 系统补充。
+ * 性能：按激活分级跳过休眠敌人；敌人 10~20Hz 错峰扫描；空间网格只查视野半径内候选。
  */
 export function perceptionUpdate(world, dt) {
   const sim = world.config.sim;
   const env = world.session?.environment || {};
   const sand = env.sandstorm || 0;
   const units = world.query(e => e.get('vision') && e.get('transform') && e.get('team'));
-  const enemies = units.filter(e => e.get('team').faction !== 'player');
-  const players = units.filter(e => e.get('team').faction === 'player');
-  const all = units;
+  if (!units.length) { world.pruneDataLine(world.time, sim.dataLine.observationTTL); world.updateKnowledge(); return; }
 
-  for (const u of all) {
+  // 空间网格：每帧 O(N) 重建，后续每个观察者只遍历视野半径覆盖的格子。
+  const grid = new Map();
+  for (const u of units) {
+    const tr = u.get('transform');
+    const k = Math.floor(tr.x / GRID_CELL) + ',' + Math.floor(tr.z / GRID_CELL);
+    let arr = grid.get(k);
+    if (!arr) { arr = []; grid.set(k, arr); }
+    arr.push(u);
+  }
+  const tick = world.tick;
+
+  for (const u of units) {
     const vision = u.get('vision');
     const tr = u.get('transform');
     const team = u.get('team');
     const ai = u.get('ai');
     if (!tr || !team) continue;
+    if (u.get('unit')?.dormant) continue;
     if (ai && (u.get('health')?.downed || u.get('health')?.empStun > 0)) continue;
+    const tier = tierOf(u);
+    if (tier === 'cold') continue;
+    const isPlayer = team.faction === 'player';
+    // 分帧错峰：玩家每 tick；活跃敌人 20Hz；温区敌人 5Hz。
+    if (!isPlayer) {
+      const period = tier === 'active' ? 2 : 8;
+      if ((hashOf(u.id) % period) !== (tick % period)) continue;
+    }
 
     // 扫描：无目标时缓慢转头
     if (ai && !ai.directControl && !ai.targetId && !ai.moveTarget) {
@@ -30,47 +57,55 @@ export function perceptionUpdate(world, dt) {
     }
 
     const ranges = effectiveRanges(world, u, sim.visionRanges, sand);
-    // 失联小队不向母舰回传实时位置与视野；成员仍可自主观察/交战。
+    const maxDist = ranges.maxDist;
     const linked = team.faction !== 'player' || world.squadHasLink(team.squadId);
+    const c0x = Math.floor((tr.x - maxDist) / GRID_CELL), c1x = Math.floor((tr.x + maxDist) / GRID_CELL);
+    const c0z = Math.floor((tr.z - maxDist) / GRID_CELL), c1z = Math.floor((tr.z + maxDist) / GRID_CELL);
     let saw = false;
-    for (const o of all) {
-      if (o === u) continue;
-      const ot = o.get('team');
-      if (!ot || ot.faction === team.faction) continue;
-      if (ot.faction === 'neutral') continue;
-      const otr = o.get('transform');
-      if (!otr) continue;
-      const d = dist2(tr.x, tr.z, otr.x, otr.z);
-      if (d > ranges.maxDist) continue;
-      if (!inAnyCone(tr, otr, d, ranges)) continue;
-      if (!los(world, u, o)) continue;
+    for (let gx = c0x; gx <= c1x; gx++) {
+      for (let gz = c0z; gz <= c1z; gz++) {
+        const bucket = grid.get(gx + ',' + gz);
+        if (!bucket) continue;
+        for (const o of bucket) {
+          if (o === u) continue;
+          const ot = o.get('team');
+          if (!ot || ot.faction === team.faction) continue;
+          if (ot.faction === 'neutral') continue;
+          const otr = o.get('transform');
+          if (!otr) continue;
+          const d = dist2(tr.x, tr.z, otr.x, otr.z);
+          if (d > maxDist) continue;
+          if (!inAnyCone(tr, otr, d, ranges)) continue;
+          if (!los(world, u, o)) continue;
 
-      const obs = {
-        source: u.id, sourceFaction: team.faction,
-        target: o.id, targetType: o.get('unit')?.type || ot.role,
-        position: { x: otr.x, y: otr.y, z: otr.z },
-        yaw: otr.yaw, type: 'enemy', timestamp: world.time, confidence: 1
-      };
-      if (linked) world.addObservation(obs);
-      if (team.faction === 'player' && linked) {
-        const pk = world.playerKnowledge.get(o.id);
-        if (!pk || pk.time < world.time - 3) barkIf(world, u, 'contact', 14, { x: otr.x, z: otr.z, target: o.get('unit')?.def?.label });
-        world.playerKnowledge.set(o.id, {
-          time: world.time, x: otr.x, y: otr.y, z: otr.z,
-          type: o.get('unit')?.type || '?', confidence: 1
-        });
-      }
-      if (ai) {
-        ai.alert = Math.max(ai.alert, 1);
-        ai.suspectedPos = { x: otr.x, z: otr.z };
-        if (!ai.targetId || !world.get(ai.targetId)?.alive) {
-          ai.targetId = o.id;
-          ai.targetPos = { x: otr.x, z: otr.z };
-          ai.targetSeenAt = world.time;
-          ai.targetVisible = true;
+          const obs = {
+            source: u.id, sourceFaction: team.faction,
+            target: o.id, targetType: o.get('unit')?.type || ot.role,
+            position: { x: otr.x, y: otr.y, z: otr.z },
+            yaw: otr.yaw, type: 'enemy', timestamp: world.time, confidence: 1
+          };
+          if (linked) world.addObservation(obs);
+          if (team.faction === 'player' && linked) {
+            const pk = world.playerKnowledge.get(o.id);
+            if (!pk || pk.time < world.time - 3) barkIf(world, u, 'contact', 14, { x: otr.x, z: otr.z, target: o.get('unit')?.def?.label });
+            world.playerKnowledge.set(o.id, {
+              time: world.time, x: otr.x, y: otr.y, z: otr.z,
+              type: o.get('unit')?.type || '?', confidence: 1
+            });
+          }
+          if (ai) {
+            ai.alert = Math.max(ai.alert, 1);
+            ai.suspectedPos = { x: otr.x, z: otr.z };
+            if (!ai.targetId || !world.get(ai.targetId)?.alive) {
+              ai.targetId = o.id;
+              ai.targetPos = { x: otr.x, z: otr.z };
+              ai.targetSeenAt = world.time;
+              ai.targetVisible = true;
+            }
+          }
+          saw = true;
         }
       }
-      saw = true;
     }
     if (ai) {
       if (saw) ai.alert = 1;
@@ -147,6 +182,7 @@ export function emitGunshot(world, shooter, weaponDef) {
     if (!lt) continue;
     const d = dist2(st.x, st.z, lt.x, lt.z);
     if (d > radius) continue;
+    wakeEntity(world, listener, 12);
     const err = d * hearing.positionErrorRatio;
     const obs = {
       source: listener.id, sourceFaction: listener.get('team').faction,
@@ -183,6 +219,7 @@ export function emitExplosionObservation(world, x, y, z, ownerFaction) {
     if (!lt) continue;
     const d = dist2(x, z, lt.x, lt.z);
     if (d > hearing.explosionRadius) continue;
+    wakeEntity(world, listener, 10);
     const ai = listener.get('ai');
     if (ai) {
       ai.alert = 1;

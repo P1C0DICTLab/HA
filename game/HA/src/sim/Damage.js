@@ -1,5 +1,6 @@
 import { clamp, weightedPick } from '../core/math.js';
 import { barkIf } from './Bark.js';
+import { wakeEntity } from './systems/ActivationSystem.js';
 
 export const DAMAGE_TYPES = ['physical', 'burn', 'impact', 'emp'];
 export const PART_NAMES = {
@@ -80,6 +81,7 @@ export function addWound(world, entity, part, amount, type, opts = {}) {
 export function applySuppression(world, target, amount) {
   const ai = target.get('ai');
   if (!ai) return;
+  if (target.get('team')?.faction !== 'player') wakeEntity(world, target, 8);
   ai.suppression = clamp(ai.suppression + amount, 0, 100);
   if (ai.suppression >= world.config.ai.suppression.threshold) {
     ai.morale = clamp(ai.morale - amount * world.config.ai.suppression.moralePenalty, 0, 100);
@@ -89,6 +91,7 @@ export function applySuppression(world, target, amount) {
 export function applyDamage(world, target, amount, type = 'physical', source = null, opts = {}) {
   if (world.god && target?.isPlayer?.()) return { killed: false, damage: 0 };
   if (!target || !target.alive || !Number.isFinite(amount) || amount <= 0) return { killed: false, damage: 0 };
+  if (target.get('team')?.faction !== 'player') wakeEntity(world, target, 10);
   const health = target.get('health');
   const unit = target.get('unit');
   if (!health || !unit) return { killed: false, damage: 0 };

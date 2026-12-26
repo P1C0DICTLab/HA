@@ -1,5 +1,6 @@
 import { Simulation } from '../sim/Simulation.js';
 import { medicalUpdate } from '../sim/systems/MedicalSystem.js';
+import { activationUpdate } from '../sim/systems/ActivationSystem.js';
 import { perceptionUpdate } from '../sim/systems/PerceptionSystem.js';
 import { dataLineUpdate } from '../sim/systems/DataLineSystem.js';
 import { commandUpdate } from '../sim/systems/CommandSystem.js';
@@ -24,6 +25,7 @@ export class GameSession {
 
     this.sim = new Simulation(this.world);
     this.sim.addSystem(medicalUpdate);
+    this.sim.addSystem(activationUpdate);
     this.sim.addSystem(perceptionUpdate);
     this.sim.addSystem(dataLineUpdate);
     this.sim.addSystem(commandQueueUpdate);

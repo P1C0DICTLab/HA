@@ -5,11 +5,13 @@ import { targetCover } from './CoverSystem.js';
 import { emitGunshot, canSeeEntity } from './PerceptionSystem.js';
 import { barkIf } from '../Bark.js';
 import { spawnProjectile } from './ProjectileSystem.js';
+import { tierOf } from './ActivationSystem.js';
 
 export function combatUpdate(world, dt) {
   for (const entity of world.entities.values()) {
     if (!entity.alive) continue;
     if (!entity.get('weapon') || !entity.get('ai')) continue;
+    if (entity.get('team')?.faction !== 'player' && tierOf(entity) === 'cold') continue;
     updateCombat(world, entity, dt);
   }
 }
