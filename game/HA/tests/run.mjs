@@ -24,7 +24,7 @@ import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, ap
 import { iconFor } from '../src/ui/ItemIcons.js';
 import { UI } from '../src/ui/UI.js';
 import { BlockStore, STEP_HEIGHT, CROUCH_CLEARANCE, STAND_CLEARANCE } from '../src/map/BlockStore.js';
-import { confirmDrop, resolveDropPoint, dropImpactPersonDamage, DEFAULT_DROP } from '../src/sim/systems/DropSystem.js';
+import { confirmDrop, finishDrop, resolveDropPoint, dropImpactPersonDamage, DEFAULT_DROP } from '../src/sim/systems/DropSystem.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -1109,13 +1109,11 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(STAND_CLEARANCE, 1.8);
 }
 {
-  // 投放冲击伤害曲线：0–2.5m 300；2.5–6m 120→60；6–15m 60→0；>15m 0
-  assert.equal(dropImpactPersonDamage(0, DEFAULT_DROP), 300);
-  assert.equal(dropImpactPersonDamage(2.5, DEFAULT_DROP), 300);
-  assert.ok(Math.abs(dropImpactPersonDamage(4.25, DEFAULT_DROP) - 90) < 1e-6);
-  assert.ok(Math.abs(dropImpactPersonDamage(6, DEFAULT_DROP) - 60) < 1e-6);
-  assert.ok(Math.abs(dropImpactPersonDamage(10.5, DEFAULT_DROP) - 30) < 1e-6);
-  assert.equal(dropImpactPersonDamage(15, DEFAULT_DROP), 0);
+  // 投放冲击：默认整片必杀——落点 impactRadius(15m) 内任意距离直接致死，半径外 0
+  assert.equal(dropImpactPersonDamage(0, DEFAULT_DROP), 99999);
+  assert.equal(dropImpactPersonDamage(14.9, DEFAULT_DROP), 99999);
+  assert.equal(dropImpactPersonDamage(15, DEFAULT_DROP), 99999);
+  assert.equal(dropImpactPersonDamage(15.01, DEFAULT_DROP), 0);
   assert.equal(dropImpactPersonDamage(30, DEFAULT_DROP), 0);
   // 投放点合法化：越界夹回图内
   const fakeMap = { half: 100, size: 200, isDeepWater: () => false };
@@ -1147,12 +1145,17 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(res.ok, true);
   assert.equal(fakeWorld.session.drop.pending, false);
   assert.deepEqual(fakeWorld.session.drop.point, { x: 0, z: 0 });
-  assert.equal(mapSvc.blocks.hasColumn(0.25, 0.25), false, '落点正下方方块应被砸毁');
-  assert.equal(mapSvc.decor[0].alive, false, '15m 内树应被清除');
+  // 冲击结算延迟到投放舱触地（finishDrop）才执行：确认选点阶段不提前破坏
+  assert.equal(mapSvc.blocks.hasColumn(0.25, 0.25), true, '确认选点时不应提前砸毁方块');
+  assert.equal(mapSvc.decor[0].alive, true, '确认选点时不应提前清草树');
+  finishDrop(fakeWorld);
+  assert.equal(mapSvc.blocks.hasColumn(0.25, 0.25), false, '触地后落点正下方方块应被砸毁');
+  assert.equal(mapSvc.decor[0].alive, false, '触地后 15m 内树应被清除');
   assert.equal(mapSvc.decor[1].alive, true, '15m 外草不受影响');
   // data/drop.json 默认值与需求一致
   const dropData = read('drop.json');
   assert.equal(dropData.impactRadius, 15);
+  assert.equal(dropData.killAllInRadius, true);
   assert.equal(dropData.returnPodHp, 6000);
   assert.equal(dropData.returnPodAmount ?? 1, 1);
   // 所有正式任务撤离圈半径已加大（≥36m）
