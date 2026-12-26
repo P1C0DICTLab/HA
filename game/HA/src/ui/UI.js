@@ -180,7 +180,8 @@ export class UI {
 
 showTutorial() {
     const kb = keybindsFor(this.campaign.state.settings);
-    const st = this.tutorialState || (this.tutorialState = { cloneType: 'IRI-1', hp: 100, mood: 70, bark: '', barkCat: '', weapon: '', explosive: '' });
+    const st = this.tutorialState || (this.tutorialState = { cloneType: 'IRI-1', hp: 100, mood: 70, bark: '', barkCat: '', weapon: '', explosive: '', basicsIndex: 0 });
+    if (!Number.isInteger(st.basicsIndex) || st.basicsIndex < 0) st.basicsIndex = 0;
     const unitTypes = Object.keys(this.data.units || {}).filter(t => /^IRI-\d+$/.test(t) && t !== 'partBases' && t !== 'partNames');
     if (!unitTypes.includes(st.cloneType)) st.cloneType = unitTypes[0] || 'IRI-1';
     const weaponNames = Object.keys(this.data.weapons || {}).filter(n => n && !n.startsWith('_') && this.data.weapons[n] && typeof this.data.weapons[n] === 'object' && this.data.weapons[n].damage !== undefined);
@@ -197,33 +198,49 @@ showTutorial() {
     const tab = tabs.some(t => t[0] === this.tutorialTab) ? this.tutorialTab : 'basics';
     this.tutorialTab = tab;
 
-    const basicsSections = [
+const basicsSections = [
       {
-        title: '01 · 部署与套装',
+        title: '部署与套装',
+        desc: '选任务、编小队、核对库存',
         text: '在行动选择中打开部署界面。先选任务，再把克隆体编入小队。每名克隆体会按型号获得推荐套装；部署前系统会核对仓库库存，不足时询问是否购买。',
         img: 'data/images/tutorial-deploy.svg', alt: '部署与套装示意图'
       },
       {
-        title: '02 · 视野与接敌',
+        title: '视野与接敌',
+        desc: '视野距离、角度与墙后安全',
         text: '普通单位拥有近距离全向视野、140°中距视野和 60°远距视野。携带射程 300 米以上远程武器的单位还会获得 20°超远视野。敌人必须真正看见你才会锁定；墙后和视野外是安全的。',
         img: 'data/images/tutorial-vision.svg', alt: '调试模式（视野与寻路路线）示意图'
       },
       {
-        title: '03 · 指挥与接管',
-        text: `左键永久用于点选/框选，右键按当前指令行动。${keyLabel(kb.modeMove)} 移动、${keyLabel(kb.modeMarch)} 急行军、${keyLabel(kb.modeForce)} 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。${keyLabel(kb.selectAll)} 全选，${keyLabel(kb.direct)} 接管单个单位，${keyLabel(kb.split)}/${keyLabel(kb.merge)} 拆分或合并小队。全部按键都可以在「设置 → 按键绑定」中查看和修改。`,
-        img: null, alt: '指挥与接管示意图',
+        title: '指挥与指令',
+        desc: '点选、框选、移动/急行军/强制令',
+        text: `左键永久用于点选/框选，右键按当前指令行动。${keyLabel(kb.modeMove)} 移动、${keyLabel(kb.modeMarch)} 急行军、${keyLabel(kb.modeForce)} 强制令只切换右键指令类型；底部会显示当前选中的是哪一个。${keyLabel(kb.selectAll)} 全选，${keyLabel(kb.split)}/${keyLabel(kb.merge)} 拆分或合并小队。全部按键都可以在「设置 → 按键绑定」中查看和修改。`,
+        img: null, alt: '指挥与指令示意图',
         html: `<div class="tutorial-diagram">
           <div class="td-box"><div class="td-title">RTS 指挥</div>
             <div class="td-row"><b>左键</b> 点选 / 框选</div>
+            <div class="td-row"><b>右键</b> 执行当前指令 / 攻击</div>
             <div class="td-row"><b>${keyLabel(kb.modeMove)}</b> 移动 · 低成本路线</div>
             <div class="td-row"><b>${keyLabel(kb.modeMarch)}</b> 急行军 · 最短路线</div>
             <div class="td-row"><b>${keyLabel(kb.modeForce)}</b> 强制令 · 不计代价</div>
-            <div class="td-row"><b>右键</b> 执行当前指令 / 攻击</div>
-            <div class="td-row"><b>${keyLabel(kb.selectAll)}</b> 全选 · <b>${keyLabel(kb.direct)}</b> 接管</div>
+            <div class="td-row"><b>${keyLabel(kb.selectAll)}</b> 全选</div>
             <div class="td-row"><b>${keyLabel(kb.split)}/${keyLabel(kb.merge)}</b> 拆分 / 合并小队</div>
             <div class="td-row"><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 减速 / 加速 / 复位</div>
-            <div class="td-row"><b>${keyLabel(kb.vision)}</b> 调试模式（视野+寻路+预规划路线） · <b>${keyLabel(kb.view)}</b> 视角</div>
           </div>
+          <div class="td-box"><div class="td-title">指令优先级</div>
+            <div class="td-row">玩家明确命令优先于士气/压制/医疗</div>
+            <div class="td-row">强制令无视风险与路线代价</div>
+            <div class="td-row">遇敌时自动寻找掩体并边打边走</div>
+            <div class="td-row muted">底部状态栏显示当前右键指令类型</div>
+          </div>
+        </div>`
+      },
+      {
+        title: '直接接管',
+        desc: 'WASD 移动、鼠标瞄准射击、退出',
+        text: `选中单个克隆体后按 ${keyLabel(kb.direct)} 进入直接接管。接管中鼠标控制观察/瞄准，左键射击、右键瞄准，${keyLabel(kb.stance)} 切换姿态，${keyLabel(kb.reload)} 装填，${keyLabel(kb.grenade)} 投掷手榴弹；${keyLabel(kb.direct)} 或 ${keyLabel(kb.cancel)} 退出接管。接管单位仍受通讯链路限制。`,
+        img: null, alt: '直接接管示意图',
+        html: `<div class="tutorial-diagram">
           <div class="td-box"><div class="td-title">直接接管</div>
             <div class="td-row"><b>${keyLabel(kb.directForward)}${keyLabel(kb.directLeft)}${keyLabel(kb.directBack)}${keyLabel(kb.directRight)}</b> 移动</div>
             <div class="td-row"><b>鼠标</b> 观察 / 左键射击</div>
@@ -233,15 +250,23 @@ showTutorial() {
             <div class="td-row"><b>${keyLabel(kb.direct)} / ${keyLabel(kb.cancel)}</b> 退出接管</div>
             <div class="td-row muted">接管单位仍受通讯链路限制</div>
           </div>
+          <div class="td-box"><div class="td-title">相机与特殊动作</div>
+            <div class="td-row">第三人称越肩视角，鼠标控制朝向</div>
+            <div class="td-row">移动/跳跃与普通单位使用同一套碰撞</div>
+            <div class="td-row">水浅时步行减速，水深超过身高时游泳</div>
+            <div class="td-row muted">退出接管后 AI 恢复自主行动</div>
+          </div>
         </div>`
       },
       {
-        title: '04 · 医疗与撤离',
+        title: '医疗与撤离',
+        desc: '失血、急救、倒地与撤离点',
         text: '伤员会失血、疼痛并可能倒地。医疗兵会优先使用绷带、血浆和缝合线；倒地单位需要被拖回或现场急救。完成目标后前往绿色撤离点，坚持到倒计时结束。',
         img: 'data/images/tutorial-medical.svg', alt: '医疗与撤离示意图'
       },
       {
-        title: '05 · 自主战术',
+        title: '自主战术',
+        desc: '玩家决定路线，AI 处理细节',
         text: '你只负责决定路线与目标，细节交给克隆体。它们会自主选择掩体、分配火力、换武器、装填、投掷手雷、躲避炮火、救治伤员、回收附近补给，并在失联时向队长靠拢。',
         img: null, alt: '自主战术示意图',
         html: `<div class="tutorial-diagram">
@@ -254,21 +279,56 @@ showTutorial() {
             <div class="td-row">医疗、救援、回收补给</div><div class="td-row muted">失联时自动向队长靠拢</div>
           </div>
         </div>`
+      },
+      {
+        title: '视角与调试',
+        desc: 'F1 调试视野/预规划路线、镜头、调速',
+        text: `按 ${keyLabel(kb.view)} 切换战术俯视 / 第三人称 / 自由观察视角；按 ${keyLabel(kb.vision)} 打开调试模式：除视野锥外，还会显示每个角色实时巡路与预定路线、胶囊圆环等辅助信息，用于排查寻路和站位问题。${keyLabel(kb.pause)} 暂停，${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)} 调整时间倍速。`,
+        img: null, alt: '调试模式示意图',
+        html: `<div class="tutorial-diagram">
+          <div class="td-box"><div class="td-title">调试与视角</div>
+            <div class="td-row"><b>${keyLabel(kb.view)}</b> 切换视角（俯视 / 第三人称 / 观察）</div>
+            <div class="td-row"><b>${keyLabel(kb.vision)}</b> 调试模式：视野锥 + 巡路/预定路线 + 胶囊圆环</div>
+            <div class="td-row"><b>${keyLabel(kb.pause)}</b> 暂停 / 继续</div>
+            <div class="td-row"><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 减速 / 加速 / 恢复 1×</div>
+          </div>
+          <div class="td-box"><div class="td-title">镜头与地图</div>
+            <div class="td-row">俯视：${keyLabel(kb.zoomOut)} 缩小 / ${keyLabel(kb.zoomIn)} 放大</div>
+            <div class="td-row">F1 辅助信息仅用于调试，不影响正常战斗规则</div>
+            <div class="td-row">沙盒模式可快速验证地图、AI 与武器手感</div>
+            <div class="td-row muted">所有按键可在「设置 → 按键绑定」修改</div>
+          </div>
+        </div>`
       }
     ];
 
     let tabHtml = '';
     if (tab === 'basics') {
+      const bIdx = Math.min(Math.max(0, Number(st.basicsIndex) || 0), basicsSections.length - 1);
+      st.basicsIndex = bIdx;
       tabHtml = `
         <div class="tutorial-quick" style="margin-bottom:14px">
           <span><b>左键</b> 框选</span><span><b>右键</b> 指令</span><span><b>${keyLabel(kb.modeMove)}/${keyLabel(kb.modeMarch)}/${keyLabel(kb.modeForce)}</b> 指令类型</span><span><b>${keyLabel(kb.selectAll)}</b> 全选</span><span><b>${keyLabel(kb.vision)}</b> 调试模式</span><span><b>${keyLabel(kb.direct)}</b> 接管</span><span><b>${keyLabel(kb.view)}</b> 视角</span><span><b>${keyLabel(kb.pause)}</b> 暂停</span><span><b>${keyLabel(kb.speedDown)} ${keyLabel(kb.speedUp)} ${keyLabel(kb.speedReset)}</b> 调速</span>
         </div>
-        <div class="tutorial-grid">
-          ${basicsSections.map((sec, i) => `<div class="panel tutorial-card" data-sec="${i}">
-            ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy">` : sec.html}
-            <h3>${esc(sec.title)}</h3>
-            <p>${esc(sec.text)}</p>
-          </div>`).join('')}
+        <div class="tutorial-basics-layout">
+          <div class="panel tutorial-menu">
+            <div class="panel-title">具体操作</div>
+            <div class="tut-menu-list">
+              ${basicsSections.map((sec, i) => `<button class="tut-menu-item${i === bIdx ? ' active' : ''}" data-basics="${i}">
+                <span class="tut-menu-num">${String(i + 1).padStart(2, '0')}</span>
+                <span class="tut-menu-text"><b>${esc(sec.title)}</b><small>${esc(sec.desc || '')}</small></span>
+                <span class="tut-menu-arrow">›</span>
+              </button>`).join('')}
+            </div>
+          </div>
+          <div class="panel tutorial-detail">
+            ${basicsSections.map((sec, i) => `<div class="tut-detail-pane${i === bIdx ? ' active' : ''}" data-pane="${i}">
+              <div class="tut-detail-head"><h2>${esc(sec.title)}</h2><span class="tiny muted">${i + 1} / ${basicsSections.length}</span></div>
+              ${sec.img ? `<img class="tut-detail-img" src="${sec.img}" alt="${esc(sec.alt)}" loading="lazy" data-pane-img="${i}">` : sec.html}
+              <p class="tut-detail-text">${esc(sec.text)}</p>
+              ${sec.img ? '<div class="tiny muted">点击图片可放大查看</div>' : ''}
+            </div>`).join('')}
+          </div>
         </div>`;
     } else if (tab === 'roles') {
       const type = st.cloneType;
@@ -473,16 +533,32 @@ showTutorial() {
         this.showTutorial();
       });
       if (tab === 'basics') {
-        root.querySelectorAll('.tutorial-card').forEach(card => {
-          const sec = basicsSections[Number(card.dataset.sec)];
-          if (!sec) return;
-          card.onclick = () => this.modal(`
-            <div class="modal panel tutorial-lightbox">
-              <h2>${esc(sec.title)}</h2>
-              ${sec.img ? `<img src="${sec.img}" alt="${esc(sec.alt)}">` : sec.html}
-              <p class="muted small" style="line-height:1.9">${esc(sec.text)}</p>
-              <div class="row" style="justify-content:flex-end"><button data-x="close">关闭</button></div>
-            </div>`, (m) => { m.querySelector('[data-x="close"]').onclick = () => this.closeModal(); });
+        const selectBasics = (idx) => {
+          const next = Math.min(Math.max(0, Number(idx) || 0), basicsSections.length - 1);
+          st.basicsIndex = next;
+          root.querySelectorAll('.tut-menu-item').forEach(el => el.classList.toggle('active', Number(el.dataset.basics) === next));
+          root.querySelectorAll('.tut-detail-pane').forEach(el => el.classList.toggle('active', Number(el.dataset.pane) === next));
+          const detail = root.querySelector('.tutorial-detail');
+          if (detail) detail.scrollTop = 0;
+        };
+        root.querySelectorAll('.tut-menu-item').forEach(btn => {
+          btn.onclick = () => {
+            selectBasics(btn.dataset.basics);
+            this.app.audio?.playSfx('ui-click');
+          };
+        });
+        root.querySelectorAll('[data-pane-img]').forEach(img => {
+          img.onclick = () => {
+            const sec = basicsSections[Number(img.dataset.paneImg)];
+            if (!sec || !sec.img) return;
+            this.modal(`
+              <div class="modal panel tutorial-lightbox">
+                <h2>${esc(sec.title)}</h2>
+                <img src="${sec.img}" alt="${esc(sec.alt)}">
+                <p class="muted small" style="line-height:1.9">${esc(sec.text)}</p>
+                <div class="row" style="justify-content:flex-end"><button data-x="close">关闭</button></div>
+              </div>`, (m) => { m.querySelector('[data-x="close"]').onclick = () => this.closeModal(); });
+          };
         });
       } else if (tab === 'roles') {
         const preview = root.querySelector('#tut-role-preview');
