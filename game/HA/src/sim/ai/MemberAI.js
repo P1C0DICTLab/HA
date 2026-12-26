@@ -41,12 +41,7 @@ export function memberAI(world, entity, dt) {
     ai.trigger = false;
     ai.sprint = true;
     ai.stance = 'run';
-    ensureMove(world, entity, ai.moveTarget.x, ai.moveTarget.z);
-    return;
-  }
-
-  if (def.role === 'medic' && isPlayer && tryMedic(world, entity, dt)) {
-    ai.trigger = false;
+    ensureMove(world, entity, ai.moveTarget.x, ai.moveTarget.z, { urgent: true });
     return;
   }
 
@@ -84,12 +79,18 @@ export function memberAI(world, entity, dt) {
 
   const ammo = ammoState(entity);
   ai.noAmmo = !ammo.any;
-  // 强制令/撤退优先于弹药与士气；打光弹药时普通移动命令也必须继续执行。
+  // 玩家显式移动命令（强制/后撤/撤离 或 无弹药时的移动/急行军/攻击移动）优先级最高：
+  // 先于医疗、士气、被压制状态处理，保证打光弹药或被打压时仍按要求移动。
   const moveOrder = order && ['move', 'march', 'force', 'attackMove', 'retreat', 'extract'].includes(order.type);
   const priorityMove = moveOrder && (!ammo.any || ['force', 'retreat', 'extract'].includes(order.type));
+  const explicitMoveOrder = isPlayer && radioOK && !!moveOrder;
   if (isPlayer && radioOK && priorityMove) {
     const handled = handleOrder(world, entity, order, target, tt, dist, los, dt);
     if (handled) return;
+  }
+  if (def.role === 'medic' && isPlayer && tryMedic(world, entity, dt)) {
+    ai.trigger = false;
+    return;
   }
   if (!ammo.any) {
     ai.noAmmo = true;
@@ -108,22 +109,25 @@ export function memberAI(world, entity, dt) {
   }
 
   const moraleCfg = world.config.ai.morale;
-  if (ai.morale < moraleCfg.breakThreshold || ai.suppression > world.config.ai.suppression.panicThreshold) {
-    ai.moraleState = 'panic';
-    ai.trigger = false;
-    barkIf(world, entity, 'moraleLow', 20);
-    retreatFromCombat(world, entity, order, 45);
-    return;
-  }
-  if (ai.suppression > world.config.ai.suppression.threshold) {
-    ai.moraleState = 'shaken';
-    barkIf(world, entity, 'suppressed', 8);
-    if (target) {
-      seekCover(world, entity, [target]);
-      if (ai.coverQuality > 0.25) ai.trigger = los;
+  // 玩家明确下达的移动类命令不被士气崩溃/压制反射覆盖（仍会边打边走/找掩体，但不会原地蹲死或擅自逃跑）。
+  if (!explicitMoveOrder) {
+    if (ai.morale < moraleCfg.breakThreshold || ai.suppression > world.config.ai.suppression.panicThreshold) {
+      ai.moraleState = 'panic';
+      ai.trigger = false;
+      barkIf(world, entity, 'moraleLow', 20);
+      retreatFromCombat(world, entity, order, 45);
+      return;
     }
-    ai.stance = 'crouch';
-    if (ai.coverQuality > 0.3) return;
+    if (ai.suppression > world.config.ai.suppression.threshold) {
+      ai.moraleState = 'shaken';
+      barkIf(world, entity, 'suppressed', 8);
+      if (target) {
+        seekCover(world, entity, [target]);
+        if (ai.coverQuality > 0.25) ai.trigger = los;
+      }
+      ai.stance = 'crouch';
+      if (ai.coverQuality > 0.3) return;
+    }
   }
 
   if (isPlayer && radioOK && order) {
@@ -148,14 +152,15 @@ export function memberAI(world, entity, dt) {
 function handleOrder(world, entity, order, target, tt, dist, los, dt) {
   const ai = entity.get('ai');
   const tr = entity.get('transform');
+  const dest = ai.orderPos || order;
   switch (order.type) {
     case 'retreat':
     case 'extract': {
       ai.trigger = false;
       ai.sprint = true;
       ai.stance = 'run';
-      ensureMove(world, entity, order.x, order.z);
-      if (dist2(tr.x, tr.z, order.x, order.z) < 3) {
+      ensureMove(world, entity, dest.x, dest.z, { urgent: true });
+      if (dist2(tr.x, tr.z, dest.x, dest.z) < 3) {
         ai.sprint = false;
         ai.stance = 'crouch';
       }
@@ -203,7 +208,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
     case 'move':
     case 'march':
     case 'force': {
-      const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
+      const near = dist2(tr.x, tr.z, dest.x, dest.z) < 8;
       const range = activeWeapon(entity)?.def.range || 300;
       const sprint = order.type !== 'move';
       if (near) {
@@ -218,7 +223,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
       if (order.type === 'force') {
         ai.stance = 'run';
         ai.sprint = true;
-        ensureMove(world, entity, order.x, order.z, { costMode: 'shortest' });
+        ensureMove(world, entity, dest.x, dest.z, { costMode: 'shortest', urgent: true });
         if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
         else ai.trigger = false;
         return true;
@@ -236,11 +241,11 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
       ai.stance = sprint ? 'run' : 'stand';
       ai.sprint = sprint;
       ai.trigger = false;
-      ensureMove(world, entity, order.x, order.z, { costMode: ai.travelCost || (sprint ? 'shortest' : 'safe') });
+      ensureMove(world, entity, dest.x, dest.z, { costMode: ai.travelCost || (sprint ? 'shortest' : 'safe'), urgent: true });
       return true;
     }
     case 'attackMove': {
-      const near = dist2(tr.x, tr.z, order.x, order.z) < 8;
+      const near = dist2(tr.x, tr.z, dest.x, dest.z) < 8;
       if (!ai.noAmmo && target && los && dist <= (activeWeapon(entity)?.def.range || 300)) {
         ai.trigger = true;
         ai.fireMode = fireModeFor(entity, dist);
@@ -250,7 +255,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
       if (!near) {
         ai.stance = 'run';
         ai.sprint = true;
-        ensureMove(world, entity, order.x, order.z);
+        ensureMove(world, entity, dest.x, dest.z, { urgent: true });
         ai.trigger = false;
         return true;
       }
@@ -665,11 +670,12 @@ function ensureMove(world, entity, x, z, opts = {}) {
   const cur = ai.moveTarget;
   const changed = !cur || dist2(cur.x, cur.z, x, z) > 4 || (!ai.path && !ai.pathGoal);
   if (!changed) return;
-  // 追击/侧翼点每帧都会微动；限制重新寻路频率，避免整队同时跑 A*。
-  if (world.time < (ai.nextRepathAt || 0)) return;
+  // 追击/侧翼点每帧都会微动；限制重新寻路频率，避免整队同时跑 A*。玩家显式命令 urgent:true 直接放行。
+  if (!opts.urgent && world.time < (ai.nextRepathAt || 0)) return;
   let ok = setMoveTarget(world, entity, x, z, opts);
   // A* 在极窄地形可能失败；退化为直接目标，至少不要让单位停在原地。
   if (!ok) ok = setMoveTarget(world, entity, x, z, { ...opts, maxNodes: 20000 });
+  if (!ok) ok = setMoveTarget(world, entity, x, z, { direct: true });
   ai.nextRepathAt = world.time + (ok ? 0.9 : 1.8);
 }
 

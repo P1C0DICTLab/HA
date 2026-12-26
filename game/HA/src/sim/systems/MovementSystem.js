@@ -152,7 +152,7 @@ function updateUnitMovement(world, e, dt, sim, map) {
         // 窗口寻路的路径终点只是窗口边缘（partial）：继续朝原目标重规划下一段。
         if (ai.pathPartial && ai.pathGoal && Math.hypot(ai.pathGoal.x - tr.x, ai.pathGoal.z - tr.z) > sim.arriveDistance + 1) {
           const goal = ai.pathGoal;
-          setMoveTarget(world, e, goal.x, goal.z, { costMode: 'safe', knowledgeKey: ai.knowledgeKey });
+          setMoveTarget(world, e, goal.x, goal.z, { costMode: ai.travelCost || 'safe', knowledgeKey: ai.knowledgeKey });
           return;
         }
         ai.path = null;

@@ -83,18 +83,27 @@ export function issueMove(world, entities, x, z, type = 'move') {
         const ai = p.unit.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = type; ai.lastOrderAt = world.time;
+        ai.orderPos = { x: p.x, z: p.z };
+        ai.nextRepathAt = 0;
         ai.autonomous = true;
         ai.targetId = type === 'attackMove' ? ai.targetId : null;
         ai.targetVisible = false;
         ai.stance = type === 'move' || type === 'attackMove' ? 'stand' : 'run';
         ai.sprint = type === 'march' || type === 'force' || type === 'retreat';
         ai.travelCost = type === 'move' || type === 'attackMove' ? 'safe' : 'shortest';
-        if (setMoveTarget(world, p.unit, p.x, p.z, { costMode: ai.travelCost })) moving++;
+        // 路径失败时逐级兜底（放宽节点/就近落点/直线），避免个别成员因寻路失败原地不动。
+        let ok = setMoveTarget(world, p.unit, p.x, p.z, { costMode: ai.travelCost });
+        if (!ok) ok = setMoveTarget(world, p.unit, p.x, p.z, { costMode: 'shortest', maxNodes: 20000 });
+        if (!ok) {
+          const open = world.pathService.findNearbyOpen(p.x, p.z, 14);
+          ok = setMoveTarget(world, p.unit, open.x, open.z, { costMode: 'shortest', maxNodes: 20000 });
+        }
+        if (!ok) ok = setMoveTarget(world, p.unit, p.x, p.z, { direct: true });
+        if (ok) moving++;
         if (type === 'retreat') ai.trigger = false;
       }
       if (moving === 0) {
-        world.squadOrders.delete(sid);
-        world.notify(`小队 ${sid} 的目标不可达`, 'warn');
+        world.notify(`小队 ${sid} 的目标不可达，仍在尝试靠近`, 'warn');
       } else {
         const lead = units.find(u => u.get('unit')?.def?.comms?.receiver) || units[0];
         bark(world, lead, type === 'retreat' ? 'retreat' : 'advance', { x, z });
@@ -118,6 +127,8 @@ export function issueAttack(world, entities, targetId, focus = false) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = order.type; ai.lastOrderAt = world.time;
+        ai.orderPos = { x: order.x, z: order.z };
+        ai.nextRepathAt = 0;
         ai.targetId = targetId; ai.targetPos = { x: order.x, z: order.z };
         ai.targetVisible = false;
         ai.autonomous = false;
@@ -143,6 +154,8 @@ export function issueHold(world, entities, x = null, z = null) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = 'hold'; ai.lastOrderAt = world.time;
+        ai.orderPos = { x: cx, z: cz };
+        ai.nextRepathAt = 0;
         ai.autonomous = false;
         stopMovement(u);
         ai.stance = 'crouch';
@@ -168,6 +181,8 @@ export function issueCover(world, entities, x = null, z = null) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = 'cover'; ai.lastOrderAt = world.time;
+        ai.orderPos = { x: cx, z: cz };
+        ai.nextRepathAt = 0;
         ai.autonomous = false;
         ai.stance = 'crouch';
       }
@@ -189,6 +204,7 @@ export function issueSuppress(world, entities, targetId = null) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = 'suppress'; ai.lastOrderAt = world.time;
+        ai.nextRepathAt = 0;
         ai.fireMode = 'auto';
         ai.suppressUntil = world.time + 12;
         if (targetId) { ai.targetId = targetId; ai.targetVisible = false; }
@@ -214,9 +230,13 @@ export function issueRetreat(world, entities, x = null, z = null) {
         const ai = u.get('ai');
         if (!ai) continue;
         ai.order = order; ai.orderType = 'retreat'; ai.lastOrderAt = world.time;
+        ai.orderPos = { x: ex, z: ez };
+        ai.nextRepathAt = 0;
         ai.sprint = true; ai.stance = 'run'; ai.trigger = false;
         ai.autonomous = false;
-        setMoveTarget(world, u, ex, ez);
+        let ok = setMoveTarget(world, u, ex, ez);
+        if (!ok) ok = setMoveTarget(world, u, ex, ez, { costMode: 'shortest', maxNodes: 20000 });
+        if (!ok) ok = setMoveTarget(world, u, ex, ez, { direct: true });
       }
       bark(world, units[0], 'retreat', { x: ex, z: ez });
     });
