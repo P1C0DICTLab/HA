@@ -566,7 +566,8 @@ showTutorial() {
     const proc = this.data.missions.procedural;
     const biomes = Object.entries(this.data.mapgen.biomes).map(([k, v]) => `<option value="${k}">${esc(v.name || k)}</option>`).join('');
     const ready = this.campaign.readyRoster();
-    const playerOpts = Array.from({ length: Math.max(1, Math.min(ready.length, 12)) }, (_, i) => `<option value="${i + 1}" ${i + 1 === Math.min(ready.length, 6) ? 'selected' : ''}>${i + 1} 人</option>`).join('');
+    const maxPlayers = Math.max(8, Math.min(12, ready.length));
+    const playerOpts = Array.from({ length: maxPlayers }, (_, i) => `<option value="${i + 1}" ${i + 1 === Math.min(maxPlayers, 6) ? 'selected' : ''}>${i + 1} 人</option>`).join('');
     const html = `
       <div class="screen"><div class="screen-inner">
         <div class="screen-head"><h1>沙盒模式<small>SANDBOX / TEST RANGE</small></h1><div class="head-actions">${this.money()}${this.backButton()}</div></div>
