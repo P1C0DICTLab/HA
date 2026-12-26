@@ -86,3 +86,8 @@
 - 激活补充：wakeEntity 支持 warm 分级，枪声/爆炸只唤醒 warm（受击/伤害仍 active）；SquadAI 敌方溃退跳过 cold；F1 调试中休眠敌人路径线与胶囊圆环灰显。
 - 性能：World 每 tick 查询缓存（queryTeam/querySquad/squadMembers/squadCaptain/squadReceiver/squadCommander），tick 开始与 spawn/remove 时清空；emitGunshot 每监听者 0.3s 节流；沙尘粒子改整体平移回绕不再逐点改顶点；BlockStore 单列列快路径。
 - index.html 资源版本 ?v=59。
+## v60 更新（本轮续航微优化）
+- World 同 tick 查询缓存 + 数据链增量知识游标（updateKnowledge 只处理新追加观察）与阵营-目标目击索引（recentTargets / recentTargetObservation O(1)），避免每 tick 扫描数千条 dataLine。
+- 枪声观察每监听者 0.3s 节流；小队威胁评估只在目标分配(1Hz)或炮火评估(4Hz)时计算。
+- 沙尘粒子整体平移回绕；F1 调试视图（视野锥/路径线/胶囊环）限频 10Hz 重建，降低 GC 抖动。
+- index.html 资源版本 ?v=60。
