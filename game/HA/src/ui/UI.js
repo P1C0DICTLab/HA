@@ -168,12 +168,12 @@ export class UI {
           </div>
           <div class="main-actions">
             <div class="main-actions-head"><span>作战终端</span><small><i class="mm-dot"></i>OPERATIONS</small></div>
-            ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span><small>返回行动选择 · 兵营 / 装备商店</small></button>' : ''}
-            <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span><small>${hasProgress ? '清除当前进度并重新开始' : '建立新的兵营与仓库'}</small></button>
-            <button class="main-action" data-a="tutorial"><span>教程</span><small>基础操作、视野与撤离流程</small></button>
-            <button class="main-action" data-a="sandbox"><span>沙盒模式</span><small>自定义地图、敌军与目标进行测试</small></button>
-            <button class="main-action" data-a="settings"><span>设置</span><small>按键、显示与音频</small></button>
-            <button class="main-action" data-a="about"><span>关于</span><small>设计文档与版本信息</small></button>
+            ${hasProgress ? '<button class="main-action primary" data-a="continue"><span>继续战役</span></button>' : ''}
+            <button class="main-action ${hasProgress ? '' : 'primary'}" data-a="new"><span>新战役</span></button>
+            <button class="main-action" data-a="tutorial"><span>教程</span></button>
+            <button class="main-action" data-a="sandbox"><span>沙盒模式</span></button>
+            <button class="main-action" data-a="settings"><span>设置</span></button>
+            <button class="main-action" data-a="about"><span>关于</span></button>
             <div class="main-actions-foot"><span>F3 查看性能</span><span>本地存档</span></div>
           </div>
         </div>
@@ -703,7 +703,6 @@ const basicsSections = [
                   <option value="survive">坚守阵地</option>
                 </select>
               </label>
-              <div class="tiny muted" style="line-height:1.8;margin-top:8px">地图尺寸 600–4000 m，按 200 m 精细度调整；超大地图会自动使用更粗的寻路网格。<br>沙盒使用独立的 8 型号就绪克隆体，不消耗正式存档资源；可在配装界面用 ∞ 仓库测试任意装备。</div>
             </div>
           </div>
         </div>
@@ -903,8 +902,7 @@ const basicsSections = [
         ${contracts.length ? `<div class="panel-title" style="margin:26px 0 12px">可接合同</div><div class="grid cols-3">${contracts.map(card).join('')}</div>` : ''}
         <div class="panel-title" style="margin:26px 0 12px">行动记录</div>
         <div class="panel small muted" style="line-height:1.9">
-          已完成行动 ${this.campaign.state.missionsDone} 次 · 累计击杀 ${this.campaign.state.totalKills} · 累计撤离 ${this.campaign.state.totalExtracted} 人次<br>
-          提示：任何克隆人都可任队长并携带通讯设备；幻星（IRI-7）只能经腐化（IRI-4）接令。失去精英后小队不再进行目标分配。任务完成后前往撤离点带走战利品。
+          已完成行动 ${this.campaign.state.missionsDone} 次 · 累计击杀 ${this.campaign.state.totalKills} · 累计撤离 ${this.campaign.state.totalExtracted} 人次
         </div>
       </div></div>`;
     this.show(html, (root) => {
@@ -1115,7 +1113,6 @@ const basicsSections = [
             <div class="panel">
               <div class="panel-title">地图预览</div>
               <canvas class="preview-canvas" id="deploy-preview"></canvas>
-              <div class="tiny muted" style="margin-top:6px">绿色=撤离站点 · 橙色=据点 · 投放点进入任务后自行选择</div>
             </div>
           </div>
 
@@ -1712,14 +1709,6 @@ showDropSelect(map, onConfirm, onPick) {
           <div class="roster-row head"><span>代号</span><span>型号</span><span>经验</span><span>装备</span><span>状态</span></div>
           ${rows}
         </div>
-        <div class="panel" style="margin-top:14px">
-          <div class="panel-title">编制说明</div>
-          <div class="small muted" style="line-height:1.8">
-            每支小队建议包含 1 名精英（IRI-3）或腐化（IRI-4）作为接收者。接收者阵亡后，小队只能依靠附近友军中继；无中继则失联。<br>
-            克隆体阵亡后会保留在兵营中；可在<b>克隆机</b>逐一手动复原，复原只保留 ${Math.round((this.data.economy?.cloneVat?.xpKeep ?? 0.5) * 100)}% 经验并消耗资源。撤离时生命值低于 75% 的克隆体需要休整 1–2 次任务。<br>
-            每名克隆体独立累积经验；普通等级提升感知与射击精准，升级<b>训练场</b>后达到经验门槛可解锁「废料复装」等经验被动。
-          </div>
-        </div>
       </div></div>`;
     this.show(html, (root) => {
       this.bindBack(returnTo);
@@ -1988,19 +1977,15 @@ showDropSelect(map, onConfirm, onPick) {
                 <option value="720p" ${s.renderResolution === '720p' ? 'selected' : ''}>720p</option>
               </select>
             </label>
-            <div class="sep"></div>
-            <div class="small muted" style="line-height:1.8">画面使用离屏固定分辨率渲染，再按窗口等比缩放；不同屏幕尺寸下可视范围与构图一致。<br>视野：360°/5m · 140°/150m · 60°/400m · 20°/1300m（仅狙击武器）<br>沙暴会降低能见度与命中率。</div>
           </div>
           <div class="panel">
             <div class="panel-title">音频</div>
             <label class="row between" style="padding:6px 0"><span>主音量</span><input type="range" min="0" max="1" step="0.05" id="set-vol-master" value="${s.audio?.master ?? 0.7}"></label>
             <label class="row between" style="padding:6px 0"><span>音效</span><input type="range" min="0" max="1" step="0.05" id="set-vol-sfx" value="${s.audio?.sfx ?? 0.8}"></label>
             <label class="row between" style="padding:6px 0"><span>音乐</span><input type="range" min="0" max="1" step="0.05" id="set-vol-music" value="${s.audio?.music ?? 0.5}"></label>
-            <div class="tiny muted" style="margin-top:4px">缺失音频会自动使用程序化音效与序列；替换 data/audio/ 下的空文件后优先播放真实音频。</div>
           </div>
           <div class="panel">
             <div class="panel-title">存档</div>
-            <div class="small muted" style="line-height:1.8">导出包含战役进度、兵营、装备与按键设置的 ZIP。导入会覆盖当前战役。</div>
             <div class="row wrap" style="margin-top:10px">
               <button class="primary" id="export-save">导出 ZIP 存档</button>
               <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">导入 ZIP<input type="file" id="import-save" accept=".zip,application/zip,application/json" style="display:none"></label>
@@ -2012,7 +1997,6 @@ showDropSelect(map, onConfirm, onPick) {
           <div class="keybind-head">
             <div class="keybind-head-title">
               <div class="panel-title">按键绑定</div>
-              <div class="tiny muted">${kbCount} 个键盘动作 + ${mouseCount} 个鼠标操作 · 点击按键后按下新键，Esc 取消 · 修改后立即生效</div>
             </div>
             <div class="keybind-tools">
               <input id="kb-search" class="kb-search" type="search" placeholder="搜索功能或按键" autocomplete="off" spellcheck="false">
@@ -2020,21 +2004,8 @@ showDropSelect(map, onConfirm, onPick) {
             </div>
           </div>
           <div class="keybind-groups" id="keybind-groups"></div>
-          <div class="sep"></div>
-          <div class="tiny muted">镜头键与接管键可共用 ${keyLabel(DEFAULT_KEYBINDS.panForward)}/${keyLabel(DEFAULT_KEYBINDS.panLeft)}/${keyLabel(DEFAULT_KEYBINDS.panBack)}/${keyLabel(DEFAULT_KEYBINDS.panRight)}/${keyLabel(DEFAULT_KEYBINDS.zoomOut)}/${keyLabel(DEFAULT_KEYBINDS.zoomIn)}；同一作用域或会同时生效的动作（含接管/战术/支援）不能共用按键，恢复默认若冲突会被拒绝。开发者 / 系统键为固定键，不可修改。</div>
         </div>
         <div class="panel settings-help-panel">
-          <div class="panel-title">操作提示</div>
-          <div class="small muted" style="line-height:1.9">
-            左键永久点选 / 框选 · Shift 追加 · 右键执行当前指令或攻击<br>
-            ${keyLabel(b.modeMove)} 移动 · ${keyLabel(b.modeMarch)} 急行军 · ${keyLabel(b.modeForce)} 强制令 · ${keyLabel(b.selectAll)} 全选 · ${keyLabel(b.cycle)} 循环选择<br>
-            镜头 ${keyLabel(b.panForward)}${keyLabel(b.panLeft)}${keyLabel(b.panBack)}${keyLabel(b.panRight)} 平移 · ${keyLabel(b.rotateLeft)} ${keyLabel(b.rotateRight)} 旋转 · ${keyLabel(b.zoomIn)} / ${keyLabel(b.zoomOut)} 拉近 / 拉远 · 滚轮缩放 · 中键拖拽平移<br>
-            ${keyLabel(b.split)} 拆分 · ${keyLabel(b.merge)} 合并 · ${keyLabel(b.look)} 观察鼠标 · ${keyLabel(b.direct)} 接管 · ${keyLabel(b.stop)} 停止<br>
-            ${keyLabel(b.speedDown)} 减速 · ${keyLabel(b.speedUp)} 加速 · ${keyLabel(b.speedReset)} 恢复 ×1 · ${keyLabel(b.vision)} 调试模式 · ${keyLabel(b.debug)} 调试 · ${keyLabel(b.feedback)} 反馈<br>
-            接管后：${keyLabel(b.directForward)}${keyLabel(b.directLeft)}${keyLabel(b.directBack)}${keyLabel(b.directRight)} 移动 · ${keyLabel(b.jump)} 跳跃 · ${keyLabel(b.stance)} 姿态 · ${keyLabel(b.reload)} 装填 · ${keyLabel(b.grenade)} 投掷<br>
-            投掷、装填、医疗、换武器、找掩体、躲避炮火与目标选择由 AI 自主决策。
-          </div>
-          <div class="sep"></div>
           <button class="danger" id="reset-campaign">清除战役存档</button>
         </div>
         <div class="screen-footer"><button class="primary" data-back="1">保存并返回</button></div>
@@ -2274,7 +2245,6 @@ showDropSelect(map, onConfirm, onPick) {
         ${activeTab === 'people' ? `
           ${creditLines ? `<div class="about-credits">${creditLines}</div>` : ''}
           ${(!creditLines && legacyCredits) ? `<div class="small muted">${esc(legacyCredits)}</div>` : ''}
-          ${a.extra ? `<div class="sep"></div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
         ` : `
           <div class="panel-title">世界观摘要</div>
           <div class="small muted" style="line-height:1.9">
@@ -2284,7 +2254,6 @@ showDropSelect(map, onConfirm, onPick) {
           <div class="sep"></div>
           <div class="panel-title">技术</div>
           <div class="small muted" style="line-height:1.9">原生 ES Modules + three.js r160 · 40Hz 固定步长仿真 · 程序化地图 · 本地 localStorage 存档（v2 仓库化资源）</div>
-          ${a.extra ? `<div class="sep"></div><div class="panel-title">操作</div><div class="tiny muted" style="line-height:1.8">${esc(a.extra)}</div>` : ''}
         `}
       </div>`;
     const html = `
