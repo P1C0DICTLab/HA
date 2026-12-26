@@ -88,8 +88,11 @@ function updatePlayerSquad(world, squadId, members, dt) {
     }
   }
 
-  const threats = threatsForSquad(world, squadId, 5.0);
-  if (commander && radio && world.tick % 20 === 0) {
+  // 威胁汇总不再每 tick 每队都做：目标分配 1Hz（tick%20）、炮火评估 4Hz（tick%5）时才计算。
+  const wantThreats = (commander && radio && world.tick % 20 === 0)
+    || (radio && world.session?.mission?.support?.artillery && world.tick % 5 === 0);
+  const threats = wantThreats ? threatsForSquad(world, squadId, 5.0) : null;
+  if (commander && radio && world.tick % 20 === 0 && threats) {
     allocateSquadTargets(world, squadId, threats, {
       focusTargetId: order?.targetId || null
     });
@@ -123,8 +126,8 @@ function updatePlayerSquad(world, squadId, members, dt) {
     }
   }
 
-  // 无线电呼号 / 炮火
-  if (radio && world.session?.mission?.support?.artillery) {
+  // 无线电呼号 / 炮火（threats 已按 4Hz 计算，null 时跳过该 tick）
+  if (radio && threats && world.session?.mission?.support?.artillery) {
     maybeCallArtillery(world, squadId, alive, radio, threats);
   }
 }
