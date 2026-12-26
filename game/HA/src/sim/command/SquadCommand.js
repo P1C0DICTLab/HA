@@ -84,6 +84,8 @@ export function issueMove(world, entities, x, z, type = 'move') {
         if (!ai) continue;
         ai.order = order; ai.orderType = type; ai.lastOrderAt = world.time;
         ai.orderPos = { x: p.x, z: p.z };
+        ai.holdPos = { x: p.x, z: p.z };
+        ai.coverPoint = null; ai.coverSearchAt = 0;
         ai.nextRepathAt = 0;
         ai.autonomous = true;
         ai.targetId = type === 'attackMove' ? ai.targetId : null;
@@ -182,6 +184,7 @@ export function issueCover(world, entities, x = null, z = null) {
         if (!ai) continue;
         ai.order = order; ai.orderType = 'cover'; ai.lastOrderAt = world.time;
         ai.orderPos = { x: cx, z: cz };
+        ai.holdPos = { x: cx, z: cz };
         ai.nextRepathAt = 0;
         ai.autonomous = false;
         ai.stance = 'crouch';

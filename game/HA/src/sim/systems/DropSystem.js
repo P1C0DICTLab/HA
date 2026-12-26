@@ -101,7 +101,12 @@ function placeSquad(world, squadId, pt, groundY, map, cfg) {
     if (unit) unit.dormant = true;
     if (ai) {
       ai.path = null; ai.pathIndex = 0; ai.moveTarget = null; ai.pathGoal = null; ai.pathPartial = false;
-      ai.stuck = 0; ai.heldPos = { x: tr.x, z: tr.z }; ai.home = { x: tr.x, z: tr.z };
+      ai.stuck = 0; ai.heldPos = { x: tr.x, z: tr.z };
+      // 驻守点/默认待命点必须同步到投放落点，否则解除休眠后会按旧的初始出生点 holdPos 往回跑。
+      ai.holdPos = { x: tr.x, z: tr.z }; ai.home = { x: tr.x, z: tr.z };
+      ai.order = null; ai.orderType = null; ai.orderPos = null;
+      ai.patrolTarget = null; ai.investigate = null; ai.coverPoint = null; ai.coverSearchAt = 0;
+      ai.targetId = null; ai.targetPos = null; ai.targetVisible = false;
       ai.vy = 0; ai.grounded = true; ai.swimming = false;
     }
   });

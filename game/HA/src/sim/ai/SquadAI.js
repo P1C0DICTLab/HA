@@ -59,6 +59,13 @@ function updatePlayerSquad(world, squadId, members, dt) {
   } else {
     if (order) world.squadOrders.delete(squadId);
     cancelSquadQueue(world, squadId);
+    // 失去链路时清掉成员身上的旧命令，避免旧 order/orderPos 干扰自主判断或用旧驻守点把队伍拉回初始出生点。
+    for (const m of alive) {
+      const ai = m.get('ai');
+      ai.order = null; ai.orderType = null; ai.orderPos = null;
+      const tr = m.get('transform');
+      if (tr) ai.holdPos = { x: tr.x, z: tr.z };
+    }
     if (world._radioSeen?.[squadId]) {
       if (!world._radioLostNotified) world._radioLostNotified = {};
       if (!world._radioLostNotified[squadId]) {

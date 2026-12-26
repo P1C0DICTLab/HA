@@ -213,6 +213,8 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
       const sprint = order.type !== 'move';
       if (near) {
         stopMovement(entity);
+        ai.holdPos = { x: dest.x, z: dest.z };
+        ai.coverPoint = null;
         ai.sprint = false;
         ai.stance = 'stand';
         if (target && los) { ai.trigger = true; ai.fireMode = fireModeFor(entity, dist); }
@@ -259,6 +261,7 @@ function handleOrder(world, entity, order, target, tt, dist, los, dt) {
         ai.trigger = false;
         return true;
       }
+      ai.holdPos = { x: dest.x, z: dest.z };
       ai.stance = 'stand';
       ai.sprint = false;
       ai.trigger = false;
@@ -553,9 +556,18 @@ function seekApproachCover(world, entity, target) {
 function guardPosition(world, entity, order) {
   const ai = entity.get('ai');
   const tr = entity.get('transform');
-  const hold = order?.type === 'hold' ? { x: order.x, z: order.z } : ai.holdPos;
-  if (hold && dist2(tr.x, tr.z, hold.x, hold.z) > 10) {
-    ensureMove(world, entity, hold.x, hold.z);
+  const dest = ai.orderPos || (Number.isFinite(order?.x) && Number.isFinite(order?.z) ? order : null);
+  if (!ai.holdPos) ai.holdPos = { x: tr.x, z: tr.z };
+  // 旧的掩体点可能来自上一场战斗/上一个位置，距离过远时丢弃，避免无指令时往老位置跑。
+  if (ai.coverPoint && dist2(tr.x, tr.z, ai.coverPoint.x, ai.coverPoint.z) > 16) ai.coverPoint = null;
+  // 驻守：守自己脚下记录的个人驻点；掩体：守掩体点；其它命令：守命令落点；空闲：守上一次到达/停止的位置。
+  let post = ai.holdPos;
+  if (order?.type === 'hold') post = ai.holdPos;
+  else if (order?.type === 'cover' && ai.coverPoint) post = ai.coverPoint;
+  else if (dest) post = dest;
+  else if (ai.coverPoint) post = ai.coverPoint;
+  if (post && dist2(tr.x, tr.z, post.x, post.z) > 10) {
+    ensureMove(world, entity, post.x, post.z);
     return;
   }
   ai.stance = 'crouch';

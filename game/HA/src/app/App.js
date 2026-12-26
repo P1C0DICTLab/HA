@@ -1088,9 +1088,12 @@ export class App {
       const t = e.get('team');
       if (t) squads.add(t.squadId);
       if (ai) {
-        ai.order = null; ai.orderType = null;
+        ai.order = null; ai.orderType = null; ai.orderPos = null;
         ai.moveTarget = null; ai.path = null; ai.pathIndex = 0; ai.pathGoal = null;
         ai.trigger = false; ai.coverPoint = null;
+        // 停止后就地驻守，不沿用旧的 holdPos（例如投放前的初始出生点）。
+        const tr = e.get('transform');
+        if (tr) ai.holdPos = { x: tr.x, z: tr.z };
       }
     }
     for (const sid of squads) { this.world.squadOrders.delete(sid); cancelSquadQueue(this.world, sid); }
@@ -1189,7 +1192,11 @@ export class App {
       ai.squadId = squadId;
       ai.order = null;
       ai.orderType = null;
+      ai.orderPos = null;
+      ai.coverPoint = null;
       ai.autonomous = false;
+      const tr = entity.get('transform');
+      if (tr) ai.holdPos = { x: tr.x, z: tr.z };
     }
   }
 
