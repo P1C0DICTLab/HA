@@ -30,9 +30,13 @@ export function memberAI(world, entity, dt) {
   if (avoidIncomingExplosive(world, entity)) return;
 
   const isPlayer = entity.get('team').faction === 'player';
-  const rawOrder = ai.order || (isPlayer ? world.squadOrders.get(entity.get('team').squadId) : null);
-  const order = rawOrder && world.time >= (rawOrder.arriveAt || 0) ? rawOrder : null;
-  const radioOK = !isPlayer || world.squadHasLink(entity.get('team').squadId);
+  const squadId = entity.get('team').squadId;
+  // 以小队最新命令为准：新命令在通讯延迟期间会覆盖旧 order，避免成员继续执行旧命令。
+  const squadOrder = isPlayer ? world.squadOrders.get(squadId) : null;
+  const rawOrder = squadOrder || ai.order || null;
+  const pendingOrder = !!rawOrder && world.time < (rawOrder.arriveAt || 0);
+  const order = rawOrder && !pendingOrder ? rawOrder : null;
+  const radioOK = !isPlayer || world.squadHasLink(squadId);
 
   if (ai.treating) { ai.trigger = false; return; }
 
@@ -139,6 +143,13 @@ export function memberAI(world, entity, dt) {
     ai.trigger = false;
     ai.noAmmo = false;
     if (isPlayer) {
+      // 小队命令正在通讯延迟中：原地待命，禁止空闲 AI 自己跑去自动拾取/归队/回驻点，否则会先规划去附近物资点再被到达的命令拉回。
+      if (pendingOrder) {
+        ai.trigger = false;
+        if (ai.moveTarget || ai.path) stopMovement(entity);
+        if (ai.sprint || ai.stance === 'run') { ai.sprint = false; ai.stance = 'stand'; }
+        return;
+      }
       if (!order && tryAutoLoot(world, entity)) return;
       if (!order && tryRegroup(world, entity)) return;
       guardPosition(world, entity, order);

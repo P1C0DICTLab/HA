@@ -95,3 +95,7 @@
 - 根因：`DropSystem.placeSquad` 投放落地时只写了拼错的 `ai.heldPos`，没有更新 `ai.holdPos`，玩家单位的驻守点仍是 `MissionBuilder` 在地图默认插入点设置的旧值；空闲时 `guardPosition` 会把单位拉回旧 `holdPos`，失去链路/停止移动/下达移动令后被取消或攻击令落空时也会回落到这个旧点。
 - 修复：投放落地同步 `holdPos/home` 并清空旧命令/旧掩体/旧巡逻与目标；移动/急行军/强制令/攻击移动落点写入 `ai.holdPos`，到达后固定在该落点；停止、拆分/合并、失去通讯链路时就地驻守（holdPos 取当前坐标）；`guardPosition` 按命令落点/掩体点/驻守点判断，过远旧掩体点直接丢弃。
 - index.html 资源版本 ?v=61。
+## v62 修复（通讯延迟期间小队先跑去物资点又瞬间拉回）
+- 根因：`SquadCommand.applySquadOrder` 在通讯延迟期间只把命令写入 `world.squadOrders`（带 `arriveAt`），成员 `ai.order` 仍为空；`MemberAI` 把未到达命令视为无命令，进入空闲分支执行 `tryAutoLoot`，每个成员按各自最近物资点规划路径（F1 路径线出现 3 人/3 人分头去不同物资点）；延迟结束命令到达后统一改为目标点，看起来像“卡一下后瞬间恢复正常”。
+- 修复：`MemberAI` 以小队最新命令为准识别 `pendingOrder`，命令在途期间成员原地待命（停止空闲移动），禁止自动拾取/归队/回驻点；命令到达后按正常逻辑执行。
+- index.html 资源版本 ?v=62。
