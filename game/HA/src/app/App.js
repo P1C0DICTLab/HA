@@ -5,8 +5,7 @@ import { UI } from '../ui/UI.js';
 import { Hud } from '../ui/Hud.js';
 import { GameLoop } from './GameLoop.js';
 import {
-  issueMove, issueAttack, issueHold, issueCover, issueSuppress,
-  issueRetreat, issueExtract, issueFocus, requestArtillery, cancelSquadQueue
+  issueMove, issueAttack, cancelSquadQueue
 } from '../sim/command/SquadCommand.js';
 import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
 import { startTreatment } from '../sim/systems/MedicalSystem.js';
@@ -41,7 +40,6 @@ export class App {
     this.loop = null;
     this.selected = new Set();
     this.paused = false;
-    this.armedCommand = null;
     this.leftMode = 'move';
     this.keys = {};
     this.selectionBox = null;
@@ -190,7 +188,6 @@ export class App {
     this.hud = new Hud(this);
     this.paused = false;
     this.ending = false;
-    this.armedCommand = null;
     this.leftMode = 'move';
     this.directUnit = null;
     this.focusWorld(this.session.insertionPoint.x, this.session.insertionPoint.z);
@@ -281,7 +278,6 @@ export class App {
     this.world = null;
     this.selected.clear();
     this.paused = false;
-    this.armedCommand = null;
     this.leftMode = 'move';
     this.selectionBox = null;
     this.hideSelectionBox();
@@ -500,7 +496,6 @@ export class App {
   onContextMenu(ev) {
     ev.preventDefault();
     if (!this.session || this.view?.mode === 'direct' || this.view?.mode === '3d') return;
-    if (this.armedCommand) { this.executeArmed(ev); return; }
     const units = this.selectedUnits();
     if (!units.length) return;
     const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 34 });
@@ -654,6 +649,28 @@ export class App {
       }
     }
 
+    if (observe3d) {
+      // 3D 观察只允许视角切换、暂停 / 返回、镜头操作与选小队；其余按键一律拦截。
+      const cameraHeld = ['panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut'];
+      const camHit = (!uiFocused && !(ev.ctrlKey || ev.metaKey))
+        ? cameraHeld.find(a => normalizeKey(binds[a]) === nk)
+        : null;
+      if (camHit) {
+        this.keys[camHit] = true;
+        if (camHit === 'zoomIn' || camHit === 'zoomOut') ev.preventDefault();
+        return;
+      }
+      const allowed = [binds.view, binds.pause, binds.cancel, binds.cycle];
+      for (let i = 1; i <= 9; i++) allowed.push(binds[`squad${i}`]);
+      if (!allowed.some(a => normalizeKey(a) === nk)) {
+        if (!this._3dHintAt || performance.now() - this._3dHintAt > 1600) {
+          this._3dHintAt = performance.now();
+          this.ui.toast(`3D 观察模式：只能观察，按 ${keyLabel(binds.view)} 返回战术视角`, 'warn');
+        }
+        return;
+      }
+    }
+
     if (!ev.ctrlKey && !ev.metaKey) {
       if (nk === normalizeKey(binds.speedReset)) { ev.preventDefault(); this.setSpeed(1); return; }
       if (nk === normalizeKey(binds.speedUp)) { ev.preventDefault(); this.adjustSpeed(1); return; }
@@ -689,33 +706,6 @@ export class App {
       ev.preventDefault();
       this.lookSelectedAtMouse();
       return;
-    }
-    if (observe3d) {
-      // 3D 观察仍允许相机操作与选择小队；其它指令拦截，避免误触。
-      const allowed = [normalizeKey(binds.cycle)];
-      for (let i = 1; i <= 9; i++) allowed.push(normalizeKey(binds[`squad${i}`]));
-      if (!allowed.includes(nk)) {
-        if (!this._3dHintAt || performance.now() - this._3dHintAt > 1600) {
-          this._3dHintAt = performance.now();
-          this.ui.toast(`3D 观察模式：只能观察，按 ${keyLabel(binds.view)} 返回战术视角`, 'warn');
-        }
-        return;
-      }
-    }
-    // B2 战术指令与 B3 支援：瞬发动作忽略按键重复。
-    if (!ev.repeat) {
-      if (nk === normalizeKey(binds.hold)) { ev.preventDefault(); this.holdSelected(); return; }
-      if (nk === normalizeKey(binds.cover)) { ev.preventDefault(); this.coverSelected(); return; }
-      if (nk === normalizeKey(binds.retreat)) { ev.preventDefault(); this.retreatSelected(); return; }
-      if (nk === normalizeKey(binds.extract)) { ev.preventDefault(); this.extractSelected(); return; }
-      if (nk === normalizeKey(binds.reinforce)) { ev.preventDefault(); this.armReinforce(); return; }
-      if (nk === normalizeKey(binds.returnPod)) { ev.preventDefault(); this.armReturnPod(); return; }
-      if (nk === normalizeKey(binds.artillery)) {
-        ev.preventDefault();
-        if (direct) { this.ui.toast('先退出接管再呼叫炮击', 'warn'); return; }
-        this.armCommand('artillery');
-        return;
-      }
     }
     if (nk === normalizeKey(binds.direct)) {
       if (direct) this.exitDirectControl();
@@ -843,7 +833,6 @@ export class App {
     if (!['move', 'march', 'force'].includes(mode)) return;
     if (this.view?.mode === 'direct') this.exitDirectControl(true);
     this.leftMode = mode;
-    this.armedCommand = null;
     this.selectionBox = null;
     this.hideSelectionBox();
     this.hud?.refreshModes?.();
@@ -902,62 +891,6 @@ export class App {
     this.ui.toast(`已选中小队 ${squadId} · ${units.length} 人`, 'info');
   }
 
-  armCommand(cmd) {
-    if (this.view?.mode === '3d') { this.ui.toast('3D 观察模式不能下达指挥', 'warn'); return; }
-    if (this.view?.mode === 'direct') { this.ui.toast('先退出接管再下达支援指令', 'warn'); return; }
-    const supportCmd = cmd === 'artillery' || cmd === 'reinforce' || cmd === 'pod';
-    if (!supportCmd && !this.selectedUnits().length) { this.ui.toast('先选择单位', 'warn'); return; }
-    if (cmd === 'artillery') {
-      const support = this.session?.session?.mission?.support;
-      if (!support?.artillery && !support?.orbital) { this.ui.toast('该任务未启用炮击支援', 'warn'); return; }
-      const cd = this.world?.artillery?.cooldown || 0;
-      if (cd > 0) { this.ui.toast(`火炮冷却中：${Math.ceil(cd)}s`, 'warn'); return; }
-    }
-    this.armedCommand = cmd;
-    this.updateHint();
-    this.hud?.refreshModes?.();
-    this.ui.toast({
-      move: '选择地面位置移动', attackMove: '选择地面位置攻击移动',
-      attack: '选择敌方单位攻击', focus: '选择敌方单位集火',
-      suppress: '选择敌方单位压制', artillery: '选择炮击坐标',
-      reinforce: '选择增援空投落点', pod: '选择返回舱落点'
-    }[cmd] || '选择目标', 'info');
-  }
-
-  executeArmed(ev) {
-    if (this.view?.mode === '3d') { this.armedCommand = null; this.updateHint(); return; }
-    const cmd = this.armedCommand;
-    this.armedCommand = null;
-    this.updateHint();
-    this.hud?.refreshModes?.();
-    const supportCmd = cmd === 'artillery' || cmd === 'reinforce' || cmd === 'pod';
-    const units = this.selectedUnits();
-    if (!supportCmd && !units.length) return;
-    if (cmd === 'attack' || cmd === 'focus' || cmd === 'suppress') {
-      const enemy = this.view.pickEntity(ev.clientX, ev.clientY, { includeEnemies: true, threshold: 36 });
-      if (!enemy) { this.ui.toast('没有选中敌方单位', 'warn'); return; }
-      let ok = false;
-      if (cmd === 'attack') ok = issueAttack(this.world, units, enemy.id);
-      else if (cmd === 'focus') ok = issueFocus(this.world, units, enemy.id);
-      else ok = issueSuppress(this.world, units, enemy.id);
-      if (!ok) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
-      return;
-    }
-    const ground = this.view.screenToGround(ev.clientX, ev.clientY);
-    if (!ground) return;
-    if (cmd === 'move') {
-      if (!issueMove(this.world, units, ground.x, ground.z, 'move')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
-    } else if (cmd === 'attackMove') {
-      if (!issueMove(this.world, units, ground.x, ground.z, 'attackMove')) this.ui.toast('指令被拒绝：检查通讯链路', 'bad');
-    } else if (cmd === 'artillery') {
-      requestArtillery(this.world, ground.x, ground.z);
-    } else if (cmd === 'reinforce') {
-      this.confirmReinforce(ground.x, ground.z);
-    } else if (cmd === 'pod') {
-      this.confirmReturnPod(ground.x, ground.z);
-    }
-  }
-
   stopSelected() {
     const squads = new Set();
     for (const e of this.selectedUnits()) {
@@ -972,28 +905,6 @@ export class App {
     }
     for (const sid of squads) { this.world.squadOrders.delete(sid); cancelSquadQueue(this.world, sid); }
     this.ui.toast('停止', 'info');
-  }
-
-  holdSelected() {
-    const ok = issueHold(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '坚守' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
-  }
-
-  coverSelected() {
-    const ok = issueCover(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '寻找掩体' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
-  }
-
-  retreatSelected() {
-    const ok = issueRetreat(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '后撤' : '指令被拒绝：检查通讯链路', ok ? 'info' : 'bad');
-  }
-
-  extractSelected() {
-    const s = this.session;
-    if (!s?.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return; }
-    const ok = issueExtract(this.world, this.selectedUnits());
-    this.ui.toast(ok ? '前往撤离点' : '指令被拒绝：检查通讯链路', ok ? 'good' : 'bad');
   }
 
   reloadSelected() {
@@ -1090,213 +1001,6 @@ export class App {
       ai.orderType = null;
       ai.autonomous = false;
     }
-  }
-
-  armReinforce() {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
-    this.armCommand('reinforce');
-    return true;
-  }
-
-  confirmReinforce(x, z) {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
-    const campaign = this.missionCampaign || this.ui?.campaign || this.campaign;
-    const size = this.data.economy.squadSize + (campaign.upgrades.squad || 0);
-    const ids = s.reserve.slice(0, size);
-    if (!ids.length || !ids.every(id => campaign.getClone(id))) {
-      this.ui.toast('预备队数据异常，无法空投增援', 'bad');
-      return false;
-    }
-    const econ = this.data.economy;
-    const free = !!(campaign.sandbox || s.mission?.sandbox);
-    const cost = free ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
-    const names = ids.map(id => campaign.getClone(id)?.name || id);
-    const canPay = free || campaign.state.money >= cost;
-    this.ui.modal(`
-      <div class="modal panel">
-        <h2>增援空投</h2>
-        <div class="small muted" style="line-height:1.8">落点 <b>${Math.round(x)}, ${Math.round(z)}</b>。空投会吸引附近敌军，建议先清理落点或选择掩体后方。</div>
-        <div class="warehouse-box" style="margin-top:10px">
-          <div class="wh-row"><span>人员</span><span>${ids.length} 人 · ${esc(names.join('、'))}</span></div>
-          <div class="wh-row"><span>费用</span><span>${free ? '沙盒免费' : `₡${cost}（基础 ${econ.airdropBase || 0} + 每人 ${econ.airdropPerPerson || 0}）`}</span></div>
-          <div class="wh-row"><span>余额</span><span class="${canPay ? '' : 'red'}">₡${campaign.state.money}${canPay ? '' : ' · 不足'}</span></div>
-        </div>
-        <div class="row" style="justify-content:flex-end;margin-top:16px">
-          <button data-x="cancel">取消</button>
-          <button class="primary" data-x="ok" ${canPay ? '' : 'disabled'}>确认空投</button>
-        </div>
-      </div>`, (root) => {
-      root.querySelector('[data-x="cancel"]').onclick = () => this.ui.closeModal();
-      root.querySelector('[data-x="ok"]').onclick = () => {
-        this.ui.closeModal();
-        this.reinforce(x, z);
-      };
-    });
-    return true;
-  }
-
-  reinforce(x = null, z = null) {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.reserve?.length) { this.ui.toast('没有可用的预备队', 'warn'); return false; }
-    const campaign = this.missionCampaign || this.ui?.campaign || this.campaign;
-    const size = this.data.economy.squadSize + (campaign.upgrades.squad || 0);
-    const ids = s.reserve.slice(0, size);
-    if (!ids.length || !ids.every(id => campaign.getClone(id))) {
-      this.ui.toast('预备队数据异常，无法空投增援', 'bad');
-      return false;
-    }
-    const econ = this.data.economy;
-    const free = !!(campaign.sandbox || s.mission?.sandbox);
-    const cost = free ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * ids.length;
-    if (!free && campaign.state.money < cost) { this.ui.toast(`增援空投费用不足：需要 ₡${cost}`, 'bad'); return false; }
-    const center = (x == null || z == null) ? s.insertionPoint : { x, z };
-    if (this.world.mapService.isBlocked(center.x, center.z) || this.world.mapService.isDeepWater(center.x, center.z)) {
-      const open = this.world.pathService.findNearbyOpen(center.x, center.z, 18);
-      center.x = open.x; center.z = open.z;
-    }
-    const txr = campaign.beginReinforcement(ids, cost);
-    if (!txr.ok) {
-      const detail = (txr.shortages || []).slice(0, 3).map(x => `${x.name} 缺 ${x.missing}`).join(' · ');
-      this.ui.toast(`${txr.reason || '增援空投失败'}${detail ? `：${detail}` : ''}`, 'bad');
-      return false;
-    }
-    const tx = txr.tx;
-    const sid = 'R' + (s.nextReinforceSquad = (s.nextReinforceSquad || 0) + 1);
-    const spawned = [];
-    let first = null;
-    try {
-      ids.forEach((rid, i) => {
-        const clone = campaign.getClone(rid);
-        if (!clone) throw new Error(`预备队成员不存在：${rid}`);
-        const ang = (i / Math.max(1, ids.length)) * Math.PI * 2;
-        const r = 5 + Math.sqrt(i) * 2.2;
-        let px = center.x + Math.cos(ang) * r;
-        let pz = center.z + Math.sin(ang) * r;
-        if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
-          const open = this.world.pathService.findNearbyOpen(px, pz, 12);
-          px = open.x; pz = open.z;
-        }
-        const e = spawnClone(this.world, {
-          id: 'P-' + clone.id,
-          rosterId: clone.id,
-          type: clone.type,
-          name: clone.name,
-          squadId: sid,
-          x: px, z: pz,
-          loadout: clone.equipment,
-          xp: clone.xp,
-          rank: clone.rank,
-          wounds: clone.wounds,
-          upgrades: campaign.upgrades
-        });
-        e.get('ai').skill = Math.min(1, 0.45 + Math.min(0.45, clone.xp / 3000) + (clone.rank || 0) * 0.04);
-        e.get('ai').weaponSkill = campaign.upgrades.marksmanship || 0;
-        spawned.push(e);
-        s.playerUnitIds.add(e.id);
-        if (!first) first = e;
-      });
-      s.reserve = s.reserve.filter(id => !ids.includes(id));
-      if (first) {
-        this.world.squadCaptains.set(sid, first.id);
-        this.selected = new Set([first]);
-        this.view?.setSelection(this.selected);
-      }
-      const committed = campaign.commitDeployment?.(tx);
-      if (committed && committed.ok === false) {
-        this.ui.toast(`增援存档失败：${committed.reason || committed.error?.message || '未知错误'}`, 'warn');
-      }
-    } catch (e) {
-      console.error(e);
-      for (const ent of spawned) {
-        try {
-          s.playerUnitIds?.delete(ent.id);
-          this.world.remove(ent.id);
-        } catch {}
-      }
-      try { campaign.rollbackDeployment?.(tx); } catch {}
-      this.ui.toast(`增援空投失败：${e?.message || e}`, 'bad');
-      return false;
-    }
-    this.ui.toast(free ? `增援抵达：${ids.length} 人 · 沙盒免费` : `增援抵达：${ids.length} 人 · 费用 ₡${txr.cost ?? cost}`, 'good');
-    this.world.notify(`增援小队 ${sid} 已空投`, 'good');
-    this.hud?.refreshUnitPanel();
-    return true;
-  }
-
-  armReturnPod() {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return false; }
-    this.armCommand('pod');
-    return true;
-  }
-
-  confirmReturnPod(x, z) {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活：先完成目标', 'warn'); return false; }
-    let threat = 0;
-    for (const e of this.world.entities.values()) {
-      if (!e.alive || e.get('team')?.faction === 'player' || !e.get('unit')) continue;
-      const t = e.get('transform');
-      if (t && Math.hypot(t.x - x, t.z - z) <= 500) threat++;
-    }
-    const cap = this.data.economy.returnPodCapacity || 10;
-    const base = this.data.economy.returnPodBase || 60;
-    this.ui.modal(`
-      <div class="modal panel">
-        <h2>呼叫返回舱</h2>
-        <div class="small muted" style="line-height:1.8">落点 <b>${Math.round(x)}, ${Math.round(z)}</b>。返回舱容量 ${cap} 人，登舱需要 ${s.extractionHold || 5} 秒；费用在结算时按实际使用舱体扣除。</div>
-        <div class="warehouse-box" style="margin-top:10px">
-          <div class="wh-row"><span>防空威胁</span><span class="${threat ? 'amber' : ''}">${threat ? `${threat} 个敌军在 500 米内 · 可能被拦截` : '未发现近距防空火力'}</span></div>
-          <div class="wh-row"><span>舱体费用</span><span>₡${base} / 舱 · 容量 ${cap}</span></div>
-        </div>
-        <div class="row" style="justify-content:flex-end;margin-top:16px">
-          <button data-x="cancel">取消</button>
-          <button class="primary" data-x="ok">确认呼叫</button>
-        </div>
-      </div>`, (root) => {
-      root.querySelector('[data-x="cancel"]').onclick = () => this.ui.closeModal();
-      root.querySelector('[data-x="ok"]').onclick = () => {
-        this.ui.closeModal();
-        this.callReturnPod(x, z, threat);
-      };
-    });
-    return true;
-  }
-
-  callReturnPod(x, z, threat = 0) {
-    const s = this.session?.session;
-    if (!s || s.status !== 'active') return false;
-    if (!s.extractionUnlocked) { this.ui.toast('撤离点尚未激活', 'warn'); return false; }
-    let px = x, pz = z;
-    if (this.world.mapService.isBlocked(px, pz) || this.world.mapService.isDeepWater(px, pz)) {
-      const open = this.world.pathService.findNearbyOpen(px, pz, 24);
-      px = open.x; pz = open.z;
-    }
-    if (threat > 0 && Math.random() < Math.min(0.65, 0.18 + threat * 0.05)) {
-      this.world.notify('返回舱被防空火力拦截，未能抵达', 'bad');
-      this.ui.toast('返回舱被拦截：换一个远离敌军的落点再试', 'bad');
-      return false;
-    }
-    const cap = this.data.economy.returnPodCapacity || 10;
-    const zone = spawnZone(this.world, 'extraction', px, pz, 9, {
-      label: '返回舱', active: true, hold: s.extractionHold || 5
-    });
-    const pod = {
-      id: 'POD' + (s.podIndex = (s.podIndex || 0) + 1),
-      zoneId: zone.id, x: px, z: pz, capacity: cap, boarded: 0, active: true
-    };
-    s.pods = s.pods || [];
-    s.pods.push(pod);
-    this.world.notify(`返回舱已抵达：容量 ${cap} 人 · 登舱 ${s.extractionHold || 5} 秒`, 'good');
-    this.ui.toast('返回舱已抵达：带人进入绿圈登舱', 'good');
-    return true;
   }
 
   throwGrenadeAt(x, z) {
@@ -1423,7 +1127,6 @@ export class App {
     e.get('ai').directControl = true;
     e.get('ai').input = { x: 0, z: 0, sprint: false };
     this.view.setDirectUnit(e);
-    this.armedCommand = null;
     this.updateHint();
     const c = document.getElementById('crosshair');
     if (c) c.classList.remove('hidden');
@@ -1790,16 +1493,6 @@ export class App {
       const move = `${keyLabel(binds.directForward)}${keyLabel(binds.directLeft)}${keyLabel(binds.directBack)}${keyLabel(binds.directRight)}`;
       el.textContent = `第一人称接管 · ${stance} · ${move}/方向键 移动 · ${keyLabel(binds.jump)} 跳跃 · 右键瞄准 · 左键射击 · ${keyLabel(binds.stance)} 姿态 · ${keyLabel(binds.reload)} 装填 · ${keyLabel(binds.grenade)} 投掷 · ${keyLabel(binds.direct)}/${keyLabel(binds.cancel)} 退出`;
       el.style.color = '';
-      return;
-    }
-    if (this.armedCommand) {
-      el.textContent = {
-        move: '移动：点击地面', attackMove: '攻击移动：点击地面',
-        attack: '攻击：点击敌人', focus: '集火：点击敌人',
-        suppress: '压制：点击敌人', artillery: '炮击：右键点击坐标（8 秒后弹着）',
-        reinforce: '增援：右键点击空投落点', pod: '返回舱：右键点击落点'
-      }[this.armedCommand] || '选择目标';
-      el.style.color = 'var(--amber)';
       return;
     }
     if (this.view?.mode === '3d') {

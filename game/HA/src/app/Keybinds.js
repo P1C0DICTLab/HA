@@ -2,7 +2,7 @@
 
 const GROUP_SCOPE = {
   command: 'command', commandMode: 'commandMode', camera: 'camera',
-  direct: 'direct', time: 'time', tactics: 'tactics', support: 'support', system: 'system'
+  direct: 'direct', time: 'time', system: 'system'
 };
 const def = (id, label, group, defKey, scope = GROUP_SCOPE[group] || 'rts', extra = {}) =>
   ({ id, label, group, default: defKey, scope, ...extra });
@@ -13,8 +13,6 @@ export const KEYBIND_GROUPS = [
   { id: 'camera', title: '镜头', desc: '2.5D / 3D 观察视角的相机操作' },
   { id: 'direct', title: '直接接管', desc: '接管单位后的第一人称操作' },
   { id: 'time', title: '时间流速', desc: '调整仿真推进速度' },
-  { id: 'tactics', title: '战术指令', desc: '坚守、掩体、后撤与撤离' },
-  { id: 'support', title: '火力与后勤支援', desc: '增援空投、返回舱与炮击' },
   { id: 'system', title: '开发者 / 系统', desc: '固定快捷键，不可修改' }
 ];
 
@@ -55,14 +53,6 @@ export const KEYBIND_DEFS = {
   speedUp: def('speedUp', '加速', 'time', '.'),
   speedReset: def('speedReset', '恢复 ×1', 'time', '/'),
 
-  hold: def('hold', '坚守', 'tactics', 'h'),
-  cover: def('cover', '寻找掩体', 'tactics', 'k'),
-  retreat: def('retreat', '后撤', 'tactics', 'j'),
-  extract: def('extract', '前往撤离点', 'tactics', 'e'),
-  reinforce: def('reinforce', '增援空投', 'support', 'f'),
-  returnPod: def('returnPod', '呼叫返回舱', 'support', 't'),
-  artillery: def('artillery', '炮击支援', 'support', 'y'),
-
   devConsole: def('devConsole', '开发者控制台', 'system', '`', 'system', { fixed: true }),
   debug: def('debug', '调试面板', 'system', 'f3', 'system', { fixed: true }),
   vision: def('vision', '视野锥', 'system', 'f1', 'system', { fixed: true }),
@@ -81,7 +71,6 @@ export const KEYBIND_ORDER = [
   'panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut',
   'directForward', 'directBack', 'directLeft', 'directRight', 'jump', 'stance', 'reload', 'grenade',
   'speedDown', 'speedUp', 'speedReset',
-  'hold', 'cover', 'retreat', 'extract', 'reinforce', 'returnPod', 'artillery',
   'devConsole', 'debug', 'vision', 'feedback', 'cancel'
 ];
 
@@ -128,7 +117,7 @@ export function isModifiedKey(action, settings) {
 }
 
 // 这些作用域在普通战术（RTS）界面会同时生效，彼此不得共用按键。
-const RTS_SCOPES = new Set(['rts', 'command', 'commandMode', 'camera', 'time', 'tactics', 'support']);
+const RTS_SCOPES = new Set(['rts', 'command', 'commandMode', 'camera', 'time']);
 
 /** 判断两个动作作用域是否会同时响应输入（从而可能互相遮蔽）。 */
 export function scopesConflict(a, b) {

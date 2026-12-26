@@ -88,23 +88,6 @@ export class Hud {
           <button data-cmd="direct">接管 <b>${keyLabel(binds.direct || 'c')}</b></button>
           <button data-cmd="stop">停止 <b>${keyLabel(binds.stop || 'delete')}</b></button>
         </div>
-        <div class="group tactics-group" id="tactics-bar">
-          <span class="group-label">战术</span>
-          <button data-cmd="hold">坚守 <b>${keyLabel(binds.hold || DEFAULT_KEYBINDS.hold)}</b></button>
-          <button data-cmd="cover">掩体 <b>${keyLabel(binds.cover || DEFAULT_KEYBINDS.cover)}</b></button>
-          <button data-cmd="retreat">后撤 <b>${keyLabel(binds.retreat || DEFAULT_KEYBINDS.retreat)}</b></button>
-          <button data-cmd="extract">撤离 <b>${keyLabel(binds.extract || DEFAULT_KEYBINDS.extract)}</b></button>
-        </div>
-        <div class="group support-group" id="support-bar">
-          <span class="group-label">支援</span>
-          <button data-cmd="reinforce">增援 <b>${keyLabel(binds.reinforce || DEFAULT_KEYBINDS.reinforce)}</b></button>
-          <button data-cmd="returnPod">返回舱 <b>${keyLabel(binds.returnPod || DEFAULT_KEYBINDS.returnPod)}</b></button>
-          <button data-cmd="artillery">炮击 <b>${keyLabel(binds.artillery || DEFAULT_KEYBINDS.artillery)}</b></button>
-        </div>
-        <div class="bar-status">
-          <span id="tactics-status"></span>
-          <span id="support-status"></span>
-        </div>
       </div>
       <div class="minimap-wrap">
         <img id="minimap" alt="战术地图" draggable="false">
@@ -162,13 +145,6 @@ export class Hud {
       case 'direct': app.enterDirectControl(); break;
       case 'pause': app.togglePause(); break;
       case 'view': app.toggleViewMode(); break;
-      case 'hold': app.holdSelected(); break;
-      case 'cover': app.coverSelected(); break;
-      case 'retreat': app.retreatSelected(); break;
-      case 'extract': app.extractSelected(); break;
-      case 'reinforce': app.armReinforce(); break;
-      case 'returnPod': app.armReturnPod(); break;
-      case 'artillery': app.armCommand('artillery'); break;
     }
   }
 
@@ -191,7 +167,6 @@ export class Hud {
       }[mode] || '低成本路线';
     }
     this.refreshKeyLabels();
-    this.updateTacticalState();
   }
 
   refreshKeyLabels() {
@@ -201,47 +176,6 @@ export class Hud {
       const key = binds[btn.dataset.cmd] || DEFAULT_KEYBINDS[btn.dataset.cmd];
       if (b && key) b.textContent = keyLabel(key);
     });
-  }
-
-  updateTacticalState() {
-    const app = this.app;
-    const s = this.session;
-    if (!s) return;
-    const selected = app.selectedUnits ? app.selectedUnits().length : 0;
-    const reserve = s.reserve?.length || 0;
-    const pods = s.pods?.length || 0;
-    const extraction = !!s.extractionUnlocked;
-    const cooldown = this.world.artillery?.cooldown || 0;
-    const support = !!(s.mission?.support?.artillery || s.mission?.support?.orbital);
-    const campaign = app.currentCampaign?.() || app.campaign;
-    const econ = app.data.economy || {};
-    const free = !!(campaign?.sandbox || s.mission?.sandbox);
-    const size = (econ.squadSize || 0) + (campaign?.upgrades?.squad || 0);
-    const sendCount = s.reserve?.length ? Math.min(size, s.reserve.length) : 0;
-    const cost = free ? 0 : (econ.airdropBase || 0) + (econ.airdropPerPerson || 0) * sendCount;
-    const armed = app.armedCommand;
-    const setState = (cmd, active, inactive) => {
-      const btn = this.root.querySelector(`[data-cmd="${cmd}"]`);
-      if (!btn) return;
-      btn.classList.toggle('active', !!active);
-      btn.classList.toggle('inactive', !!inactive);
-    };
-    setState('hold', false, selected === 0);
-    setState('cover', false, selected === 0);
-    setState('retreat', false, selected === 0);
-    setState('extract', false, selected === 0 || !extraction);
-    setState('reinforce', armed === 'reinforce', reserve === 0);
-    setState('returnPod', armed === 'pod', !extraction);
-    setState('artillery', armed === 'artillery', !support || cooldown > 0);
-    const tEl = this.root.querySelector('#tactics-status');
-    if (tEl) tEl.textContent = `预备 ${reserve} 人 · 撤离${extraction ? '已激活' : '未激活'} · 返回舱 ${pods}`;
-    const sEl = this.root.querySelector('#support-status');
-    if (sEl) {
-      const art = !support ? '炮击不可用' : cooldown > 0 ? `炮击冷却 ${Math.ceil(cooldown)}s` : '炮击就绪';
-      const reinforceCost = reserve ? (free ? '增援免费' : `增援 ₡${cost}`) : '无预备队';
-      const armedText = armed ? ` · 已装配指令 ${armed}` : '';
-      sEl.textContent = `${art} · ${reinforceCost}${armedText}`;
-    }
   }
 
   refreshSpeed() {
@@ -290,7 +224,6 @@ export class Hud {
       this.updateMissionOverview();
       this.updateNextObjective();
       this.refreshModes();
-      this.updateTacticalState();
       this.refreshSpeed();
       this.minimap.render(true);
       this.syncMinimap();
