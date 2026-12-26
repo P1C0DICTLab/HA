@@ -69,3 +69,14 @@
 - **据点建筑重做（MapGenerator.js）**：每据点统一底面层 `baseIy = floor(targetH/0.5)`；房屋/塔楼/货柜/沙袋/废墟全部按 0.5m 整数格尺寸生成，放置前做 2 格间距的不重叠检测；房屋外墙 1 格厚、带 2 格宽×4 格高门洞+过梁、整片 1 格厚屋顶封闭，室内净高 ≥3.5m；同据点建筑互不对齐错位/重叠。
 - **草树可见性重构（WorldView.js）**：废弃 32m 分块多网格，改为全图 **1 个树 InstancedMesh + 1 个草 InstancedMesh**；direct 第三人称 / 3d 观察视角恒可见；RTS 仅按 `rts.zoom` 控制整批显隐（树 zoom≤260、草≤130）。树几何体烘焙顶点色（棕干绿冠），草保留逐实例色。
 - `index.html` 资源版本 `?v=57`。
+
+## v58 更新（性能简化 P0/P1：激活分级 + 强制命令优先级 + 命中/风沙修复）
+- **敌人激活分级（新增 `src/sim/systems/ActivationSystem.js`）**：距玩家 ≤140m 为 active（全速）；140~340m 为 warm（感知/决策 5Hz）；>340m 或玩家未落地为 cold（完全冻结，不感知/不决策/不移动/不开火/不参与软碰撞）。枪声/爆炸/受击会唤醒 8~12 秒。玩家单位恒为 active。
+- **感知优化（PerceptionSystem）**：空间网格（64m 格）只遍历视野半径内候选；玩家每 tick，活跃敌人 20Hz 错峰，温区敌人 5Hz 错峰；休眠跳过；休眠玩家单位不参与感知。行为规则（视野锥/距离/遮挡/数据链）保持不变。
+- **指挥/移动/战斗跳过休眠**：`CommandSystem`/`MovementSystem`/`CombatSystem`/`SquadAI` 对 cold 敌人直接跳过；`SquadAI` 目标分配跳过 cold。
+- **强制/移动命令优先级（MemberAI/SquadCommand）**：玩家明确移动命令（force/retreat/extract，或无弹药时 move/march/attackMove）优先于医疗、士气、压制；显式移动令期间不被士气崩溃/压制反射覆盖；`issueMove` 为每名成员记录编队落点 `orderPos`，寻路失败逐级兜底（放宽节点→就近落点→直线），不再因个别成员寻路失败直接取消整队命令；新命令重置 `nextRepathAt`，`urgent` 强制寻路绕过节流；窗口路径续算沿用 `travelCost`。
+- **命中修复与简化（CombatSystem）**：
+  - 修复沙暴命中 bug：原代码读取 `accuracy.sandstormAccuracyPenalty`（不存在）；现在改读 `sim.environment.sandstormAccuracyPenalty`，并加 `Number.isFinite` 兜底，终结沙暴图命中 NaN → 几百发全描边。
+  - 命中公式整理为 4 个乘区：基础命中 × 距离/掩体/瞄准 × 状态合并 × 环境；玩家克隆体基础命中保底 0.88、移动/冲刺惩罚减轻、最终命中下限 0.3；敌人沿用 base 0.62 与上下限。
+- **风沙视觉同源（WorldView）**：沙尘粒子改为相机/观察点附近 160m 立方体循环（原铺满整张地图导致看不见）；沙暴强度同时驱动雾浓度/雾距离收紧/背景偏黄，晴天恢复原样。
+- `index.html` 资源版本 `?v=58`，import map 增加 `ActivationSystem.js`。
