@@ -18,10 +18,11 @@ export function tierOf(entity) {
   return entity?._tier || 'active';
 }
 
-export function wakeEntity(world, entity, seconds = ACTIVATION.wakeSeconds) {
+export function wakeEntity(world, entity, seconds = ACTIVATION.wakeSeconds, tier = 'active') {
   if (!entity || !world) return;
   entity._wakeUntil = Math.max(entity._wakeUntil || 0, world.time + seconds);
-  entity._tier = 'active';
+  entity._wakeTier = tier;
+  if (tier === 'active' || !entity._tier || entity._tier === 'cold') entity._tier = tier;
 }
 
 export function activationUpdate(world) {
@@ -41,15 +42,17 @@ export function activationUpdate(world) {
     const t = e.get('team');
     if (!t || !e.get('unit')) continue;
     if (t.faction === 'player' || e.get('ai')?.directControl) { e._tier = 'active'; continue; }
-    if (e._wakeUntil && world.time < e._wakeUntil) { e._tier = 'active'; continue; }
+    const waking = e._wakeUntil && world.time < e._wakeUntil;
+    if (waking && e._wakeTier === 'active') { e._tier = 'active'; continue; }
     const tr = e.get('transform');
-    if (!tr || !playerPos.length) { e._tier = 'cold'; continue; }
+    if (!tr || !playerPos.length) { e._tier = waking ? 'warm' : 'cold'; continue; }
     let d = Infinity;
     for (const p of playerPos) {
       const dd = dist2(p.x, p.z, tr.x, tr.z);
       if (dd < d) d = dd;
     }
     e._tierDist = d;
-    e._tier = d <= ACTIVATION.activeRadius ? 'active' : (d <= ACTIVATION.warmRadius ? 'warm' : 'cold');
+    // 枪声/爆炸唤醒只保证到 warm（5Hz 调查），避免在 500m 外一枪把整片敌人同时拉满活跃造成尖峰。
+    e._tier = d <= ACTIVATION.activeRadius ? 'active' : ((d <= ACTIVATION.warmRadius || waking) ? 'warm' : 'cold');
   }
 }

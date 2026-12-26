@@ -182,7 +182,7 @@ export function emitGunshot(world, shooter, weaponDef) {
     if (!lt) continue;
     const d = dist2(st.x, st.z, lt.x, lt.z);
     if (d > radius) continue;
-    wakeEntity(world, listener, 12);
+    wakeEntity(world, listener, 12, 'warm');
     const err = d * hearing.positionErrorRatio;
     const obs = {
       source: listener.id, sourceFaction: listener.get('team').faction,
@@ -219,7 +219,7 @@ export function emitExplosionObservation(world, x, y, z, ownerFaction) {
     if (!lt) continue;
     const d = dist2(x, z, lt.x, lt.z);
     if (d > hearing.explosionRadius) continue;
-    wakeEntity(world, listener, 10);
+    wakeEntity(world, listener, 10, 'warm');
     const ai = listener.get('ai');
     if (ai) {
       ai.alert = 1;

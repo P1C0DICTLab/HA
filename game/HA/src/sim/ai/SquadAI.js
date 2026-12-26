@@ -140,6 +140,7 @@ function updateEnemySquad(world, squadId, members, dt) {
       if (!world._enemyRetreat) world._enemyRetreat = {};
       world._enemyRetreat[squadId] = true;
       for (const m of alive) {
+        if (tierOf(m) === 'cold') continue;
         const ai = m.get('ai');
         ai.orderType = 'retreat';
         ai.trigger = false;

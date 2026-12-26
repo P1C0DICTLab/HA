@@ -327,6 +327,18 @@ export class BlockStore {
     const ix = Math.floor(x / cs), iz = Math.floor(z / cs);
     const col = this.columns.get(this.colKey(ix, iz));
     if (!col || !col.size) return { surface: groundY, clear: Infinity, groundY, blocks: 0 };
+    // 单方块列快速路径（散落方块/矮掩体等占绝大多数，避免 Array.from+sort 与两次循环分配）。
+    if (col.size === 1) {
+      let iy = 0;
+      for (const v of col) { iy = v; break; }
+      const b = this.blocks.get(ix + ',' + iy + ',' + iz);
+      if (!b) return { surface: groundY, clear: Infinity, groundY, blocks: 0 };
+      const bottom = iy * cs, top = bottom + cs;
+      if (b.bridge) return { surface: Math.max(groundY, top), clear: Infinity, groundY, blocks: 1 };
+      const surface = bottom <= groundY + STEP_HEIGHT + 1e-6 ? Math.max(groundY, top) : groundY;
+      const ceiling = bottom > surface + 1e-6 ? bottom : Infinity;
+      return { surface, clear: ceiling === Infinity ? Infinity : Math.max(0, ceiling - surface), groundY, blocks: 1 };
+    }
     const iys = Array.from(col).sort((a, b) => a - b);
     const baseKey = ix + ',';
     let surface = groundY;

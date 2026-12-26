@@ -4,6 +4,7 @@ import { OrbitController } from './OrbitController.js';
 import { clamp } from '../core/math.js';
 import { activeWeapon, bodyProfile } from '../sim/components/index.js';
 import { nextObjectiveTarget } from '../sim/systems/MissionSystem.js';
+import { tierOf } from '../sim/systems/ActivationSystem.js';
 
 /**
  * 统一世界渲染：2.5D RTS 正交视角、3D 轨道视角、单兵第三人称视角。
@@ -1408,8 +1409,9 @@ syncPods() {
       }
       if (pts.length < 2) continue;
       const isPlayer = e.get('team')?.faction === 'player';
+      const sleeping = !isPlayer && tierOf(e) === 'cold';
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x35f0ff : 0xff5a4a, transparent: true, opacity: ai.pathPartial ? 0.65 : 0.92, depthTest: false });
+      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x35f0ff : (sleeping ? 0x777777 : 0xff5a4a), transparent: true, opacity: sleeping ? 0.3 : (ai.pathPartial ? 0.65 : 0.92), depthTest: false });
       const line = new THREE.Line(geo, mat);
       line.renderOrder = 20;
       this.visionGroup.add(line);
@@ -1430,7 +1432,8 @@ syncPods() {
         pts.push(new THREE.Vector3(tr.x + Math.cos(a) * r, tr.y + 0.08, tr.z + Math.sin(a) * r));
       }
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x7dffb0 : 0xff6a6a, transparent: true, opacity: 0.75, depthTest: false });
+      const sleeping = !isPlayer && tierOf(e) === 'cold';
+      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x7dffb0 : (sleeping ? 0x777777 : 0xff6a6a), transparent: true, opacity: sleeping ? 0.35 : 0.75, depthTest: false });
       const ring = new THREE.Line(geo, mat);
       ring.renderOrder = 20;
       this.visionGroup.add(ring);
