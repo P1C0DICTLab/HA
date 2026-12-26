@@ -132,3 +132,7 @@
 - 新增 `src/cloud/CloudService.js`（Supabase CDN 按需加载）与 `supabase/ha_cloud_saves.sql`；主菜单/设置新增「登录 / 云存档」，邮箱+密码可选登录，单账号单槽位云存档 100 KB 限额，手动上传/恢复（恢复需确认，任务中禁用）。`index.html` 升至 `?v=81`。
 ## v82 修复（keyup 异常 + 登录错误提示）
 - `App.releaseKey` 对无 `key` 的 keyup 事件安全返回；Supabase 登录错误按 `error_code` 细分（邮箱未验证、凭据错误、密码过短、限流等）。`index.html` 升至 `?v=82`。
+## v83 更新（云存档界面重构 + 多槽位 + 压缩 + 头像 + 缓存）
+- `CloudService.js` 重写为多槽位 CRUD + 本地缓存 + 头像资料；新增 `SaveCodec.js` 实现 JSON/列式紧凑结构/deflate/组合编码自动对比并选最小存储；`ha_cloud_saves.sql` 迁移为 `(user_id, slot_id)` 多槽位并新增用户级 100 KB 配额触发器与 `ha_cloud_profiles.avatar_url`。
+- 主菜单登录入口改为左上角固定账号组件；登录/注册页与云存档面板重做视觉与交互（槽位恢复/覆盖/改名/删除、压缩检测结果、头像预览与保存）；有缓存时打开面板不联网，仅「刷新数据」强制同步。
+- 需在 Supabase SQL Editor 重新执行 `supabase/ha_cloud_saves.sql`（幂等，会保留并迁移旧单槽存档）。`index.html` 升至 `?v=83`。

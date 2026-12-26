@@ -321,3 +321,10 @@ game/HA/
 - 修复 `App.releaseKey` 在收到没有 `key` 字段的 keyup 事件（浏览器自动填充/输入法/密码管理器等）时读取 `undefined.toLowerCase()` 抛错刷屏的问题；现在会安全忽略空按键并确保 `this.keys` 存在。
 - 登录错误识别补充 Supabase `error_code`（如 `email_not_confirmed`、`invalid_credentials`、`weak_password`、`rate_limit` 等），确保明确提示「邮箱尚未验证」等中文原因。
 - `index.html` 版本升至 `?v=82`。
+## v83 更新（云存档界面重构 + 多槽位 + 压缩 + 头像 + 缓存）
+- 主菜单登录/云存档入口从右侧操作栏移至左上角固定账号组件，显示头像、邮箱与在线状态；点击直接打开云存档面板。设置页保留备用入口。
+- 新增 `src/cloud/SaveCodec.js`：上传前同时评估 `json`、`ha-col+json`（列式紧凑结构）、`deflate+base64`、`ha-col+deflate+base64`，自动选择存储字节数最小的编码上传，并在界面展示各方案体积与最终采用方案；解压带 1 MB 上限保护。
+- 云存档改为多槽位：支持一键保存当前存档、恢复（二次确认）、覆盖、改名、删除；每账号总配额 100 KB，客户端预检 + 服务端触发器按用户汇总强制（advisory lock 防并发绕过）；旧单槽位 `ha_cloud_saves` 自动迁移为「旧云存档」槽位。
+- 新增 `ha_cloud_profiles` 表保存用户头像链接 `avatar_url`：支持外链 http/https 图片、实时预览、保存/恢复默认，加载失败自动回退字母头像，不占云存档配额。
+- 云存档数据按用户缓存在本地：登录后首次无缓存才同步一次，之后打开面板直接秒开缓存；仅点击「刷新数据」时重新联网。登录/退出/上传/改名/删除/头像保存会同步更新缓存。
+- 重做登录/注册与云存档面板视觉（双栏账号区 + 槽位列表、配额进度条、压缩检测结果、槽位卡片操作）；`index.html` 版本升至 `?v=83`。需重新执行最新 `supabase/ha_cloud_saves.sql`。
