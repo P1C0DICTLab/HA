@@ -80,3 +80,9 @@
   - 命中公式整理为 4 个乘区：基础命中 × 距离/掩体/瞄准 × 状态合并 × 环境；玩家克隆体基础命中保底 0.88、移动/冲刺惩罚减轻、最终命中下限 0.3；敌人沿用 base 0.62 与上下限。
 - **风沙视觉同源（WorldView）**：沙尘粒子改为相机/观察点附近 160m 立方体循环（原铺满整张地图导致看不见）；沙暴强度同时驱动雾浓度/雾距离收紧/背景偏黄，晴天恢复原样。
 - `index.html` 资源版本 `?v=58`，import map 增加 `ActivationSystem.js`。
+
+## v59 更新（性能与手感：寻路/视野预计算 + 激活补充 + 世界查询缓存）
+- P2 寻路/视野：PathService tile 预采样坡度与地形代价值缓存并供 A* 复用；MovementSystem 的 noteVision 按小队 0.7s 节流（22m）；≤70m 只做直线检测，长距走视野窗口 A*；窗口续算沿用 travelCost。
+- 激活补充：wakeEntity 支持 warm 分级，枪声/爆炸只唤醒 warm（受击/伤害仍 active）；SquadAI 敌方溃退跳过 cold；F1 调试中休眠敌人路径线与胶囊圆环灰显。
+- 性能：World 每 tick 查询缓存（queryTeam/querySquad/squadMembers/squadCaptain/squadReceiver/squadCommander），tick 开始与 spawn/remove 时清空；emitGunshot 每监听者 0.3s 节流；沙尘粒子改整体平移回绕不再逐点改顶点；BlockStore 单列列快路径。
+- index.html 资源版本 ?v=59。
