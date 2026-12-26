@@ -70,4 +70,7 @@ export class GameSession {
   get reserve() { return this.session.reserve || []; }
   get pods() { return this.session.pods || []; }
   get pointWarnings() { return this.session.pointWarnings || []; }
+  get awaitingDrop() { return !!this.session.awaitingDrop; }
+  get drop() { return this.session.drop || null; }
+  get extractionSites() { return this.session.extractionSites || []; }
 }

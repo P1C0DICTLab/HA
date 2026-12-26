@@ -34,6 +34,34 @@ export function extractionAvailable(s) {
   return pending.every(o => o.requiresExtraction && o.holderId);
 }
 
+/** 撤离站点列表：新多站点机制优先；旧单点 session 自动包装成一个站点，保持兼容。 */
+function extractionSitesOf(world, s) {
+  if (Array.isArray(s.extractionSites) && s.extractionSites.length) return s.extractionSites;
+  const z = world.get(s.extractionZoneId);
+  const t = z?.get('transform');
+  if (!z || !t) return [];
+  s.extractionSites = [{
+    id: 'EX1', label: '撤离点', x: t.x, z: t.z, radius: s.extractionRadius || 40,
+    zoneId: s.extractionZoneId, state: 'idle', pod: null, holdTimer: 0
+  }];
+  return s.extractionSites;
+}
+
+function pickExtractionSite(world, s, fromX, fromZ) {
+  const sites = extractionSitesOf(world, s);
+  const usable = sites.filter(site => site.state !== 'destroyed' && site.state !== 'used');
+  if (!usable.length) return null;
+  // 已有返回舱在降/已落地 → 优先指向那里
+  const withPod = usable.find(site => site.pod && (site.pod.state === 'falling' || site.pod.state === 'landed'));
+  if (withPod) return withPod;
+  let best = usable[0], bestD = Infinity;
+  for (const site of usable) {
+    const d = dist2(site.x, site.z, fromX, fromZ);
+    if (d < bestD) { bestD = d; best = site; }
+  }
+  return best;
+}
+
 /** 当前最应该立刻处理的目标，供 HUD 指引与地图信标使用。 */
 export function nextObjectiveTarget(world, s) {
   if (!s || s.status !== 'active') return null;
@@ -48,16 +76,21 @@ export function nextObjectiveTarget(world, s) {
   // 携带任务物品的目标不再需要地图信标；优先指引仍在地面上的目标。
   const actionable = pending.filter(o => !(o.requiresExtraction && o.holderId));
   const obj = actionable[0] || pending[0];
+  const extTarget = () => {
+    const site = pickExtractionSite(world, s, centroid.x, centroid.z);
+    if (site) return { x: site.x, z: site.z, kind: 'extraction' };
+    const zone = world.get(s.extractionZoneId);
+    const t = zone?.get('transform');
+    return t ? { x: t.x, z: t.z, kind: 'extraction' } : null;
+  };
   if (!obj) {
     if (!s.extractionUnlocked) return null;
-    const zone = world.get(s.extractionZoneId);
-    const t = zone?.get('transform');
-    return t ? { x: t.x, z: t.z, label: '撤离', kind: 'extraction' } : null;
+    const t = extTarget();
+    return t ? { ...t, label: '撤离' } : null;
   }
   if (obj.requiresExtraction && obj.holderId) {
-    const zone = world.get(s.extractionZoneId);
-    const t = zone?.get('transform');
-    return t ? { x: t.x, z: t.z, label: `${obj.label} · 带回撤离点`, kind: 'extraction', objective: obj } : null;
+    const t = extTarget();
+    return t ? { ...t, label: `${obj.label} · 带回撤离点`, objective: obj } : null;
   }
   if (obj.zoneId) {
     const zone = world.get(obj.zoneId);
@@ -209,29 +242,77 @@ function updateLoot(world, s, dt) {
   }
 }
 
+/** 玩家长按 Y 确认后，在指定空闲站点呼叫返回舱降落。 */
+export function callReturnPod(world, s, site) {
+  if (!world || !s || !site || site.state !== 'idle' || !s.extractionUnlocked) return false;
+  const cfg = world.config.drop || {};
+  const returnHp = s.returnPodHp || cfg.returnPodHp || 6000;
+  const fallTime = s.returnPodFallTime || cfg.returnPodFallTime || 2.5;
+  site.state = 'calling';
+  site.holdTimer = 0;
+  site.promptCall = false;
+  site.pod = {
+    id: 'RET-' + site.id, siteId: site.id, state: 'falling', hp: returnHp, maxHp: returnHp,
+    fallUntil: world.time + fallTime, fallStart: (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+    fallMs: fallTime * 1000, holdTimer: 0
+  };
+  world.notify(`${site.label}：返回舱正在降落（${site.radius || s.extractionRadius || 40}m 撤离圈）`, 'info');
+  world.eventBus.emit('returnPodIncoming', { siteId: site.id, x: site.x, z: site.z });
+  return true;
+}
+
+/** 当前是否有可呼叫返回舱的空闲站点（玩家单位在圈内且撤离已解锁）。 */
+export function extractionPromptSite(world, s) {
+  if (!world || !s || !s.extractionUnlocked) return null;
+  for (const site of extractionSitesOf(world, s)) {
+    if (site.state !== 'idle') continue;
+    const zone = world.get(site.zoneId);
+    if (!zone) continue;
+    for (const e of world.queryTeam('player')) {
+      if (e.get('health')?.downed) continue;
+      const t = e.get('transform');
+      if (t && zoneContains(zone, t)) return site;
+    }
+  }
+  return null;
+}
 function updateExtraction(world, s, dt) {
   const allDone = s.objectives.every(o => o.done);
   const carryReady = extractionAvailable(s);
+  const sites = extractionSitesOf(world, s);
   if ((allDone || carryReady) && !s.extractionUnlocked) {
     s.extractionUnlocked = true;
-    const z = world.get(s.extractionZoneId);
-    if (z) z.get('zone').active = true;
-    world.notify(allDone ? '所有目标完成：撤离点已激活' : '任务物品已取得：撤离点已激活，带回后完成目标', 'good');
+    for (const site of sites) {
+      const z = world.get(site.zoneId);
+      if (z) z.get('zone').active = true;
+    }
+    world.notify(allDone ? '所有目标完成：撤离站点已激活（进入任意站点呼叫返回舱）' : '任务物品已取得：撤离站点已激活，带回后完成目标', 'good');
     world.eventBus.emit('extractionUnlocked', s.extractionPoint);
   }
   if (!s.extractionUnlocked) return;
-  const zones = [];
-  const main = world.get(s.extractionZoneId);
-  if (main?.get('zone')?.active) zones.push({ key: 'main', zone: main, pod: null });
-  for (const pod of s.pods || []) {
-    if (!pod.active || pod.boarded >= pod.capacity) continue;
-    const zone = world.get(pod.zoneId);
-    if (zone?.get('zone')?.active) zones.push({ key: pod.id, zone, pod });
-  }
-  for (const entry of zones) {
-    const { key, zone, pod } = entry;
+  const cfg = world.config.drop || {};
+  const returnHp = s.returnPodHp || cfg.returnPodHp || 6000;
+  const fallTime = s.returnPodFallTime || cfg.returnPodFallTime || 2.5;
+  const holdTime = s.extractionHold || 5;
+  const edgeMin = cfg.returnPodEdgeMin || 0.6;
+  const edgeMax = cfg.returnPodEdgeMax || 0.85;
+
+  for (const site of sites) {
+    if (site.state === 'destroyed' || site.state === 'used') continue;
+    const zone = world.get(site.zoneId);
+    if (!zone) continue;
     const zt = zone.get('transform');
-    const z = zone.get('zone');
+    const zcomp = zone.get('zone');
+    const radius = site.radius || s.extractionRadius || 40;
+    let anyInside = false;
+    for (const e of world.queryTeam('player')) {
+      const h = e.get('health');
+      if (h?.downed) continue;
+      const t = e.get('transform');
+      if (t && zoneContains(zone, t)) { anyInside = true; break; }
+    }
+
+    // 防空威胁：对所有站点生效，只影响倒计时速度
     let antiAirThreat = 0;
     if (s.extractionAntiAir) {
       for (const e of world.entities.values()) {
@@ -241,33 +322,119 @@ function updateExtraction(world, s, dt) {
       }
       if (antiAirThreat && (!s._antiAirWarnAt || world.time - s._antiAirWarnAt > 6)) {
         s._antiAirWarnAt = world.time;
-        world.notify(`撤离点处于防空威胁：${antiAirThreat} 个敌军在 500 米内，撤离速度减半`, 'warn');
+        world.notify(`撤离站点处于防空威胁：${antiAirThreat} 个敌军在 500 米内，登舱速度减半`, 'warn');
       }
     }
     const rate = antiAirThreat ? 0.5 : 1;
-    const inside = new Set();
+
+    // ① 空闲站点：玩家进入后只提示"长按 Y 确认"，由玩家确认（App 调用 callReturnPod）才呼叫返回舱
+    if (site.state === 'idle') {
+      site.promptCall = anyInside;
+      continue;
+    }
+
+    const pod = site.pod;
+    if (!pod) continue;
+
+    // ② 降落动画结束 → 着陆开舱门
+    if (pod.state === 'falling' && world.time >= pod.fallUntil) {
+      pod.state = 'landed';
+      pod.landedAt = world.time;
+      // 落舱清场：站点 15m 内草/树清除
+      if (world.mapService?.decor?.length) {
+        const dr = 15;
+        for (const d of world.mapService.decor) {
+          if (d.alive && Math.hypot(d.x - site.x, d.z - site.z) <= dr) d.alive = false;
+        }
+        world.decorDirty = true;
+      }
+      world.addEffect({ kind: 'explosion', x: site.x, y: (world.mapService.getHeightAt?.(site.x, site.z) || 0) + 1, z: site.z, radius: 10, color: 0x9fe8ff, life: 1.0 });
+      world.notify(`${site.label}：返回舱已着陆，${holdTime} 秒后一次撤离圈内全部单位`, 'good');
+      world.eventBus.emit('returnPodLanded', { siteId: site.id, x: site.x, z: site.z });
+    }
+    if (pod.state !== 'landed') continue;
+
+    // ③ 敌人射击返回舱（落地后才可被击毁）：110m 内、有视线的敌人持续输出
+    {
+      let dps = 0;
+      const gy = (world.mapService.getHeightAt?.(site.x, site.z) || 0);
+      for (const e of world.entities.values()) {
+        if (!e.alive || !e.get('unit')) continue;
+        if (e.get('team')?.faction === 'player') continue;
+        const et = e.get('transform');
+        if (!et) continue;
+        const dist = Math.hypot(et.x - site.x, et.z - site.z);
+        if (dist > 110) continue;
+        const los = world.mapService.losCached ? world.mapService.losCached(et.x, (et.y || gy) + 1.4, et.z, site.x, gy + 2.5, site.z) : true;
+        if (los) dps += 8;
+      }
+      if (dps > 0) {
+        pod.hp = Math.max(0, pod.hp - dps * dt);
+        if (pod.hp <= 0) {
+          pod.state = 'destroyed';
+          site.state = 'destroyed';
+          site.pod = pod;
+          world.addEffect({ kind: 'explosion', x: site.x, y: gy + 2, z: site.z, radius: 16, color: 0xff8a5a, life: 1.2 });
+          if (world.mapService.decor?.length) {
+            for (const d of world.mapService.decor) {
+              if (d.alive && Math.hypot(d.x - site.x, d.z - site.z) <= 16) d.alive = false;
+            }
+            world.decorDirty = true;
+          }
+          world.notify(`${site.label}：返回舱被击毁！该站点报废，请前往其他站点再叫`, 'bad');
+          world.eventBus.emit('returnPodDestroyed', { siteId: site.id, x: site.x, z: site.z });
+          continue;
+        }
+      }
+    }
+
+    // ④ 自动站位：圈内单位（AI 与空闲的玩家接管单位）自动走到 0.6R–0.85R 边缘，不挤在中心（火箭喷流下方）
     for (const e of world.queryTeam('player')) {
       const h = e.get('health');
       if (h?.downed) continue;
       const t = e.get('transform');
-      if (!t) continue;
-      const timerKey = key === 'main' ? e.id : `${key}:${e.id}`;
-      if (!zoneContains(zone, t)) {
-        s.extractionTimers.set(timerKey, 0);
-        continue;
-      }
-      inside.add(e.id);
-      const timer = (s.extractionTimers.get(timerKey) || 0) + dt * rate;
-      s.extractionTimers.set(timerKey, timer);
-      if (timer >= (s.extractionHold || 5)) {
-        extractUnit(world, s, e, pod);
-        if (pod && (!pod.active || pod.boarded >= pod.capacity)) break;
+      if (!t || !zoneContains(zone, t)) continue;
+      const dx = t.x - site.x, dz = t.z - site.z;
+      const d = Math.hypot(dx, dz);
+      const ban = Math.max(s.returnPodCenterBan || 8, radius * edgeMin);
+      if (d < ban) {
+        const ang = d > 0.1 ? Math.atan2(dz, dx) : (e.id.length % 7) * 0.9;
+        const targetR = radius * ((edgeMin + edgeMax) / 2);
+        const tx = site.x + Math.cos(ang) * targetR, tz = site.z + Math.sin(ang) * targetR;
+        const ai = e.get('ai');
+        if (ai && !ai.directControl) {
+          ai.moveTarget = { x: tx, z: tz };
+          ai.path = [{ x: tx, z: tz }];
+          ai.pathIndex = 0;
+          ai.pathGoal = { x: tx, z: tz };
+          ai.pathPartial = false;
+          ai.holdPos = { x: tx, z: tz };
+        } else if (ai && ai.directControl && !ai.input) {
+          // 玩家接管但未输入移动时也轻推离开落点
+          const k = 1.2 * dt;
+          t.x += ((dx / Math.max(0.1, d)) || Math.cos(ang)) * k;
+          t.z += ((dz / Math.max(0.1, d)) || Math.sin(ang)) * k;
+        }
       }
     }
-    z.progress = inside.size ? Math.min(1, Math.max(...[...inside].map(id => {
-      const timerKey = key === 'main' ? id : `${key}:${id}`;
-      return (s.extractionTimers.get(timerKey) || 0) / (s.extractionHold || 5);
-    }))) : 0;
+
+    // ⑤ 登舱倒计时：圈内有人时累加；结束时一次撤离圈内所有单位（不分小队）
+    if (anyInside) pod.holdTimer += dt * rate;
+    else pod.holdTimer = Math.max(0, pod.holdTimer - dt * 0.5);
+    const prog = Math.min(1, pod.holdTimer / holdTime);
+    zcomp.progress = prog;
+    if (pod.holdTimer >= holdTime) {
+      const evac = world.queryTeam('player').filter(e => !e.get('health')?.downed && zoneContains(zone, e.get('transform')));
+      const podRef = { id: site.id, capacity: Infinity, active: true };
+      for (const e of evac) extractUnit(world, s, e, podRef);
+      podRef.active = false;
+      pod.state = 'leaving';
+      site.state = 'used';
+      zcomp.active = false;
+      zcomp.progress = 1;
+      world.notify(`${site.label}：返回舱载着 ${evac.length} 人升空撤离`, 'good');
+      world.eventBus.emit('returnPodLeft', { siteId: site.id, x: site.x, z: site.z, count: evac.length });
+    }
   }
 }
 
@@ -391,7 +558,7 @@ export function finishMission(world, s, success, reason) {
   const podCapacity = Math.max(1, econ.returnPodCapacity || 10);
   const podExtracted = s.extracted.filter(u => u.pod).length;
   const podsUsed = new Set(s.extracted.map(u => u.pod).filter(Boolean)).size;
-  const podsNeeded = podExtracted ? Math.max(podsUsed, Math.ceil(podExtracted / podCapacity)) : 0;
+  const podsNeeded = podExtracted ? Math.max(1, podsUsed) : 0; // 巨型一次性返回舱：一个舱一次带走所有人，按站点舱数计费
   const returnPodCost = podsNeeded * (econ.returnPodBase || 0) + (econ.returnPodPerPerson || 0) * podExtracted;
   const money = Math.max(0, base + extractionBonus + lootMoney + lootValue - returnPodCost);
   // 未撤离的单位在任务结束时视为失踪/损失

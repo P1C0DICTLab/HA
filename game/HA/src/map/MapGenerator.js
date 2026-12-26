@@ -40,7 +40,6 @@ export class MapGenerator {
     const rng = new Rng(seed);
     const hf = new HeightField(seed);
     const offsets = new OffsetStore();
-    const blocks = new BlockStore(cfg.verticalStep || 0.125);
     const biome = mapCfg.biome || 'temperate';
     const biomeDef = cfg.biomes[biome] || cfg.biomes.temperate;
     const features = [];
@@ -51,6 +50,13 @@ export class MapGenerator {
     let fid = 0;
 
     const base = (x, z) => hf.sample(x, z) + offsets.heightAt(x, z);
+    // 0.5m 体素方块：材质来自 data/blocks.json；地面采样用于自动补地基。
+    const blocks = new BlockStore({
+      cell: this.data.blocks?.cell || 0.5,
+      materials: this.data.blocks?.materials,
+      featureMaterial: this.data.blocks?.featureMaterial,
+      groundAt: (x, z) => base(x, z)
+    });
     const key = (ix, iz) => ix + ',' + iz;
     const inMap = (x, z, margin = 10) => x > -half + margin && x < half - margin && z > -half + margin && z < half - margin;
 
@@ -118,7 +124,7 @@ export class MapGenerator {
         color: opts.color || null, outpostId: opts.outpostId || null,
         hp: opts.hp || undefined, blocks: true, deck: opts.deck
       });
-      if (opts.blocks !== false) blocks.addBox(x, z, w, d, base(x, z), h, f);
+      if (opts.blocks !== false) blocks.addBox(x, z, w, d, base(x, z), h, f, { hidden: !!opts.hidden });
       return f;
     };
     const addWall = (x, z, w, d, h, opts = {}) => addBoxFeature('wall', x, z, w, d, h, {
@@ -278,7 +284,11 @@ export class MapGenerator {
             if (Math.hypot(ix + 0.5 - p.x, iz + 0.5 - p.z) > w / 2) continue;
             roadCells.add(key(ix, iz));
             const cur = base(ix + 0.5, iz + 0.5);
-            if (cur < waterLevel - 0.05) bridgeCells.set(key(ix, iz), waterLevel + 0.75);
+            if (cur < waterLevel - 0.05) {
+              // 桥面高度对齐 0.5m 体素网格，桥体由 blocks 组成（可被炸毁）。
+              const deckTop = Math.ceil((waterLevel + 0.75) / 0.5) * 0.5;
+              bridgeCells.set(key(ix, iz), deckTop);
+            }
             else offsets.addDelta(ix, iz, (targetH - cur) * 0.85);
           }
         }
@@ -298,6 +308,26 @@ export class MapGenerator {
             color: '#8a8377', hp: 3000, blocks: false, deck: waterLevel + 0.75
           });
           bridgeStart = null;
+        }
+      }
+    }
+
+    // ---- 桥体方块：每个桥面 1m 格拆成 4 个 0.5m 体素，作为可破坏的 blocks ----
+    {
+      const bridgeFeatures = features.filter(f => f.kind === 'bridge');
+      const deckTop = Math.ceil((waterLevel + 0.75) / 0.5) * 0.5;
+      for (const ck of bridgeCells.keys()) {
+        const [mx, mz] = ck.split(',').map(Number);
+        let owner = null, best = 12;
+        for (const f of bridgeFeatures) {
+          const d = Math.hypot(f.x - (mx + 0.5), f.z - (mz + 0.5));
+          if (d < best) { best = d; owner = f; }
+        }
+        for (let dx = 0; dx < 2; dx++) for (let dz = 0; dz < 2; dz++) {
+          const bx = mx * 2 + dx, bz = mz * 2 + dz;
+          blocks.addBlock(bx, Math.round(deckTop / 0.5) - 1, bz, {
+            mat: 'bridge', feature: owner, bridge: true, hp: owner ? Math.max(300, owner.hp / 8) : 1200
+          });
         }
       }
     }
@@ -365,6 +395,42 @@ export class MapGenerator {
       extractionZones.push({ ...z, id: 'EXT' + (i + 1), label: ['东侧', '西侧', '南侧'][i] });
     }
 
+    // ---- 纯视觉装饰（草 / 低模树）：无碰撞箱；位置由种子确定；避开水/道路/建筑方块外扩 1m/撤离站点/据点 ----
+    const decor = [];
+    const extRadius = (mission.extraction?.radius || 40) + 2;
+    const nearBlock = (x, z, pad = 1) => {
+      for (const [ox, oz] of [[0, 0], [pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
+        if (blocks.hasColumn(x + ox, z + oz) || blocks.hasColumn(x + ox - 0.5, z + oz) || blocks.hasColumn(x + ox + 0.5, z + oz)) return true;
+      }
+      return false;
+    };
+    const decorAllowed = (x, z) => {
+      if (!inMap(x, z, 8)) return false;
+      if (isWaterLocal(x, z)) return false;
+      if (roadCells.has(key(Math.floor(x), Math.floor(z))) || bridgeCells.has(key(Math.floor(x), Math.floor(z)))) return false;
+      if (nearBlock(x, z, 1)) return false;
+      if (extractionZones.some(ez => Math.hypot(ez.x - x, ez.z - z) < extRadius)) return false;
+      if (outposts.some(op => Math.hypot(op.x - x, op.z - z) < op.radius + 2)) return false;
+      return true;
+    };
+    const treeTarget = Math.max(120, Math.min(260, Math.round(size / 5)));
+    let treePlaced = 0;
+    for (let i = 0; i < treeTarget * 10 && treePlaced < treeTarget; i++) {
+      const x = rng.range(-half + 12, half - 12), z = rng.range(-half + 12, half - 12);
+      if (!decorAllowed(x, z)) continue;
+      decor.push({ type: 'tree', x, y: base(x, z), z, rot: rng.range(0, Math.PI * 2), scale: rng.range(0.85, 1.45), alive: true, tint: rng.next() < 0.5 ? '#3f6b3a' : '#47703d' });
+      treePlaced++;
+    }
+    const grassTarget = Math.max(3000, Math.min(7000, Math.round(size * size / 115)));
+    let grassPlaced = 0;
+    for (let i = 0; i < grassTarget * 5 && grassPlaced < grassTarget; i++) {
+      const x = rng.range(-half + 6, half - 6), z = rng.range(-half + 6, half - 6);
+      if (!decorAllowed(x, z)) continue;
+      if (rng.next() > 0.82) continue; // 稀疏分布，避免均匀铺满
+      decor.push({ type: 'grass', x, y: base(x, z), z, rot: rng.range(0, Math.PI * 2), scale: rng.range(0.85, 1.5), alive: true, tint: rng.next() < 0.5 ? '#6f8f4a' : '#7f9a53' });
+      grassPlaced++;
+    }
+
     // ---- 补给 / 敌人生成点 ----
     const lootSpots = [];
     for (const op of outposts) {
@@ -391,7 +457,7 @@ export class MapGenerator {
     const mapService = new MapService({
       size, half, biome, biomeDef, heightField: hf, offsets, blocks, features,
       waterLevel, roadCells, fieldCells, swampCells, bridgeCells,
-      outposts, insertionZones, extractionZones, lootSpots, enemySpots,
+      outposts, insertionZones, extractionZones, lootSpots, enemySpots, decor,
       river, mission, mapgen: cfg
     });
     // 超大沙盒地图用更粗的寻路网格，避免 1M 格 A* 与建图开销拖垮帧率。

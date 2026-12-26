@@ -187,6 +187,185 @@ export function applyPlan(campaign, plan) {
   }
 }
 
+/**
+ * 仓库 / 背包格子渲染时的“手持扣除”视图：手持物品被视为已离开源格、占用鼠标上的额外储存格。
+ * 只在 UI 层扣除数量（整叠拿空时源格留洞，不回填不重排），战役存档在放下成功前保持原样。
+ */
+export function overlayHandSlots(slots, hand, source, cloneId = '') {
+  if (!hand || hand.source !== source || !Array.isArray(slots)) return slots;
+  if (source !== 'warehouse' && (hand.cloneId || '') !== (cloneId || '')) return slots;
+  let left = Math.max(1, Math.floor(hand.count || 1));
+  let changed = false;
+  const out = slots.map(slot => {
+    if (!slot || left <= 0) return slot;
+    if (slot.kind !== hand.kind || slot.name !== hand.name) return slot;
+    const total = Math.max(1, Math.floor(slot.count || 1));
+    const take = Math.min(total, left);
+    left -= take;
+    changed = true;
+    if (take >= total) return null;
+    return { ...slot, count: total - take };
+  });
+  return changed ? out : slots;
+}
+
+/**
+ * MC 式鼠标操作计划（纯函数，不碰存档）：
+ *  - 左键空手：整叠拿起；左键手持：空格/同类放下合并，不同类交换（跨容器），装备槽按类型校验。
+ *  - 右键空手：拿一半（向上取整）；右键手持：放 1 个。
+ *  - 同容器内不同物品重排无意义，返回 noop（继续留在光标上）。
+ * 返回 op: 'return'（放回原位/取消）、'noop'（不做任何事）、单步 op（带 args）或 'steps'（原子复合，失败整体回滚）。
+ */
+export function planGuiAction(held, target, { button = 'left' } = {}) {
+  if (!held || !SOURCES.includes(held.source) || !KINDS.includes(held.kind) || !held.name) {
+    return { ok: false, reason: '手持物品无效' };
+  }
+  if (!target || !SOURCES.includes(target.source)) return { ok: false, reason: '放置目标无效' };
+  const heldCount = Math.max(1, Math.floor(held.count || 1));
+  const right = button === 'right';
+  const n = right ? 1 : heldCount;
+  const th = held.cloneId || '';
+  const tt = target.cloneId || '';
+  const tCount = Math.max(0, Math.floor(target.count || 0));
+
+  // 放回装备槽原位（该槽位在视图中已被“拿起”留空）
+  if (held.source === 'slot' && target.source === 'slot' && held.slot === target.slot && th === tt) {
+    return { ok: true, op: 'return' };
+  }
+
+  // ---------- 空格
+  if (!target.name) {
+    if (target.source === 'slot') return { ok: false, reason: '该槽位不接受此类物品' };
+    if (held.source === 'slot') {
+      if (target.source !== 'warehouse') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
+      return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
+    }
+    if (held.source === 'warehouse') {
+      if (target.source === 'warehouse') return { ok: true, op: 'return' };
+      if (!tt) return { ok: false, reason: '未选择角色' };
+      return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+    }
+    // held backpack
+    if (target.source === 'warehouse') return { ok: true, op: 'transferToWarehouse', args: [th, held.kind, held.name, n], placed: n, countMode: 'n' };
+    if (!tt) return { ok: false, reason: '未选择角色' };
+    if (tt === th) return { ok: true, op: 'return' };
+    return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+  }
+
+  const sameItem = target.kind === held.kind && target.name === held.name;
+
+  // ---------- 同类合并
+  if (sameItem) {
+    if (target.source === 'slot') {
+      if (held.source === 'slot') return { ok: true, op: 'return' };
+      return { ok: true, op: 'return' };
+    }
+    if (target.source === 'warehouse') {
+      if (held.source === 'warehouse') return { ok: true, op: 'return' };
+      if (held.source === 'backpack') return { ok: true, op: 'transferToWarehouse', args: [th, held.kind, held.name, n], placed: n, countMode: 'n' };
+      return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
+    }
+    // target backpack
+    if (held.source === 'slot') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
+    if (!tt) return { ok: false, reason: '未选择角色' };
+    if (held.source === 'backpack' && th === tt) return { ok: true, op: 'return' };
+    return { ok: true, op: 'transferToClone', args: [tt, held.kind, held.name, n], placed: n, countMode: 'n' };
+  }
+
+  // ---------- 不同物品：右键不做任何事
+  if (right) return { ok: true, op: 'noop' };
+
+  // 同容器重排（仓库/背包本身是自动排满布局）无意义
+  if (held.source === 'warehouse' && target.source === 'warehouse') return { ok: true, op: 'noop' };
+  if (held.source === 'backpack' && target.source === 'backpack' && th === tt) return { ok: true, op: 'noop' };
+
+  // 跨克隆体背包交换
+  if (held.source === 'backpack' && target.source === 'backpack') {
+    if (!tt) return { ok: false, reason: '未选择角色' };
+    return {
+      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
+      steps: [
+        ['transferToWarehouse', th, held.kind, held.name, heldCount],
+        ['transferToWarehouse', tt, target.kind, target.name, tCount],
+        ['transferToClone', th, target.kind, target.name, tCount],
+        ['transferToClone', tt, held.kind, held.name, heldCount]
+      ]
+    };
+  }
+
+  // 装备槽 → 其他格
+  if (held.source === 'slot') {
+    if (target.source === 'warehouse') return { ok: true, op: 'unequipToWarehouse', args: [th, held.slot], placed: heldCount, countMode: 'all' };
+    if (target.source === 'backpack') return { ok: false, reason: '装备槽物品请先卸下回仓库' };
+    if (SLOT_KIND[target.slot] !== SLOT_KIND[held.slot]) return { ok: false, reason: '该槽位不接受此类物品' };
+    if (th !== tt) return { ok: false, reason: '请先卸下装备再换给其他角色' };
+    return {
+      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
+      steps: [
+        ['unequipToWarehouse', th, held.slot],
+        ['unequipToWarehouse', th, target.slot],
+        ['equipFromWarehouse', th, target.slot, held.name],
+        ['equipFromWarehouse', th, held.slot, target.name]
+      ]
+    };
+  }
+
+  // 手持 → 装备槽（只接受仓库里的武器/护甲；类型不匹配不动）
+  if (target.source === 'slot') {
+    if (held.source !== 'warehouse') return { ok: false, reason: '只能从仓库装备到槽位' };
+    if (!tt || !SLOT_LABELS[target.slot]) return { ok: false, reason: '装备槽位无效' };
+    if (SLOT_KIND[target.slot] !== held.kind) return { ok: false, reason: '该槽位不接受此类物品' };
+    return { ok: true, op: 'equipFromWarehouse', args: [tt, target.slot, held.name], placed: heldCount, countMode: 'all' };
+  }
+
+  // 仓库 ↔ 背包 交换（步骤顺序保证负重按最终状态校验，失败整体回滚）
+  if (held.source === 'backpack' && target.source === 'warehouse') {
+    return {
+      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
+      steps: [
+        ['transferToWarehouse', th, held.kind, held.name, heldCount],
+        ['transferToClone', th, target.kind, target.name, tCount]
+      ]
+    };
+  }
+  if (held.source === 'warehouse' && target.source === 'backpack') {
+    if (!tt) return { ok: false, reason: '未选择角色' };
+    return {
+      ok: true, op: 'steps', placed: heldCount, countMode: 'all',
+      steps: [
+        ['transferToWarehouse', tt, target.kind, target.name, tCount],
+        ['transferToClone', tt, held.kind, held.name, heldCount]
+      ]
+    };
+  }
+  return { ok: false, reason: '不支持的转移' };
+}
+
+/** 执行 GUI 操作计划；复合步骤用快照保证原子性（超重 / 类型不符整体回滚）。 */
+export function applyGuiPlan(campaign, plan) {
+  if (!campaign) return { ok: false, reason: '缺少战役数据' };
+  if (!plan || !plan.ok) return { ok: false, reason: plan?.reason || '操作无效' };
+  if (plan.op === 'return' || plan.op === 'noop') return { ok: true, unchanged: true };
+  if (plan.op === 'steps') {
+    const snap = typeof campaign._snapshot === 'function' ? campaign._snapshot() : null;
+    const rollback = () => {
+      if (snap && typeof campaign._restore === 'function') {
+        campaign._restore(snap);
+        if (typeof campaign.save === 'function') campaign.save();
+      }
+    };
+    for (const [op, ...args] of plan.steps) {
+      const fn = campaign[op];
+      if (typeof fn !== 'function') { rollback(); return { ok: false, reason: '缺少仓库接口' }; }
+      let r;
+      try { r = fn.apply(campaign, args); } catch (err) { r = { ok: false, reason: err?.message || '操作失败' }; }
+      if (!r || !r.ok) { rollback(); return r || { ok: false, reason: '操作失败' }; }
+    }
+    return { ok: true };
+  }
+  return applyPlan(campaign, plan);
+}
+
 const STATUS_TEXT = { ready: '就绪', recovering: '恢复中' };
 const DRAG_THRESHOLD = 4;
 
@@ -219,15 +398,23 @@ export class InventoryUI {
     return this.campaign.getClone(this.selectedCloneId);
   }
 
+  /** 当前视图（含手持扣除）的仓库 / 背包布局。 */
+  viewLayouts(clone) {
+    const whBase = warehouseGrid(this.campaign, { kind: this.kind, search: this.search });
+    const bpBase = clone ? cloneGrid(this.campaign, clone) : null;
+    const wh = { ...whBase, slots: overlayHandSlots(whBase.slots, this.hand, 'warehouse') };
+    const bp = bpBase ? { ...bpBase, slots: overlayHandSlots(bpBase.slots, this.hand, 'backpack', clone?.id || '') } : null;
+    return { wh, bp };
+  }
+
   render() {
     const ui = this.ui;
     if (!ui || !this.campaign) return;
-    if (this.hand) this.cancelHand();
+    if (this.hand) this.clearHand();
     const screen = this.root?.querySelector?.('.screen');
     const scrollTop = screen?.scrollTop || 0;
     const clone = this.selectedClone();
-    const wh = warehouseGrid(this.campaign, { kind: this.kind, search: this.search });
-    const bp = clone ? cloneGrid(this.campaign, clone) : null;
+    const { wh, bp } = this.viewLayouts(clone);
     const html = this.template(clone, wh, bp);
     ui.show(html, (root) => this.mount(root, clone, wh, bp));
     const next = this.root?.querySelector?.('.screen');
@@ -266,10 +453,9 @@ export class InventoryUI {
         <div class="inv-grid backpack-grid" style="--inv-cols:${bp?.cols || BACKPACK_COLS}">${backpackSlots}</div>
       </div>
       <div class="panel tiny muted inv-help">
-        按住左键拖动，物品会跟随光标；拖到目标格松开即放下。<br>
-        点一下拿起后，物品吸附在光标上，再点目标格放下。右键空手拿一半；手持时右键放 1 个。<br>
-        Shift + 左键整叠快速转移（武器 / 护甲直接装备）。Esc 或点空白处取消，物品回到原处。<br>
-        物品只在放下时结算，超重、库存不足或目标不兼容会被拒绝并保持原状。
+        左键点击拿起整叠（物品会离开原位、吸附在鼠标上），再左键点击目标格放下：空格放置、同类合并、不同类交换；装备槽只接受对应类型。<br>
+        右键空手拿一半，手持右键放 1 个。按住左键拖到别的格子松手也会放下。<br>
+        Shift + 左键整叠快速转移（武器 / 护甲直接装备）。Esc 或点空白处把物品放回原位；物品只在放下时结算，超重或不兼容会被拒绝并保持原状。
       </div>` : '<div class="panel"><div class="empty-note">兵营中没有可配装的克隆体。</div></div>';
 
     return `
@@ -283,7 +469,7 @@ export class InventoryUI {
           <div class="panel inv-warehouse-panel">
             <div class="row between">
               <div class="panel-title">共享仓库</div>
-              <span class="tiny muted" data-wh-count>无限容量 · ${wh.stacks.length} 堆叠</span>
+              <span class="tiny muted" data-wh-count>无限容量 · ${wh.slots.filter(Boolean).length} 堆叠</span>
             </div>
             <div class="inv-tabs">${tabs}</div>
             <input id="inv-search" class="inv-search" type="search" placeholder="搜索物品、分类或描述" autocomplete="off" spellcheck="false" value="${esc(this.search)}">
@@ -311,27 +497,19 @@ export class InventoryUI {
     return ['primary', 'sidearm', 'armor'].map(slot => {
       const name = equipment[slot];
       const kind = SLOT_KIND[slot];
-      const meta = name ? (this.campaign.itemMeta(kind, name) || { label: name, desc: '未知物品', mass: 0 }) : null;
-      const stack = name ? { ...meta, kind, name, count: 1 } : null;
+      const heldHere = !!(this.hand && this.hand.source === 'slot' && (this.hand.cloneId || '') === (clone?.id || '') && this.hand.slot === slot);
+      const meta = (name && !heldHere) ? (this.campaign.itemMeta(kind, name) || { label: name, desc: '未知物品', mass: 0 }) : null;
+      const stack = meta ? { ...meta, kind, name, count: 1 } : null;
       return this.slotHtml(stack, 'slot', { cloneId: clone?.id, slot, kind, emptyHint: SLOT_LABELS[slot] });
     }).join('');
-  }
-
-  isHeld(source, info) {
-    const h = this.hand;
-    if (!h || !info.name) return false;
-    return h.source === source && h.kind === info.kind && h.name === info.name
-      && (h.cloneId || '') === (info.cloneId || '') && (h.slot || '') === (info.slot || '');
   }
 
   slotHtml(slot, source, opts = {}) {
     const kind = slot?.kind || opts.kind || '';
     const name = slot?.name || '';
     const count = slot?.count || 0;
-    const info = { kind, name, cloneId: opts.cloneId || '', slot: opts.slot || '' };
-    const held = this.isHeld(source, info);
     const attrs = [
-      'class="inv-slot' + (slot ? '' : ' empty') + (held ? ' held' : '') + '"',
+      'class="inv-slot' + (slot ? '' : ' empty') + '"',
       'data-inv-slot="1"',
       `data-source="${source}"`,
       `data-kind="${esc(kind)}"`,
@@ -363,12 +541,12 @@ export class InventoryUI {
     this.root = root;
     const back = root.querySelector('[data-a="back"]');
     if (back) back.onclick = () => {
-      if (this.hand) { this.cancelHand(); return; }
+      this.clearHand(); // 有手持先放回（不落存档），返回一次完成
       this.returnTo();
     };
     root.querySelectorAll('[data-tab]').forEach(btn => {
       btn.onclick = () => {
-        if (this.hand) this.cancelHand();
+        this.dropHandSilently();
         this.kind = btn.dataset.tab;
         this.render();
       };
@@ -376,7 +554,7 @@ export class InventoryUI {
     const search = root.querySelector('#inv-search');
     if (search) {
       search.oninput = () => {
-        if (this.hand) this.cancelHand();
+        this.dropHandSilently();
         this.search = search.value;
         if (this._searchTimer) clearTimeout(this._searchTimer);
         this._searchTimer = setTimeout(() => {
@@ -388,7 +566,7 @@ export class InventoryUI {
       search.onkeydown = (ev) => {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
-        if (this.hand) this.cancelHand();
+        this.dropHandSilently();
         if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
         this._focusSearch = true;
         this.render();
@@ -401,7 +579,7 @@ export class InventoryUI {
     }
     const select = root.querySelector('#inv-clone');
     if (select) select.onchange = () => {
-      if (this.hand) this.cancelHand();
+      this.dropHandSilently();
       this.selectedCloneId = select.value;
       this.render();
     };
@@ -447,21 +625,30 @@ export class InventoryUI {
   }
 
   onSlotMouseDown(info, el, ev) {
-    if (ev.shiftKey) { this.quickTransfer(info); return; }
-    if (this.hand) { this.place(info, this.hand.count); return; }
+    if (ev.shiftKey) {
+      if (this.hand) this.cancelHand();
+      this.quickTransfer(info);
+      return;
+    }
+    if (this.hand) {
+      // MC 式：手持时左键点目标立即放下/合并/交换
+      this._press = null;
+      this.place(info, 'left');
+      return;
+    }
     if (!info.name) return;
-    this.pick(info, info.count, el, ev);
+    this.pick(info, info.count, ev);
     this._press = { x: ev.clientX, y: ev.clientY, moved: false };
   }
 
   onSlotContext(info, el, ev) {
-    if (this.hand) { this.place(info, 1); return; }
+    if (this.hand) { this.place(info, 'right'); return; }
     if (!info.name) return;
-    const n = info.source === 'slot' ? 1 : Math.max(1, Math.floor(info.count / 2));
-    this.pick(info, n, el, ev);
+    const n = info.source === 'slot' ? 1 : Math.max(1, Math.ceil((info.count || 1) / 2));
+    this.pick(info, n, ev);
   }
 
-  pick(info, count, el, ev) {
+  pick(info, count, ev) {
     const total = Math.max(1, Math.floor(info.count || 1));
     const n = Math.max(1, Math.min(total, Math.floor(count) || total));
     this.clearHover();
@@ -469,37 +656,42 @@ export class InventoryUI {
       source: info.source, kind: info.kind, name: info.name, count: n,
       cloneId: info.cloneId || '', slot: info.slot || '', label: info.label || info.name
     };
-    if (el) el.classList.add('held');
+    // 视图层立即扣除源格（源格变空、不回填不重排），再显示光标上的手持图标
+    this.refresh();
     this.showGhost(ev);
   }
 
-  place(target, count) {
+  place(target, button = 'left') {
     if (!this.hand) return { ok: false, reason: '手上没有物品' };
     const held = this.hand;
-    const plan = planPlacement(held, target, { count });
+    const plan = planGuiAction(held, target, { button });
     if (!plan.ok) {
-      this.ui.toast(plan.reason || '放置失败', 'bad');
+      if (plan.reason) this.ui.toast(plan.reason, 'bad');
       return plan;
     }
-    if (plan.op === 'cancel') { this.cancelHand(); return plan; }
-    const r = applyPlan(this.campaign, plan);
-    if (!r.ok) {
-      this.ui.toast(r.reason || '放置失败', 'bad');
-      return r;
+    if (plan.op === 'noop') return plan;
+    if (plan.op === 'return') {
+      this.clearHand();
+      this.refresh();
+      return plan;
     }
-    const stackOp = plan.op === 'transferToClone' || plan.op === 'transferToWarehouse';
-    const placed = stackOp ? (plan.args?.[3] || held.count) : held.count;
-    if (stackOp) {
-      held.count -= placed;
-      if (held.count > 0) {
-        this.updateGhost();
-        this.clearHover();
-        this.refresh();
-        return r;
-      }
+    const r = applyGuiPlan(this.campaign, plan);
+    if (!r || !r.ok) {
+      this.ui.toast(r?.reason || '放置失败', 'bad');
+      this.refresh();
+      return r || { ok: false, reason: '放置失败' };
     }
-    this.clearHand();
-    this.refresh();
+    const placed = plan.placed || held.count;
+    const remaining = plan.countMode === 'all' ? 0 : Math.max(0, held.count - placed);
+    if (remaining > 0) {
+      held.count = remaining;
+      this.clearHover();
+      this.refresh();
+      this.updateGhost();
+    } else {
+      this.clearHand();
+      this.refresh();
+    }
     return r;
   }
 
@@ -513,9 +705,16 @@ export class InventoryUI {
     this.refresh();
   }
 
+  dropHandSilently() {
+    if (!this.hand) return;
+    this.clearHand();
+    this.refresh();
+  }
+
   cancelHand() {
     if (!this.hand) return;
     this.clearHand();
+    this.refresh();
   }
 
   clearHand() {
@@ -523,7 +722,6 @@ export class InventoryUI {
     this._press = null;
     this.destroyGhost();
     this.clearHover();
-    this.root?.querySelectorAll?.('.inv-slot.held').forEach(el => el.classList.remove('held'));
   }
 
   ensureGhost() {
@@ -540,13 +738,13 @@ export class InventoryUI {
     if (!this.ghost || !this.hand) return;
     const icon = iconFor(this.hand.kind, this.hand.name, this.hand.label);
     const count = this.hand.count > 1 ? `<span class="inv-ghost-count">${this.hand.count}</span>` : '';
-    this.ghost.innerHTML = `<span class="inv-ghost-icon">${icon.svg}</span>${count}`;
+    this.ghost.innerHTML = `<span class="inv-ghost-icon">${icon.svg}</span>${count}<span class="inv-ghost-label">${esc(this.hand.label || '')}</span>`;
   }
 
   showGhost(ev) {
     this.ensureGhost();
     this.updateGhost();
-    this.ghost.style.display = 'block';
+    this.ghost.style.display = 'flex';
     if (ev) this.moveGhost(ev);
   }
 
@@ -573,8 +771,8 @@ export class InventoryUI {
       this._hoverEl = null;
     }
     if (!el || !this.hand || this._hoverEl === el) return;
-    const plan = planPlacement(this.hand, this.slotInfo(el), { count: this.hand.count });
-    if (plan.ok && plan.op !== 'cancel') el.classList.add('drop-target');
+    const plan = planGuiAction(this.hand, this.slotInfo(el), { button: 'left' });
+    if (plan.ok && plan.op !== 'noop') el.classList.add('drop-target');
     else if (!plan.ok) el.classList.add('drop-invalid');
     this._hoverEl = el;
   }
@@ -588,11 +786,11 @@ export class InventoryUI {
   refresh() {
     const root = this.root;
     if (!root) return;
+    this.clearHover();
     const screen = root.querySelector('.screen');
     const scrollTop = screen?.scrollTop || 0;
     const clone = this.selectedClone();
-    const wh = warehouseGrid(this.campaign, { kind: this.kind, search: this.search });
-    const bp = clone ? cloneGrid(this.campaign, clone) : null;
+    const { wh, bp } = this.viewLayouts(clone);
 
     const whGrid = root.querySelector('.warehouse-grid');
     if (whGrid) {
@@ -601,7 +799,7 @@ export class InventoryUI {
       this.bindSlots(whGrid);
     }
     const whCount = root.querySelector('[data-wh-count]');
-    if (whCount) whCount.textContent = `无限容量 · ${wh.stacks.length} 堆叠`;
+    if (whCount) whCount.textContent = `无限容量 · ${wh.slots.filter(Boolean).length} 堆叠`;
 
     const equipRow = root.querySelector('.inv-equip-row');
     if (equipRow && clone) {
@@ -626,10 +824,11 @@ export class InventoryUI {
   attachKeys() {
     this.detachKeys();
     this._keyHandler = (ev) => {
-      if (!this.hand || (ev.key !== 'Escape' && ev.key !== 'Esc')) return;
+      if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
       ev.preventDefault();
       ev.stopPropagation();
-      this.cancelHand();
+      if (this.hand) { this.cancelHand(); return; } // 有手持：只放回，不离开
+      this.returnTo(); // 空手：等同返回
     };
     document.addEventListener('keydown', this._keyHandler, true);
   }
@@ -656,12 +855,10 @@ export class InventoryUI {
       const press = this._press;
       if (!press) return;
       this._press = null;
-      if (!this.hand || !press.moved) return;
+      if (!this.hand || !press.moved) return; // 仅点击未拖动：物品留在光标上
       const el = this.slotUnder(ev);
       if (!el) { this.cancelHand(); return; }
-      const info = this.slotInfo(el);
-      if (info.source === 'warehouse' && !info.name) { this.cancelHand(); return; }
-      this.place(info, this.hand.count);
+      this.place(this.slotInfo(el), 'left');
     };
     document.addEventListener('pointermove', this._pointerMove);
     document.addEventListener('pointerup', this._pointerUp);

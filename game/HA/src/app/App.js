@@ -11,19 +11,20 @@ import { startReload, switchWeapon } from '../sim/systems/CombatSystem.js';
 import { startTreatment } from '../sim/systems/MedicalSystem.js';
 import { throwExplosive } from '../sim/systems/ProjectileSystem.js';
 import { spawnClone, spawnEnemy, spawnZone } from '../sim/EntityFactory.js';
-import { finishMission } from '../sim/systems/MissionSystem.js';
+import { finishMission, callReturnPod, extractionPromptSite } from '../sim/systems/MissionSystem.js';
+import { confirmDrop, finishDrop, dropConfig, resolveDropPoint } from '../sim/systems/DropSystem.js';
 import { activeWeapon } from '../sim/components/index.js';
 import { canSeeEntity } from '../sim/systems/PerceptionSystem.js';
 import { clamp, normAngle, yawTo } from '../core/math.js';
 import { KEYBIND_DEFS, keybindsFor, keyLabel, normalizeKey } from './Keybinds.js';
 import { AudioManager, SfxRouter } from '../audio/AudioManager.js';
 
-const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'about'];
+const DATA_FILES = ['sim', 'units', 'weapons', 'ammo', 'explosives', 'medical', 'ai', 'mapgen', 'factions', 'barks', 'missions', 'economy', 'kits', 'blocks', 'drop', 'about'];
 const DATA_LABELS = {
   sim: '战术参数', units: '单位档案', weapons: '武器数据', ammo: '弹药数据',
   explosives: '爆炸物', medical: '医疗资料', ai: 'AI 参数', mapgen: '地形生成',
   factions: '阵营资料', barks: '语音台词', missions: '行动档案', economy: '经济与升级',
-  kits: '套装模板', about: '版本信息'
+  kits: '套装模板', blocks: '方块材质', drop: '投放参数', about: '版本信息'
 };
 const LOAD_STEPS = DATA_FILES.length + 4;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -172,7 +173,7 @@ export class App {
     this.world.session.deploymentCost = cost;
     if (this.world.eventBus) {
       this.sfxRouter = new SfxRouter({
-        play: (sfx) => { try { this.audio?.playSfx?.(sfx); } catch {} },
+        play: (sfx) => { try { Promise.resolve(this.audio?.playSfx?.(sfx)).catch(() => {}); } catch {} },
         listener: () => {
           const t = this.directUnit?.get?.('transform') || this.view?.rts?.target || null;
           return t && Number.isFinite(t.x) && Number.isFinite(t.z) ? { x: t.x, z: t.z } : null;
@@ -198,15 +199,152 @@ export class App {
     this.loop.onRender = () => this.render();
     this.loop.start();
     this.audio?.playMusic('mission');
-    this.ui.toast(sandbox ? `沙盒开始：${mission.name}` : `任务开始：${mission.name}`, 'good');
+    this.paused = false;
+    this.dropAnim = null;
+    this.world.onExplosionTerrain = () => { this.world.decorDirty = true; };
+    if (this.session.awaitingDrop) {
+      this.beginDropSelection();
+    } else {
+      this.ui.toast(sandbox ? `沙盒开始：${mission.name}` : `任务开始：${mission.name}`, 'good');
+    }
     this.updateHint();
     this.hud?.refreshModes?.();
     this.hud?.refreshSpeed?.();
     return true;
   }
 
+  /** 进入任务后：暂停仿真，全图选择投放点；确认后播放 3s 左右降落动画（可暂停，不建议跳过）。 */
+  beginDropSelection() {
+    this.paused = true;
+    this.dropAnim = null;
+    this.dropSelecting = true;
+    this.dropPick = null;
+    this._yDownStart = null;
+    this._holdFired = false;
+    // 直接在 3D 场景中选点：切回战术俯视视角，把镜头放到地图上方并适当拉远。
+    if (this.view && this.view.mode !== 'rts') this.view.setMode('rts');
+    this.focusWorld(0, 0);
+    try {
+      const mapSize = this.world.mapService.size || 1000;
+      this.view?.rts?.setZoom(Math.min(300, Math.max(90, mapSize * 0.3)));
+    } catch {}
+    const canvas = document.getElementById('game-canvas');
+    canvas?.classList.add('cursor-crosshair');
+    canvas?.classList.remove('cursor-pointer');
+  }
+
+  /** 3D 场景点击地面 → 选投放点（预览 15m 冲击圈）；长按 Y 1 秒才确认。 */
+  pickDropFromScene(clientX, clientY) {
+    const hit = this.view?.pickGround?.(clientX, clientY);
+    if (!hit) return;
+    const pt = resolveDropPoint(this.world, hit.x, hit.z);
+    this.dropPick = { x: pt.x, z: pt.z };
+    this.view?.setDropPreview?.(this.dropPick, dropConfig(this.world).impactRadius || 15);
+    if (pt.adjusted) {
+      this.ui.toast('该位置不适合投放（越界/深水），已自动移到最近陆地区域', 'warn');
+    }
+  }
+
+  /** 长按 Y 1 秒确认投放后的结算与降落动画。 */
+  confirmDropAt(pick) {
+    if (!pick) return;
+    const r = confirmDrop(this.world, pick.x, pick.z);
+    if (!r || !r.ok) {
+      this.ui.toast(r?.reason || '无法在此投放', 'bad');
+      return;
+    }
+    this.dropSelecting = false;
+    this.dropPick = null;
+    this.view?.clearDropPreview?.();
+    document.getElementById('game-canvas')?.classList.remove('cursor-crosshair');
+    const cfg = dropConfig(this.world);
+    const podCount = Math.max(1, this.session.drop?.pods?.length || 1);
+    const ms = (cfg.fallTime + Math.max(0, podCount - 1) * cfg.squadStagger + 0.45) * 1000;
+    this.dropAnim = { until: performance.now() + ms, point: r.point };
+    this.focusWorld(r.point.x, r.point.z);
+    this.ui.toast(r.adjusted ? '该位置不适合投放，已移至最近陆地区域；投放舱正在降落…' : '已确认投放点，投放舱正在降落…', 'info');
+  }
+
+  ensureDropTip() {
+    let el = document.getElementById('drop-scene-tip');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'drop-scene-tip';
+      el.className = 'drop-scene-tip hidden';
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  /** 3D 选点阶段的顶部操作提示。 */
+  updateDropTip() {
+    const el = this.ensureDropTip();
+    if (!this.session?.awaitingDrop) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    if (this.dropPick) {
+      el.innerHTML = `投放点：<b>X ${this.dropPick.x.toFixed(0)}m / Z ${this.dropPick.z.toFixed(0)}m</b> · 可再次点击地面修改 · <b>长按 Y 1 秒确认投放</b>`;
+    } else {
+      el.innerHTML = `在 3D 场景中<b>点击地面选择投放点</b>（青色光圈 = 15m 冲击范围）· WASD / 中键拖动 / 滚轮调整视角 · 选好后<b>长按 Y 1 秒确认</b>`;
+    }
+  }
+
+  ensureHoldUi() {
+    let el = document.getElementById('hold-confirm');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'hold-confirm';
+      el.className = 'hold-confirm hidden';
+      el.innerHTML = '<div class="hold-label"></div><div class="hold-bar"><div class="hold-fill"></div></div><div class="hold-tip">长按 Y 1 秒确认 · 松开取消</div>';
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  /** 当前是否有需要长按 Y 确认的重要行为（投放点确认 / 呼叫返回舱）。 */
+  currentHoldTarget() {
+    if (this.session?.awaitingDrop) return this.dropPick ? { kind: 'drop', label: '确认投放点' } : null;
+    if (this.world && this.session?.status === 'active' && this.session.extractionUnlocked) {
+      const site = extractionPromptSite(this.world, this.world.session);
+      if (site) return { kind: 'extract', siteId: site.id, label: `呼叫返回舱 · ${site.label}` };
+    }
+    return null;
+  }
+
+  /** 每帧刷新长按 Y 确认进度；满 1 秒才真正执行。 */
+  updateHoldConfirm(now) {
+    const el = this.ensureHoldUi();
+    const target = this.currentHoldTarget();
+    if (!target) {
+      el.classList.add('hidden');
+      this._yDownStart = null;
+      this._holdFired = false;
+      return;
+    }
+    el.classList.remove('hidden');
+    el.querySelector('.hold-label').textContent = target.label;
+    const holding = this._yDownStart != null && !this._holdFired;
+    const t = holding ? Math.max(0, Math.min(1, (now - this._yDownStart) / 1000)) : 0;
+    el.querySelector('.hold-fill').style.width = (t * 100).toFixed(0) + '%';
+    el.classList.toggle('holding', holding);
+    if (holding && now - this._yDownStart >= 1000) {
+      this._holdFired = true;
+      this._yDownStart = null;
+      if (target.kind === 'drop' && this.dropPick) {
+        this.confirmDropAt(this.dropPick);
+      } else if (target.kind === 'extract') {
+        const site = (this.world.session.extractionSites || []).find(s => s.id === target.siteId);
+        if (site && callReturnPod(this.world, this.world.session, site)) {
+          this.ui.toast(`${site.label}：已确认呼叫返回舱`, 'good');
+        }
+      }
+    }
+  }
+
   tick(dt) {
-    if (!this.session || this.paused) return;
+    if (!this.session) return;
+    // 投放选点阶段：仿真保持暂停，但允许用镜头键/滚轮/中键平移观察全图。
+    if (this.session.awaitingDrop) { this.applyCameraKeys(dt); return; }
+    if (this.paused || this.dropAnim) return;
     this.updateDirectControl(dt);
     this.applyCameraKeys(dt);
     this.session.tick(dt);
@@ -219,6 +357,14 @@ export class App {
     this._lastFrame = now;
     this._fps.push(1 / Math.max(0.001, dt));
     if (this._fps.length > 40) this._fps.shift();
+    this.updateDropTip();
+    this.updateHoldConfirm(now);
+    if (this.dropAnim && now >= this.dropAnim.until) {
+      this.dropAnim = null;
+      finishDrop(this.world);
+      this.paused = false;
+      this.ui?.toast?.('投放舱已着陆：冲击波清除落点附近草树、砸毁下方建筑并杀伤附近敌人，仿真继续', 'good');
+    }
     this.view.render(dt);
     if (this.hud) this.hud.update();
     this.adaptQuality(dt);
@@ -327,6 +473,7 @@ export class App {
 
   /** 松开按键时清除所有匹配的动作状态（含方向键别名）。 */
   releaseKey(ev) {
+    if (ev.key === 'y' || ev.key === 'Y') { this._yDownStart = null; this._holdFired = false; }
     const nk = normalizeKey(ev.key);
     this.keys[ev.key.toLowerCase()] = false;
     const binds = this.keybinds || {};
@@ -389,7 +536,17 @@ export class App {
         ev.stopImmediatePropagation();
         this.openFeedback();
       }
-      // F1 视野锥在任何界面都可切换；任务内即时生效。
+      // 长按 Y 确认（投放点 / 呼叫返回舱）：仅在提示可用时吞掉按键，避免误触。
+      if ((ev.key === 'y' || ev.key === 'Y') && !ev.repeat && !ev.target?.closest?.('input, textarea, select')) {
+        if (this.currentHoldTarget()) {
+          this._yDownStart = performance.now();
+          this._holdFired = false;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          return;
+        }
+      }
+      // F1 调试模式（视野锥 + 实时寻路路线）在任何界面都可切换；任务内即时生效。
       if (ev.key === 'F1') {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -407,7 +564,7 @@ export class App {
       this.audio?.unlock();
       if (ev.target?.closest?.('button, .btn')) this.audio?.playSfx('ui-click');
     }, { capture: true });
-    window.addEventListener('blur', () => { this.keys = {}; this._panStart = null; });
+    window.addEventListener('blur', () => { this.keys = {}; this._panStart = null; this._yDownStart = null; this._holdFired = false; });
     window.addEventListener('resize', () => {
       if (this.view) this.view.resize(canvas.clientWidth, canvas.clientHeight);
     });
@@ -421,6 +578,12 @@ export class App {
 
   onMouseDown(ev) {
     if (!this.session) return;
+    // 投放选点：左键点击 3D 场景地面选点，中键平移视角。
+    if (this.dropSelecting) {
+      if (ev.button === 1) { ev.preventDefault(); this._panStart = { x: ev.clientX, y: ev.clientY }; return; }
+      if (ev.button === 0) { this.pickDropFromScene(ev.clientX, ev.clientY); }
+      return;
+    }
     if (this.view?.mode === 'direct') {
       const canvasEl = document.getElementById('game-canvas');
       if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
@@ -455,6 +618,15 @@ export class App {
   onMouseMove(ev) {
     this.mouse = { x: ev.clientX, y: ev.clientY };
     if (!this.session || !this.view) return;
+    if (this.dropSelecting) {
+      if (this._panStart) {
+        const dx = ev.clientX - this._panStart.x;
+        const dy = ev.clientY - this._panStart.y;
+        this._panStart = { x: ev.clientX, y: ev.clientY };
+        this.middlePan(dx, dy);
+      }
+      return;
+    }
     if (this.view.mode === 'direct') {
       // 指针锁不可用时，按住右键也能瞄准。
       if (this.directUnit && (document.pointerLockElement || this.directAiming)) {
@@ -482,6 +654,7 @@ export class App {
 
   onMouseUp(ev) {
     if (!this.session) return;
+    if (this.dropSelecting) { if (ev.button === 1) this._panStart = null; return; }
     if (this.view?.mode === 'direct') {
       const canvasEl = document.getElementById('game-canvas');
       if (!document.pointerLockElement) { try { canvasEl.requestPointerLock(); } catch {} }
@@ -495,6 +668,7 @@ export class App {
 
   onContextMenu(ev) {
     ev.preventDefault();
+    if (this.dropSelecting) return;
     if (!this.session || this.view?.mode === 'direct' || this.view?.mode === '3d') return;
     const units = this.selectedUnits();
     if (!units.length) return;
@@ -607,6 +781,18 @@ export class App {
     const uiFocused = ev.target?.closest?.('input, textarea, select, button');
     const direct = this.view?.mode === 'direct';
     const observe3d = this.view?.mode === '3d';
+
+    // 投放选点阶段：只响应镜头键（WASD/旋转/升降），屏蔽其它战场快捷键。
+    if (this.dropSelecting && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
+      const cameraHeld = ['panForward', 'panLeft', 'panBack', 'panRight', 'rotateLeft', 'rotateRight', 'zoomIn', 'zoomOut'];
+      const hit = cameraHeld.find(a => normalizeKey(binds[a]) === nk);
+      if (hit) {
+        this.keys[hit] = true;
+        if (hit === 'zoomIn' || hit === 'zoomOut') ev.preventDefault();
+        return;
+      }
+      if (!ev.repeat) return;
+    }
 
     // 接管作用域优先：与全局/镜头共用按键时由接管独占输入。
     if (direct && !uiFocused && !(ev.ctrlKey || ev.metaKey)) {
@@ -878,7 +1064,7 @@ export class App {
     settings.showVision = !settings.showVision;
     this.view.showVision = settings.showVision;
     campaign.save();
-    this.ui.toast(settings.showVision ? `视野锥：开启（${keyLabel(this.keybinds?.vision || 'f1')}）` : `视野锥：关闭（${keyLabel(this.keybinds?.vision || 'f1')}）`, 'info');
+    this.ui.toast(settings.showVision ? `调试模式：开启（视野锥 + 实时寻路路线，${keyLabel(this.keybinds?.vision || 'f1')}）` : `调试模式：关闭（${keyLabel(this.keybinds?.vision || 'f1')}）`, 'info');
     this.hud?.refreshModes?.();
   }
 
@@ -1418,6 +1604,7 @@ export class App {
 
   togglePause() {
     if (!this.session) return;
+    if (this.session.awaitingDrop || this.dropAnim) return; // 选点/降落动画期间不可跳过
     if (this.paused) {
       this.paused = false;
       this.ui.closeModal();
@@ -1459,7 +1646,7 @@ export class App {
             底部状态栏显示当前右键指令；时间流速可减速、加速或恢复 ×1。<br>
             中键拖拽或镜头平移键移动视角，滚轮缩放，旋转键调整朝向；拉近 / 拉远键调整远近（3D 观察时调整相机高度）。<br>
             全选、拆分、合并、循环选择与观察鼠标方向都可以在「按键设置」中查看和修改。<br>
-            视野锥、调试面板、开发者控制台与反馈表单为固定系统键；接管时用移动键、跳跃、姿态、装填与投掷操作单位。<br>
+            F1 调试模式（视野锥 + 实时寻路路线）、F3 性能面板、开发者控制台与反馈表单为固定系统键；接管时用移动键、跳跃、姿态、装填与投掷操作单位。<br>
             装填、医疗、换武器、投掷、找掩体、躲避炮火与目标选择由 AI 自主完成。<br>
             没有 IRI-4 时指令仍会生效，但链路延迟约 5–10 秒；队长/接收者倒地会加重延迟或失联。
           </div>
@@ -1488,6 +1675,11 @@ export class App {
     const el = document.getElementById('hud-hint');
     if (!el) return;
     const binds = this.keybinds || keybindsFor(this.currentCampaign()?.state?.settings);
+    if (this.session?.awaitingDrop) {
+      el.textContent = '投放选点（3D 场景）：左键点击地面选择投放点 · WASD/中键拖动/滚轮调整视角 · 选好后长按 Y 1 秒确认';
+      el.style.color = '';
+      return;
+    }
     if (this.view?.mode === 'direct') {
       const stance = { crouch: '下蹲', stand: '正常', run: '奔跑' }[this.directStance] || '正常';
       const move = `${keyLabel(binds.directForward)}${keyLabel(binds.directLeft)}${keyLabel(binds.directBack)}${keyLabel(binds.directRight)}`;

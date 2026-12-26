@@ -15,6 +15,7 @@ export class MapService {
     this.fieldCells = opts.fieldCells || new Set();
     this.swampCells = opts.swampCells || new Set();
     this.bridgeCells = opts.bridgeCells || new Map();
+    this.decor = opts.decor || [];
     this.losCache = new Map();
   }
 
@@ -25,11 +26,27 @@ export class MapService {
     return this.hf.sample(x, z) + this.offsets.heightAt(x, z);
   }
 
-  /** GetHeightAt(x,z) → 可行走地面高度（含桥面） */
-  getHeightAt(x, z) {
+  /** 列剖面（0.5m 体素）：步行面 = 从地面连续堆叠的顶面；clear = 头顶到最低悬空块底面的净空。 */
+  surfaceInfo(x, z) {
+    if (!this.inBounds(x, z)) return { surface: 0, clear: 0, groundY: 0, blocks: 0, outOfBounds: true };
+    const terrain = this.terrainHeightAt(x, z);
     const b = this.bridgeCells.get(this.key(Math.floor(x), Math.floor(z)));
-    const g = this.terrainHeightAt(x, z);
-    return b !== undefined ? Math.max(g, b) : g;
+    const base = b !== undefined ? Math.max(terrain, b) : terrain;
+    const info = this.blocks && this.blocks.columnInfo
+      ? this.blocks.columnInfo(x, z, base)
+      : { surface: base, clear: Infinity, groundY: base, blocks: 0 };
+    if (b !== undefined) {
+      // 桥面：可以站在桥上，桥下净空不影响桥面行走
+      info.surface = Math.max(info.surface, base);
+      info.clear = Math.max(info.clear === Infinity ? 0 : info.clear, 2.0);
+      if (info.clear < 2.0) info.clear = 2.0;
+    }
+    return info;
+  }
+
+  /** GetHeightAt(x,z) → 可行走地面高度（含桥面与连续堆叠的方块顶面） */
+  getHeightAt(x, z) {
+    return this.surfaceInfo(x, z).surface;
   }
 
   /** 顶面高度（含建筑） */
@@ -50,10 +67,18 @@ export class MapService {
     return out;
   }
 
+  /** 不含方块的地表高度（地形 + 桥面），用于坡度判断与剖面基准。 */
+  baseHeightAt(x, z) {
+    const g = this.terrainHeightAt(x, z);
+    const b = this.bridgeCells.get(this.key(Math.floor(x), Math.floor(z)));
+    return b !== undefined ? Math.max(g, b) : g;
+  }
+
+  /** 地形坡度只看地表（不含方块），避免一面墙把旁边整排格子判成陡坡。 */
   slopeAt(x, z) {
-    const h = this.getHeightAt(x, z);
-    const hx = this.getHeightAt(x + 1, z);
-    const hz = this.getHeightAt(x, z + 1);
+    const h = this.baseHeightAt(x, z);
+    const hx = this.baseHeightAt(x + 1, z);
+    const hz = this.baseHeightAt(x, z + 1);
     return Math.max(Math.abs(hx - h), Math.abs(hz - h));
   }
 
@@ -72,13 +97,19 @@ export class MapService {
     return x >= -this.half && x < this.half && z >= -this.half && z < this.half;
   }
 
+  /**
+   * 站立/放置点是否不可用：深水、陡坡，或 0.5m 方块堆到超过 1 个台阶（0.5m）高度，或净空不足蹲高。
+   * 单个 0.5m 台阶不算 blocked（单位可自动迈上去）。
+   */
   isBlocked(x, z, opts = {}) {
     if (!this.inBounds(x, z)) return true;
-    if (this.isDeepWater(x, z) && !opts.swim) return true;
-    const top = this.blocks.topAt(x, z);
-    const ground = this.getHeightAt(x, z);
-    if (top !== null && top > ground + 0.85) return true;
-    if (!opts.ignoreSlope && this.slopeAt(x, z) > 1.35) return true;
+    if (this.isDeepWater(x, z) && opts.swim === false) return true; // 默认允许游泳通过深水
+    const bridge = this.isBridge(x, z);
+    if (!opts.ignoreSlope && !bridge && this.slopeAt(x, z) > 5.6) return true; // 坡度 ≤ 80° 仍可缓慢攀爬（tan80°≈5.67）
+    const info = this.surfaceInfo(x, z);
+    const ground = this.terrainHeightAt(x, z);
+    if (!bridge && info.surface > ground + 0.55) return true; // 墙/堆叠方块（>0.5m 台阶）
+    if ((info.clear ?? Infinity) < 0.99) return true;         // 净空不足最低蹲高
     if (this.isSwamp(x, z) && !opts.swamp) return false;
     return false;
   }
@@ -87,8 +118,7 @@ export class MapService {
     if (!this.inBounds(x, z)) return true;
     const terrain = this.terrainHeightAt(x, z);
     if (y < terrain) return true;
-    const top = this.blocks.topAt(x, z);
-    if (top !== null && y < top) return true;
+    if (this.blocks && this.blocks.solidAt && this.blocks.solidAt(x, y, z)) return true;
     return false;
   }
 

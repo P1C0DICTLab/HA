@@ -5,15 +5,17 @@
 
 ## 0. 当前任务
 
-- 需求文件：`docs/交接/问题汇总26122602.md`（与本文件同目录）
-- 上一轮改动基线：git 提交 `d9cb21f`（合入 PR #8：14e884c 撤掉 7 个战斗指令、仓库与配装初版 MC 交互；上一轮需求见 `问题汇总26122601.md`，已完成）
-- 本轮状态：**已完成（2026-12-26，PR #9）**（执行结果见需求文件末尾）
+- 需求文件：`docs/交接/问题汇总26122603.md`（与本文件同目录；上一轮见 `问题汇总26122602.md`，已完成）
+- 上一轮改动基线：git HEAD `5d6cb33`（未提交的新改动即本轮：界面交互回归 / 胶囊碰撞体 / 0.5m 体素方块与窗口寻路 / 自由投放点与 3 站点撤离 / 草树纯美观层 / 统一破坏管线）
+- 本轮状态：**已追加 26122604 修正（2026-12-26，本地工作区未提交 git）**：① 接管改为第三人称越肩视角；② 修复进入任务不弹投放选点（GameSession 缺少 `awaitingDrop` 等 getter，App 读到 undefined）；③ 投放确认/呼叫返回舱改为长按 `Y` 1 秒（进度条，松开取消，不自动呼叫）；④ 修复草树不显示（装饰可见性误用 directCamera + mergeGeometries 未应用位置矩阵）；⑤ 坡度 ≤ 80°（tan≈5.6）可缓慢爬出坑，不再被陡坡卡死（移动/寻路/MapService 阈值统一）；⑥ `F1` 改名「调试模式」并实际绘制全体单位实时预定路线（玩家青色/敌方红色，depthTest 关闭）。`index.html` 已升至 `?v=52`。详情见 `问题汇总26122603.md` 与本节。
 
 ## 1. 项目地图
 
 - 游戏本体：`game/HA/`（纯前端，无构建步骤；入口 `game/HA/index.html` → `src/main.js`）
   - `src/app/`：`App.js`（输入、指令、任务流程）、`Keybinds.js`（按键定义与改键规则）
-  - `src/ui/`：`UI.js`（主菜单 / 战役 / 部署 / 兵营 / 商店 / 结算 / 设置）、`Hud.js`（战斗 HUD）、`InventoryUI.js`（仓库与配装）、`Minimap.js`
+  - `src/ui/`：`UI.js`（主菜单 / 战役 / 部署 / 兵营 / 商店 / 结算 / 设置 / 投放选点 `showDropSelect`）、`Hud.js`（战斗 HUD）、`InventoryUI.js`（仓库与配装 MC 式手持）、`ItemIcons.js`、`Minimap.js`
+  - `src/map/`：`MapGenerator.js`、`MapService.js`、`BlockStore.js`（0.5m 体素方块）、`PathService.js`（按需 tile + 视野窗口 A*）、`OffsetStore.js`、`HeightField.js`
+  - `src/sim/systems/DropSystem.js`：投放落点合法化与落地冲击（投放舱/返回舱参数在 `data/drop.json`）
   - `src/campaign/`：`Campaign.js`（战役存档、仓库、经济、套装）、`GameSession.js`、`MissionBuilder.js`、`SaveZip.js`
   - `src/sim/`：模拟、AI（`ai/MemberAI.js`、`ai/SquadAI.js`）、指令（`command/`）、系统（`systems/`）
   - `data/`：数值与文本表（`weapons.json`、`economy.json`、`ammo.json`、`kits.json`、`units.json`、`missions.json` 等）
@@ -31,7 +33,7 @@
 2. **只做需求文件列出的改动**。不得顺手新增玩法、系统、玩家操作、HUD 按钮、快捷键、菜单入口或重构代码；需求文件没写到的地方宁可按最小改动实现，并在「执行结果」里写明假设。
 3. 改完运行测试：在 `game/HA/` 下执行 `node tests/run.mjs`，末尾必须输出 `ALL_TESTS_OK`。测试失败不许收工；需求改变行为的，同步改 `tests/run.mjs` 并补用例。
 4. 同步文档：`game/HA/README.md` 里过时的操作说明 / 界面说明 / 入口说明一起改；需求文件点名要清理的残留文字要清干净。
-5. 前端资源有改动时，把 `game/HA/index.html` 里所有 `?v=48` 统一改成 `?v=49`（刷新浏览器缓存；若版本号已更高则继续 +1）。
+5. 前端资源有改动时，把 `game/HA/index.html` 里所有 `?v=N` 统一改成 `?v=N+1`（当前为 `?v=51`；刷新浏览器缓存；新增 JS 模块要同步加入 importmap 的版本映射，否则测试不通过）。
 6. 完成后在**需求文件末尾**追加「## 执行结果（日期）」：改动文件清单、测试结果、任何假设或遗留问题。不要改需求文件正文。
 7. 不要提交 git（除非用户在任务里明确要求）；不要动 `Human/`、`.backup/`。
 

@@ -28,9 +28,9 @@ export class Hud {
     this.root = document.getElementById('hud');
     this.root.classList.remove('hidden');
     this.root.innerHTML = this.template();
-    // 离屏画布负责绘制；DOM 用 img 显示，避开 Chromium 对画布层的重复合成。
-    this.minimap = new Minimap(document.createElement('canvas'), this.world, app.view);
+    // 小地图直接画在页面上的 <canvas> 里，避免 dataURL/离屏 img 反复请求图片。
     this.minimapImage = this.root.querySelector('#minimap');
+    this.minimap = new Minimap(this.minimapImage, this.world, app.view);
     this._mmStamp = 0;
     this.barks = [];
     this._lastPanel = 0;
@@ -90,10 +90,10 @@ export class Hud {
         </div>
       </div>
       <div class="minimap-wrap">
-        <img id="minimap" alt="战术地图" draggable="false">
+        <canvas id="minimap" width="180" height="180" aria-label="战术地图"></canvas>
         <div class="mm-label"><span>战术地图</span><span id="mm-count"></span></div>
       </div>
-      <div class="hud-hint" id="hud-hint">左键框选 · 右键按当前指令行动 · ${keyLabel(binds.modeMove || 'm')}/${keyLabel(binds.modeMarch || 'n')}/${keyLabel(binds.modeForce || 'b')} 切换 · ${keyLabel(binds.selectAll || 'q')} 全选 · ${keyLabel(binds.vision || 'f1')} 视野 · ${keyLabel(binds.direct || 'c')} 接管</div>
+      <div class="hud-hint" id="hud-hint">左键框选 · 右键按当前指令行动 · ${keyLabel(binds.modeMove || 'm')}/${keyLabel(binds.modeMarch || 'n')}/${keyLabel(binds.modeForce || 'b')} 切换 · ${keyLabel(binds.selectAll || 'q')} 全选 · ${keyLabel(binds.vision || 'f1')} 调试模式 · ${keyLabel(binds.direct || 'c')} 接管</div>
     `;
   }
 
@@ -234,11 +234,7 @@ export class Hud {
   }
 
   syncMinimap() {
-    if (!this.minimapImage) return;
-    const stamp = this.minimap.last;
-    if (stamp === this._mmStamp) return;
-    this._mmStamp = stamp;
-    this.minimapImage.src = this.minimap.canvas.toDataURL('image/png');
+    // 小地图直接渲染到页面上的 <canvas>，不再每帧生成 dataURL 塞给 <img>（避免浏览器不停请求图片）。
   }
 
   updateTop() {
@@ -405,7 +401,7 @@ export class Hud {
       </div>
       <div class="stat-line"><span>士气 / 压制</span><b>${Math.round(ai?.morale || 0)} / ${Math.round(ai?.suppression || 0)}</b></div>
       <div class="stat-line"><span>姿态 / 掩体</span><b>${{ crouch: '下蹲', stand: '正常', run: '奔跑' }[ai?.stance] || '正常'} / ${Math.round((ai?.coverQuality || 0) * 100)}%</b></div>
-      <div class="stat-line"><span>碰撞体</span><b>直径 ${bodyProfile(e).diameter.toFixed(1)}m · 高 ${bodyProfile(e).height.toFixed(1)}m</b></div>
+      <div class="stat-line"><span>碰撞体</span><b>胶囊 · 直径 ${bodyProfile(e).diameter.toFixed(2)}m · 高 ${bodyProfile(e).height.toFixed(2)}m</b></div>
       <div class="stat-line"><span>基础命中</span><b>${def.accuracy ? Math.round(def.accuracy * 100) + '%' : '标准'}</b></div>
       <div class="stat-line"><span>目标</span><b>${target ? target.get('team').name : '无'}</b></div>
       <div class="stat-line"><span>负重</span><b>${(inv?.mass || 0).toFixed(1)} / ${(inv?.capacity || 0).toFixed(1)} kg</b></div>
@@ -654,7 +650,7 @@ export class Hud {
       <div class="tiny muted" style="margin-bottom:4px">目标进度</div>
       ${rows || '<div class="tiny muted">无目标</div>'}
       <div class="mo-sep"></div>
-      <div class="tiny muted">左键框选 · 右键指令 · ${keyLabel(this.app.keybinds?.zoomOut || 'space')} 缩小 / ${keyLabel(this.app.keybinds?.zoomIn || 'shift')} 放大 · ${keyLabel(this.app.keybinds?.feedback || 'f4')} 反馈 · ${keyLabel(this.app.keybinds?.selectAll || 'q')} 全选 · ${keyLabel(this.app.keybinds?.vision || 'f1')} 视野 · ${keyLabel(this.app.keybinds?.direct || 'c')} 接管 · ${keyLabel(this.app.keybinds?.view || 'v')} 视角</div>`;
+      <div class="tiny muted">左键框选 · 右键指令 · ${keyLabel(this.app.keybinds?.zoomOut || 'space')} 缩小 / ${keyLabel(this.app.keybinds?.zoomIn || 'shift')} 放大 · ${keyLabel(this.app.keybinds?.feedback || 'f4')} 反馈 · ${keyLabel(this.app.keybinds?.selectAll || 'q')} 全选 · ${keyLabel(this.app.keybinds?.vision || 'f1')} 调试模式 · ${keyLabel(this.app.keybinds?.direct || 'c')} 接管 · ${keyLabel(this.app.keybinds?.view || 'v')} 视角</div>`;
   }
 
   destroy() {

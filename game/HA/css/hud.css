@@ -134,7 +134,7 @@
 .mode-bar .speed-readout small { color: var(--muted); margin-left: 4px; letter-spacing: 0; }
 
 .minimap-wrap { position: absolute; right: 10px; bottom: 10px; width: 210px; background: rgba(8, 14, 20, .85); border: 1px solid var(--line); padding: 5px; }
-.minimap-wrap img { width: 100%; aspect-ratio: 1; display: block; background: #081018; cursor: var(--cursor-crosshair); image-rendering: pixelated; }
+.minimap-wrap img, .minimap-wrap canvas { width: 100%; aspect-ratio: 1; display: block; background: #081018; cursor: var(--cursor-crosshair); image-rendering: pixelated; }
 .minimap-wrap .mm-label { display: flex; justify-content: space-between; font-size: 9px; color: var(--muted); padding: 3px 2px 0; }
 
 .hud-hint { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-size: 9px; color: var(--muted); letter-spacing: 1px; background: rgba(8,14,20,.6); padding: 3px 10px; white-space: nowrap; }
@@ -198,3 +198,17 @@
 #crosshair.aiming { transform: scale(.72); opacity: .95; }
 #hud .direct-hint { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); font-size: 10px; color: var(--amber); background: rgba(8,14,20,.72); padding: 4px 12px; white-space: nowrap; }
 
+
+/* ---- 长按 Y 确认（投放点 / 呼叫返回舱） ---- */
+.hold-confirm { position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%); z-index: 70; min-width: 260px; padding: 10px 16px 9px; background: rgba(10,16,24,.9); border: 1px solid #33546e; border-radius: 10px; color: #dcecf8; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.45); pointer-events: none; }
+.hold-confirm.hidden { display: none; }
+.hold-confirm .hold-label { font-size: 14px; letter-spacing: 1px; margin-bottom: 6px; color: #9fe8ff; }
+.hold-confirm .hold-bar { height: 7px; background: #1b2836; border-radius: 4px; overflow: hidden; border: 1px solid #2b4258; }
+.hold-confirm .hold-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #35c8ff, #7dffb0); transition: width 0.04s linear; }
+.hold-confirm.holding { border-color: #7dffb0; }
+.hold-confirm .hold-tip { margin-top: 5px; font-size: 11px; color: #8ba3b8; }
+.hold-confirm.holding .hold-label { color: #7dffb0; }
+/* ---- 3D 场景投放选点提示 ---- */
+.drop-scene-tip { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 70; max-width: 78vw; padding: 9px 18px; background: rgba(8,14,22,.88); border: 1px solid #2f5873; border-radius: 10px; color: #d7e8f6; font-size: 13px; line-height: 1.5; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.45); pointer-events: none; }
+.drop-scene-tip.hidden { display: none; }
+.drop-scene-tip b { color: #7fe3ff; }

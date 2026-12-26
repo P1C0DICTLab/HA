@@ -34,20 +34,24 @@ export function explode(world, x, y, z, blast, owner = null) {
     applySuppression(world, e, supp);
   }
 
-  // 建筑破坏
-  if (world.mapService?.blocks) {
-    const destroyed = world.mapService.blocks.damageSphere(x, y, z, radius, (blast.damage || 1000) * 0.18);
-    for (const f of destroyed) {
-      f.destroyed = true;
-      if (world.pathService) world.pathService.removeFeature(f);
-    }
-  }
-  // 弹坑
+  // 统一破坏管线 ① 弹坑：地形（OffsetStore）+ 局部地形网格刷新
   if (world.mapService?.offsets && (blast.damage || 0) >= 1000) {
     const depth = clamp((blast.damage || 1000) / 4000, 0.25, 3.2);
     world.mapService.offsets.addCrater(x, z, radius * 0.55, depth);
-    // 弹坑改变坡度后同步刷新局部寻路网格，避免单位继续沿旧路线走进坑壁。
     world.pathService?.refreshArea?.(x, z, radius * 0.7 + 4);
+  }
+  // 统一破坏管线 ② 0.5m 方块：球形扣血、删块、联动附着装饰、寻路 tile 标脏
+  if (world.mapService?.blocks) {
+    const blocks = world.mapService.blocks;
+    const destroyed = blocks.damageSphere(x, y, z, radius, (blast.damage || 1000) * 0.18);
+    for (const f of destroyed) {
+      f.destroyed = true;
+      world.pathService?.removeFeature?.(f);
+    }
+    world.pathService?.refreshArea?.(x, z, radius + 2);
+    // 统一破坏管线 ③④⑤：草/树清场、可破坏实体（返回舱）/附着物回调；过渡期 feature 同步走同一管线
+    world.onExplosionTerrain?.({ x, y, z, radius, blast, removed: blocks.lastDamage?.removed || [], destroyedFeatures: destroyed });
+    if (world.session?.deployables?.length && world.damageDeployables) world.damageDeployables(x, y, z, radius, blast);
   }
 
   world.addEffect({

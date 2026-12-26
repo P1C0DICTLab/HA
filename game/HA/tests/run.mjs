@@ -20,9 +20,11 @@ import { isPointReachable, prepareMissionPoints } from '../src/campaign/MissionB
 import { PathService } from '../src/map/PathService.js';
 import { requestArtillery } from '../src/sim/command/SquadCommand.js';
 import { SfxRouter, SFX_EVENT_MAP, SFX_THROTTLE_MS, SFX_MAX_DISTANCE } from '../src/audio/AudioManager.js';
-import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, planPlacement, planQuickTransfer, applyPlan, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
+import { warehouseGrid, cloneGrid, parseQuantity, parseDragPayload, dropSpec, applyDrop, planPlacement, planQuickTransfer, applyPlan, overlayHandSlots, planGuiAction, applyGuiPlan, WAREHOUSE_TABS, SLOT_LABELS } from '../src/ui/InventoryUI.js';
 import { iconFor } from '../src/ui/ItemIcons.js';
 import { UI } from '../src/ui/UI.js';
+import { BlockStore, STEP_HEIGHT, CROUCH_CLEARANCE, STAND_CLEARANCE } from '../src/map/BlockStore.js';
+import { confirmDrop, resolveDropPoint, dropImpactPersonDamage, DEFAULT_DROP } from '../src/sim/systems/DropSystem.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
@@ -89,10 +91,15 @@ const standEntity = { get: (k) => k === 'unit' ? { def: { size: 1 } } : k === 'a
 const crouchEntity = { get: (k) => k === 'unit' ? { def: { size: 1 } } : k === 'ai' ? { stance: 'crouch' } : null };
 const standBody = bodyProfile(standEntity);
 const crouchBody = bodyProfile(crouchEntity);
-assert.equal(standBody.diameter.toFixed(1), '0.6');
+assert.equal(standBody.diameter.toFixed(2), '0.45');
 assert.equal(standBody.height.toFixed(1), '1.8');
 assert.equal(crouchBody.height.toFixed(1), '0.9');
 assert.ok(crouchBody.eye < standBody.eye);
+assert.equal(standBody.shape, 'capsule');
+assert.equal(standBody.modelSeparated, true);
+const bigBody = bodyProfile({ get: (k) => k === 'unit' ? { def: { size: 1.25 } } : k === 'ai' ? { stance: 'stand' } : null });
+assert.equal(bigBody.radius.toFixed(4), (0.225 * 1.25).toFixed(4), '体型单位按 size 缩放碰撞半径');
+assert.equal(bigBody.height.toFixed(2), (1.8 * 1.25).toFixed(2));
 
 // 视野必须同时满足距离与视野锥，而不是只看武器射程。
 const sim = read('sim.json');
@@ -988,6 +995,174 @@ function freshCampaign({ money = 10000, roster = null, warehouse = null } = {}) 
   assert.equal(c2.money, before2 - 87);
   assert.equal(c2.getClone('C3').equipment.ammo['步枪弹'], 100);
   assert.equal(c2.state.warehouse.ammo['步枪弹'], undefined, '仓库库存应全部转入背包');
+}
+
+// 14. MC 式手持交互：视图扣除（源格留洞不回填）+ 点击/交换/装备槽计划 + 交换原子回滚。
+{
+  const A = { kind: 'ammo', name: '步枪弹', count: 10 };
+  const B = { kind: 'ammo', name: '手枪弹', count: 3 };
+  const slots = [A, B, null];
+  const part = overlayHandSlots(slots, { source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 4 }, 'warehouse');
+  assert.equal(part[0].count, 6, '手持只抠数量，不挪动其它格子');
+  assert.equal(part[1], B);
+  const all = overlayHandSlots(slots, { source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 10 }, 'warehouse');
+  assert.equal(all[0], null, '整叠拿起后源格留洞');
+  assert.equal(all[1], B, '源格不回填，后面物品不前进');
+  const bp = overlayHandSlots([B], { source: 'backpack', cloneId: 'C2', kind: 'ammo', name: '手枪弹', count: 3 }, 'backpack', 'C1');
+  assert.equal(bp[0], B, '别的克隆体背包不受影响');
+
+  const heldAmmo = { source: 'warehouse', kind: 'ammo', name: '步枪弹', count: 12 };
+  // 同容器不同物品：noop（继续留在鼠标上）
+  assert.equal(planGuiAction(heldAmmo, { source: 'warehouse', kind: 'ammo', name: '手枪弹', count: 3 }).op, 'noop');
+  // 放回自己的空洞
+  assert.equal(planGuiAction(heldAmmo, { source: 'warehouse' }).op, 'return');
+  // 右键只放 1 个；右键点不同物品 = noop
+  assert.equal(planGuiAction(heldAmmo, { source: 'backpack', cloneId: 'C1' }, { button: 'right' }).args[3], 1);
+  assert.equal(planGuiAction(heldAmmo, { source: 'backpack', cloneId: 'C1', kind: 'items', name: '绷带', count: 2 }, { button: 'right' }).op, 'noop');
+  // 同类合并：仓库 → 背包
+  const merge = planGuiAction(heldAmmo, { source: 'backpack', cloneId: 'C1', kind: 'ammo', name: '步枪弹', count: 5 });
+  assert.equal(merge.op, 'transferToClone');
+  assert.deepEqual(merge.args, ['C1', 'ammo', '步枪弹', 12]);
+  // 不同类型交换：仓库 ↔ 背包是 steps
+  const swap = planGuiAction(heldAmmo, { source: 'backpack', cloneId: 'C1', kind: 'items', name: '绷带', count: 2 });
+  assert.equal(swap.op, 'steps');
+  assert.equal(swap.steps.length, 2);
+  // 装备槽类型匹配 / 不匹配
+  assert.equal(planGuiAction(heldAmmo, { source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }).ok, false);
+  assert.equal(planGuiAction({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '手枪', count: 1 }).op, 'equipFromWarehouse');
+  assert.equal(planGuiAction({ source: 'warehouse', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'slot', cloneId: 'C1', slot: 'armor', kind: 'armor', name: '标准护甲', count: 1 }).ok, false);
+  // 装备槽 → 仓库 = 卸下；装备槽 → 背包 = 拒绝
+  assert.equal(planGuiAction({ source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'warehouse', kind: 'weapons', name: '手枪', count: 1 }).op, 'unequipToWarehouse');
+  assert.equal(planGuiAction({ source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'backpack', cloneId: 'C1' }).ok, false);
+  // 装备槽原位放回
+  assert.equal(planGuiAction({ source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '制式步枪', count: 1 }, { source: 'slot', cloneId: 'C1', slot: 'primary' }).op, 'return');
+
+  // 复合步骤：中途失败整体回滚
+  let state = { v: 1 };
+  const fake = {
+    _snapshot: () => ({ v: state.v }),
+    _restore: (s) => { state = { v: s.v }; },
+    save: () => {},
+    a: () => { state.v = 2; return { ok: true }; },
+    b: () => ({ ok: false, reason: '超出负重上限' })
+  };
+  const fail = applyGuiPlan(fake, { ok: true, op: 'steps', steps: [['a'], ['b']] });
+  assert.equal(fail.ok, false);
+  assert.equal(state.v, 1, '复合步骤失败必须整体回滚');
+
+  // 真实战役：仓库 ↔ 背包交换后数据正确
+  const { c } = freshCampaign({ warehouse: { weapons: {}, armor: {}, ammo: { '步枪弹': 10, '手枪弹': 20 }, items: {} } });
+  const cl = c.getClone('C1');
+  cl.equipment.ammo = { ...(cl.equipment.ammo || {}), '手枪弹': 3 };
+  const whSlots = c.warehouseLayout({ kind: 'all' }).slots;
+  const bpSlots = c.cloneLayout(cl).slots;
+  const whAmmo = whSlots.find(s => s && s.kind === 'ammo' && s.name === '步枪弹');
+  const bpPistol = bpSlots.find(s => s && s.kind === 'ammo' && s.name === '手枪弹');
+  const held = { source: 'warehouse', kind: whAmmo.kind, name: whAmmo.name, count: whAmmo.count };
+  const targetInfo = { source: 'backpack', cloneId: cl.id, kind: bpPistol.kind, name: bpPistol.name, count: bpPistol.count };
+  const p = planGuiAction(held, targetInfo);
+  assert.equal(p.op, 'steps');
+  const okSwap = applyGuiPlan(c, p);
+  assert.equal(okSwap.ok, true, '仓库 ↔ 背包交换应成功');
+  assert.equal(c.state.warehouse.ammo['步枪弹'], undefined);
+  assert.equal(c.state.warehouse.ammo['手枪弹'], 23);
+  assert.equal(c.getClone('C1').equipment.ammo['步枪弹'], 10);
+  assert.equal(c.getClone('C1').equipment.ammo['手枪弹'], undefined);
+  // 仓库 → 装备槽：类型不符拒绝且不改动
+  const wrongEquip = planGuiAction({ source: 'warehouse', kind: 'ammo', name: '手枪弹', count: 23 }, { source: 'slot', cloneId: 'C1', slot: 'primary', kind: 'weapons', name: '手枪', count: 1 });
+  assert.equal(wrongEquip.ok, false);
+}
+
+// ---------------------------------------------------------------------------
+// 15. B2 体素方块 + 台阶/蹲高 + 预制建筑 + C 投放冲击 / 撤离参数
+// ---------------------------------------------------------------------------
+{
+  const blocksData = read('blocks.json');
+  const bs = new BlockStore({ cell: blocksData.cell || 0.5, materials: blocksData.materials, featureMaterial: blocksData.featureMaterial, groundAt: () => 0 });
+  // 1.0m 高方块列（2 块）：蹲下（0.9）可通过；站立（1.8）不可过
+  bs.addBox(10, 10, 0.5, 0.5, 0, 1.0, null);
+  let info = bs.columnInfo(10.25, 10.25, 0);
+  assert.ok(Math.abs(info.surface - 1.0) < 1e-6, '1.0m 方块列顶面应为 1.0');
+  // 2.0m 高（4 块）：站立可通过
+  bs.addBox(14, 10, 0.5, 0.5, 0, 2.0, null);
+  info = bs.columnInfo(14.25, 10.25, 0);
+  assert.ok(Math.abs(info.surface - 2.0) < 1e-6, '2.0m 方块列顶面应为 2.0');
+  assert.equal(bs.solidAt(14.25, 1.0, 10.25), true);
+  // 0.5m 单块：台阶（步高 0.5m）
+  bs.addBox(18, 10, 0.5, 0.5, 0, 0.5, null);
+  assert.equal(bs.solidAt(18.25, 0.25, 10.25), true);
+  // 破坏：伤害足够时删除方块；feature 全毁时 destroyedFeatures 返回
+  const feat = { id: 'F-TEST', kind: 'wall', blocks: true };
+  bs.addBox(24, 10, 0.5, 0.5, 0, 1.0, feat);
+  const gone = bs.damageSphere(24.25, 0.5, 10.25, 1.0, 99999);
+  assert.equal(bs.hasColumn(24.25, 10.25), false, '伤害应摧毁 0.5m 方块');
+  assert.ok(gone.some(f => f.id === 'F-TEST'), 'feature 方块全毁应返回 destroyedFeatures');
+  // 预制建筑：bunker prefab 可批量放置
+  const prefab = blocksData.prefabs?.bunker;
+  if (prefab) {
+    const n = bs.addPrefab(prefab, 40, 40, { baseY: 0 });
+    assert.ok(n > 0, 'prefab 应生成方块');
+  }
+  // 台阶/蹲身/站立高度常量
+  assert.equal(STEP_HEIGHT, 0.5);
+  assert.equal(CROUCH_CLEARANCE, 1.0);
+  assert.equal(STAND_CLEARANCE, 1.8);
+}
+{
+  // 投放冲击伤害曲线：0–2.5m 300；2.5–6m 120→60；6–15m 60→0；>15m 0
+  assert.equal(dropImpactPersonDamage(0, DEFAULT_DROP), 300);
+  assert.equal(dropImpactPersonDamage(2.5, DEFAULT_DROP), 300);
+  assert.ok(Math.abs(dropImpactPersonDamage(4.25, DEFAULT_DROP) - 90) < 1e-6);
+  assert.ok(Math.abs(dropImpactPersonDamage(6, DEFAULT_DROP) - 60) < 1e-6);
+  assert.ok(Math.abs(dropImpactPersonDamage(10.5, DEFAULT_DROP) - 30) < 1e-6);
+  assert.equal(dropImpactPersonDamage(15, DEFAULT_DROP), 0);
+  assert.equal(dropImpactPersonDamage(30, DEFAULT_DROP), 0);
+  // 投放点合法化：越界夹回图内
+  const fakeMap = { half: 100, size: 200, isDeepWater: () => false };
+  const pt = resolveDropPoint({ mapService: fakeMap }, 999, -999);
+  assert.equal(pt.x, 92);
+  assert.equal(pt.z, -92);
+  assert.equal(pt.adjusted, true);
+  // 投放确认：清草树 + 砸方块 + 设置落点 + 每队一舱
+  const mapSvc = {
+    half: 100, size: 200, isDeepWater: () => false,
+    baseHeightAt: () => 0, getHeightAt: () => 0,
+    blocks: new BlockStore({ cell: 0.5, materials: read('blocks.json').materials, groundAt: () => 0 }),
+    decor: [
+      { type: 'tree', x: 5, y: 0, z: 5, alive: true },
+      { type: 'grass', x: 60, y: 0, z: 60, alive: true }
+    ],
+    pathService: { refreshArea() {}, removeFeature() {} }
+  };
+  mapSvc.blocks.addBox(0, 0, 1, 1, 0, 2.0, null);
+  const fired = [];
+  const fakeWorld = {
+    config: {}, session: { drop: { pending: true, pods: [] } }, mapService: mapSvc, time: 0,
+    rng: { next: () => 0.5, range: (a, b) => (a + b) / 2 },
+    queryTeam: () => [], query: () => [], addEffect: (e) => fired.push(e),
+    eventBus: { emit() {} },
+    pathService: mapSvc.pathService
+  };
+  const res = confirmDrop(fakeWorld, 0, 0);
+  assert.equal(res.ok, true);
+  assert.equal(fakeWorld.session.drop.pending, false);
+  assert.deepEqual(fakeWorld.session.drop.point, { x: 0, z: 0 });
+  assert.equal(mapSvc.blocks.hasColumn(0.25, 0.25), false, '落点正下方方块应被砸毁');
+  assert.equal(mapSvc.decor[0].alive, false, '15m 内树应被清除');
+  assert.equal(mapSvc.decor[1].alive, true, '15m 外草不受影响');
+  // data/drop.json 默认值与需求一致
+  const dropData = read('drop.json');
+  assert.equal(dropData.impactRadius, 15);
+  assert.equal(dropData.returnPodHp, 6000);
+  assert.equal(dropData.returnPodAmount ?? 1, 1);
+  // 所有正式任务撤离圈半径已加大（≥36m）
+  for (const m of Object.values(missions.missions || missions)) {
+    if (!m || !m.extraction) continue;
+    assert.ok((m.extraction.radius || 0) >= 36, `任务 ${m.id || m.name} 撤离半径应加大`);
+  }
+  // 撤离站点 3 个 + 返回舱血量/倒计时默认值
+  assert.equal(DEFAULT_DROP.returnPodHp, 6000);
+  assert.equal(DEFAULT_DROP.returnPodHold, 5);
 }
 
 console.log('ALL_TESTS_OK');

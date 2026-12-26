@@ -9,32 +9,42 @@ export function setMoveTarget(world, entity, x, z, opts = {}) {
   const map = world.mapService;
   if (!map.inBounds(x, z)) return;
   let goal = { x, z };
-  if (map.isBlocked(x, z) || map.isDeepWater(x, z)) {
+  if (map.isBlocked(x, z)) {
     goal = world.pathService.findNearbyOpen(x, z, 10);
   }
-  const apply = (path) => {
+  const apply = (path, partial = false) => {
     ai.moveTarget = { x: goal.x, z: goal.z };
     ai.path = path;
     ai.pathIndex = 0;
     ai.pathGoal = { x: goal.x, z: goal.z };
+    ai.pathPartial = !!partial;
+    ai.nextRepathAt = world.time + 1.2;
     ai.stuck = 0;
     return true;
   };
   if (opts.direct) return apply([{ x: goal.x, z: goal.z }]);
+  if (def.flight) return apply([{ x: goal.x, z: goal.z }]);
+  // 队伍知识/经验层：视野扫过的区域按真实方块寻路，未知区域对方块做乐观假设。
+  const team = entity.get('team');
+  const knowledgeKey = opts.knowledgeKey || ai.knowledgeKey || (team ? `${team.faction}:${team.squadId || team.role || 'x'}` : null);
+  ai.knowledgeKey = knowledgeKey || null;
   // 视线可达时直接走，避免每单位每次巡逻都跑 A*；移动模式额外避开水面。
-  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe' })) {
+  if (world.pathService.lineWalkable(tr.x, tr.z, goal.x, goal.z, { avoidWater: opts.costMode === 'safe', knowledgeKey })) {
     return apply([{ x: goal.x, z: goal.z }]);
   }
   const distance = Math.hypot(goal.x - tr.x, goal.z - tr.z);
-  const path = world.pathService.findPath(tr, goal, {
-    flight: !!def.flight,
-    maxNodes: opts.maxNodes || Math.min(24000, 5000 + Math.ceil(distance / 4) * 4),
-    costMode: opts.costMode || 'safe'
+  const res = world.pathService.findPathDetailed(tr, goal, {
+    flight: false,
+    maxNodes: opts.maxNodes || 4000,
+    costMode: opts.costMode || 'safe',
+    knowledgeKey,
+    windowRadius: opts.windowRadius || 28
   });
-  if (path && path.length) return apply(path);
+  if (res && res.ok && res.path && res.path.length) return apply(res.path, res.partial);
   ai.moveTarget = null;
   ai.path = null;
   ai.pathGoal = null;
+  ai.pathPartial = false;
   return false;
 }
 
@@ -59,6 +69,20 @@ export function movementUpdate(world, dt) {
     if (!tr || !def) continue;
     const jumpY = updateJump(ai, dt);
     const looking = applyLookAt(world, ai, tr, dt);
+    const map = world.mapService;
+    // 视野扫过 → 写入本队伍知识层的 tile 记忆（约 1s 一次）。
+    if (ai && !ai.directControl && map.surfaceInfo && world.pathService?.noteVision && world.time >= (ai.nextObserveAt || 0)) {
+      const team = e.get('team');
+      const kkey = ai.knowledgeKey || (team ? `${team.faction}:${team.squadId || team.role || 'x'}` : null);
+      ai.knowledgeKey = kkey;
+      if (kkey) world.pathService.noteVision(kkey, tr.x, tr.z, 26);
+      ai.nextObserveAt = world.time + 0.9;
+    }
+    // 自动下蹲：站在 1.0m–1.8m 净空的矮洞里（最多 3 块高）自动蹲下，出洞自动站起。
+    if (ai && map.surfaceInfo) {
+      const hereClear = map.surfaceInfo(tr.x, tr.z).clear;
+      ai.autoCrouch = hereClear < 1.79 && hereClear >= 0.99;
+    }
 
     if (!ai || health?.downed || health?.empStun > 0 || ai.treating) {
       tr.vx = 0; tr.vz = 0;
@@ -88,10 +112,19 @@ export function movementUpdate(world, dt) {
           d = dist2(tr.x, tr.z, wp.x, wp.z);
         }
         if (ai.pathIndex >= ai.path.length - 1 && d < sim.arriveDistance) {
+          // 窗口寻路的路径终点只是窗口边缘（partial）：继续朝原目标重规划下一段。
+          if (ai.pathPartial && ai.pathGoal && Math.hypot(ai.pathGoal.x - tr.x, ai.pathGoal.z - tr.z) > sim.arriveDistance + 1) {
+            const goal = ai.pathGoal;
+            if (setMoveTarget(world, e, goal.x, goal.z, { costMode: 'safe', knowledgeKey: ai.knowledgeKey })) {
+              // 新路径从下一 tick 开始跟随
+            }
+            continue;
+          }
           ai.path = null;
           ai.pathIndex = 0;
           ai.moveTarget = null;
           ai.pathGoal = null;
+          ai.pathPartial = false;
         } else {
           dirX = (wp.x - tr.x) / Math.max(0.001, d);
           dirZ = (wp.z - tr.z) / Math.max(0.001, d);
@@ -149,7 +182,7 @@ export function movementUpdate(world, dt) {
     let speed = def.speed || 4;
     const enc = encumbrance(e, world.config);
     speed *= 1 - Math.min(sim.encumbrancePenalty, Math.max(0, enc - 0.7) * 0.8);
-    if (ai.stance === 'crouch') speed *= 0.62;
+    if (ai.stance === 'crouch' || ai.autoCrouch) speed *= 0.62;
     else if (ai.stance === 'run') sprint = true;
     if (ai.legDisabled) speed *= 0.45;
     if (ai.wingDisabled) speed *= 0.55;
@@ -163,13 +196,17 @@ export function movementUpdate(world, dt) {
       const fit = Math.min(0.75, (world.session?.upgradesUsed?.plating || 0) * 0.12);
       speed *= 1 - (1 - armorSpeed) * (1 - fit);
     } else if (armorSpeed) speed *= armorSpeed;
+    const standHeight = bodyProfile(e)?.standHeight || 1.8;
     const depth = world.mapService.waterDepth(tr.x, tr.z);
-    if (depth > 0.15) speed *= sim.waterSpeed;
+    const swimming = depth > standHeight; // 水深超过身高：脚不沾地，改为游泳
+    ai.swimming = swimming;
+    if (swimming) speed *= 0.5;                 // 游泳 ≈ 步行一半
+    else if (depth > 0.15) speed *= 0.85;       // 浅水：略慢但明显快于游泳
     if (world.mapService.isRoad(tr.x, tr.z)) speed *= 1.12;
     if (world.mapService.isField(tr.x, tr.z)) speed *= 0.88;
     if (world.mapService.isSwamp(tr.x, tr.z)) speed *= 0.62;
     const slope = world.mapService.slopeAt(tr.x, tr.z);
-    speed *= 1 - Math.min(0.45, slope * sim.slopeSlow);
+    speed *= Math.max(0.2, 1 - Math.min(0.8, slope * Math.max(sim.slopeSlow, 0.28))); // 陡坡（≤80°）可缓慢攀爬
     const env = world.session?.environment || {};
     if ((env.sandstorm || 0) > 0.4) speed *= 0.88;
     if (sprint && med && med.stamina > 5) { speed *= 1.65; med.stamina = Math.max(0, med.stamina - sim.sprintCost * dt); }
@@ -178,15 +215,27 @@ export function movementUpdate(world, dt) {
     const step = speed * dt;
     let nx = tr.x + dirX * step;
     let nz = tr.z + dirZ * step;
+    const hereInfo = map.surfaceInfo ? map.surfaceInfo(tr.x, tr.z) : null;
     const blocked = (x, z) => {
-      if (!world.mapService.inBounds(x, z)) return true;
+      if (!map.inBounds(x, z)) return true;
       if (def.flight) return false;
-      if (world.mapService.isDeepWater(x, z)) return true;
-      // 陡坡会让单位贴着地形网格下陷并卡死，直接拒绝跨过。
-      if (world.mapService.slopeAt(x, z) > 1.35) return true;
-      const top = world.mapService.blocks.topAt(x, z);
-      const ground = world.mapService.getHeightAt(x, z);
-      return top !== null && top > ground + 0.85;
+      // 深水不再阻挡：可游泳通过（见速度与浮力处理）。
+      if (map.surfaceInfo) {
+        const there = map.surfaceInfo(x, z);
+        // 只能上 1 块（0.5m）方块台阶；净空至少 1.0m（2 块，蹲行），1.5m 自动蹲，2.0m 站立。
+        if ((there.clear ?? Infinity) < 0.99) return true;
+        // 地形：坡度 ≤ 80° 即使很陡也能缓慢爬出坑/坡（> 80° 才阻挡）。
+        if (map.slopeAt && map.slopeAt(x, z) > 5.6) return true;
+        if (map.baseHeightAt) {
+          const bh = map.baseHeightAt(tr.x, tr.z), bt = map.baseHeightAt(x, z);
+          const hereBlock = Math.max(0, hereInfo.surface - bh);
+          const thereBlock = Math.max(0, there.surface - bt);
+          if (thereBlock - hereBlock > 0.55) return true;
+        } else if (hereInfo && there.surface - hereInfo.surface > 0.55) return true;
+        return false;
+      }
+      if (map.slopeAt(x, z) > 5.6) return true;
+      return map.isBlocked(x, z);
     };
 
     if (blocked(nx, nz)) {
@@ -229,9 +278,20 @@ export function movementUpdate(world, dt) {
 
     tr.x = clamp(nx, -world.mapService.half + 1, world.mapService.half - 1);
     tr.z = clamp(nz, -world.mapService.half + 1, world.mapService.half - 1);
+    if (map.surfaceInfo) {
+      const finClear = map.surfaceInfo(tr.x, tr.z).clear;
+      ai.autoCrouch = finClear < 1.79 && finClear >= 0.99;
+    }
     const groundY = world.mapService.getHeightAt(tr.x, tr.z);
+    const finDepth = world.mapService.waterDepth(tr.x, tr.z);
+    const finSwim = finDepth > (bodyProfile(e)?.standHeight || 1.8);
+    ai.swimming = finSwim;
+    // 游泳时脚离地、身体浮在水面附近：脚底约在水面下 1.45m（1.8m 身高头部露出水面）。
+    const floatY = (finSwim && Number.isFinite(world.mapService.waterLevel))
+      ? Math.max(groundY, world.mapService.waterLevel - 1.45)
+      : groundY;
     // 轻微抬高，抵消低分辨率地形网格插值带来的“陷进地面”观感。
-    tr.y = groundY + jumpY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0.05);
+    tr.y = floatY + jumpY + (def.flight ? 2.0 + Math.sin(world.time * 2 + tr.x) * 0.12 : 0.05);
     tr.vx = dirX * speed;
     tr.vz = dirZ * speed;
 

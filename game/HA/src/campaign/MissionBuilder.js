@@ -99,12 +99,19 @@ export function buildMission(data, mission, deployment, campaign) {
     insertionPoint: { x: insertion.x, z: insertion.z },
     extractionPoint: { x: extraction.x, z: extraction.z },
     pointWarnings: points.warnings,
-    extractionRadius: mission.extraction?.radius || 30,
+    extractionRadius: mission.extraction?.radius || 40,
     extractionHold: mission.extraction?.hold || 5,
     extractionAntiAir: !!mission.extraction?.antiAir,
     extractionUnlocked: false,
     extractionZoneId: null,
+    extractionSites: [],
     extractionTimers: new Map(),
+    // 投放：进入任务后由玩家全图自由选点（awaitingDrop=true 时仿真暂停等待选点）。
+    awaitingDrop: true,
+    drop: { pending: true, point: null, pods: [] },
+    returnPodHp: 6000,
+    returnPodFallTime: 2.5,
+    returnPodCenterBan: 8,
     pods: [],
     podIndex: 0,
     objectives: [],
@@ -287,11 +294,27 @@ export function buildMission(data, mission, deployment, campaign) {
     if (i === 0 && lootObjective) lootObjective.crateId = crate.id;
   }
 
-  // ---- 撤离点 ----
-  const ez = spawnZone(world, 'extraction', extraction.x, extraction.z, session.extractionRadius, {
-    label: '撤离点', active: false, hold: session.extractionHold
+  // ---- 撤离站点（3 处预定站点；任一站点有玩家进入 → 该站点降落巨型一次性返回舱） ----
+  const extractionSites = map.extractionZones.slice(0, 3).map((ez, i) => {
+    const zone = spawnZone(world, 'extraction', ez.x, ez.z, session.extractionRadius, {
+      label: `撤离站点 ${i + 1}`, active: false, hold: session.extractionHold
+    });
+    return {
+      id: 'EX' + (i + 1), label: ez.label || `撤离站点 ${i + 1}`,
+      x: ez.x, z: ez.z, radius: session.extractionRadius, zoneId: zone.id,
+      state: 'idle', pod: null, holdTimer: 0
+    };
   });
-  session.extractionZoneId = ez.id;
+  session.extractionSites = extractionSites;
+  if (extractionSites.length) {
+    session.extractionZoneId = extractionSites[0].zoneId;
+    session.extractionPoint = { x: extractionSites[0].x, z: extractionSites[0].z };
+  } else {
+    const ez = spawnZone(world, 'extraction', extraction.x, extraction.z, session.extractionRadius, {
+      label: '撤离点', active: false, hold: session.extractionHold
+    });
+    session.extractionZoneId = ez.id;
+  }
 
   // ---- 监听 ----
   world.eventBus.on('entityDied', ({ entity, faction }) => {

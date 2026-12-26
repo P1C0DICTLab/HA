@@ -55,7 +55,7 @@ export const KEYBIND_DEFS = {
 
   devConsole: def('devConsole', '开发者控制台', 'system', '`', 'system', { fixed: true }),
   debug: def('debug', '调试面板', 'system', 'f3', 'system', { fixed: true }),
-  vision: def('vision', '视野锥', 'system', 'f1', 'system', { fixed: true }),
+  vision: def('vision', '调试模式（视野/寻路）', 'system', 'f1', 'system', { fixed: true }),
   feedback: def('feedback', '反馈表单', 'system', 'f4', 'system', { fixed: true }),
   cancel: def('cancel', '取消 / 退出接管', 'system', 'escape', 'system', { fixed: true })
 };

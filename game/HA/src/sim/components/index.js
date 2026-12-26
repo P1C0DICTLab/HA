@@ -134,24 +134,37 @@ export function createLootTable(loot, rng) {
   return { money, items };
 }
 
+/** 碰撞体与模型分离：模型只负责外观，移动/命中/视线一律读取这里的胶囊体数据。 */
+export const COLLIDER_DEFAULTS = {
+  radius: 0.225,        // 默认直径 0.45m
+  standHeight: 1.8,     // 站立胶囊总高
+  crouchHeight: 0.9,    // 下蹲胶囊总高（可钻过 1.0m = 2 个 0.5m 方块高的矮洞）
+  standEye: 1.62,
+  crouchEye: 0.78
+};
+
 /**
- * 碰撞/受弹体：默认直径 0.6m、高 1.8m；体型单位按 size 放大。
- * 下蹲高度 0.9m（乘以体型），奔跑/站立保持全高。
+ * 碰撞/受弹体：独立于模型的胶囊碰撞体（默认直径 0.45m、站高 1.8m、蹲高 0.9m）；体型单位按 size 缩放。
+ * 返回的 radius / height 仅描述碰撞胶囊；渲染层创建模型时不应读取它来缩放外观。
  */
 export function bodyProfile(entity) {
   const def = entity?.get?.('unit')?.def || {};
   const size = def.size || 1;
-  const stance = entity?.get?.('ai')?.stance || 'stand';
-  const crouch = stance === 'crouch';
-  const radius = (def.bodyRadius ?? 0.3) * size;
-  const height = (def.bodyHeight ?? 1.8) * size * (crouch ? 0.5 : 1);
+  const ai = entity?.get?.('ai');
+  const stance = ai?.stance || 'stand';
+  // autoCrouch：AI / 直接接管的角色钻 1–1.5m 净空矮洞时自动下蹲（碰撞体随之变矮）。
+  const crouch = stance === 'crouch' || !!ai?.autoCrouch;
+  const radius = (def.bodyRadius ?? COLLIDER_DEFAULTS.radius) * size;
+  const height = (crouch ? COLLIDER_DEFAULTS.crouchHeight : COLLIDER_DEFAULTS.standHeight) * (def.bodyHeight ? def.bodyHeight / COLLIDER_DEFAULTS.standHeight : 1) * size;
   return {
     radius,
     diameter: radius * 2,
     height,
-    eye: (crouch ? 0.78 : 1.62) * size,
+    eye: (crouch ? COLLIDER_DEFAULTS.crouchEye : COLLIDER_DEFAULTS.standEye) * size,
     stance,
-    crouch
+    crouch,
+    shape: 'capsule',
+    modelSeparated: true
   };
 }
 

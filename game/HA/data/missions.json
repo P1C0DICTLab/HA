@@ -41,7 +41,7 @@
     ],
     "extraction": {
       "auto": true,
-      "radius": 28,
+      "radius": 36,
       "hold": 5
     },
     "enemies": {
@@ -131,7 +131,7 @@
     ],
     "extraction": {
       "auto": true,
-      "radius": 30,
+      "radius": 38,
       "hold": 5
     },
     "enemies": {
@@ -224,7 +224,7 @@
     ],
     "extraction": {
       "auto": true,
-      "radius": 30,
+      "radius": 40,
       "hold": 6
     },
     "enemies": {
@@ -323,7 +323,7 @@
     ],
     "extraction": {
       "auto": true,
-      "radius": 32,
+      "radius": 42,
       "hold": 6
     },
     "enemies": {
@@ -422,7 +422,7 @@
     ],
     "extraction": {
       "auto": true,
-      "radius": 34,
+      "radius": 44,
       "hold": 6
     },
     "enemies": {
@@ -638,7 +638,7 @@
     },
     "id": "iceRelay",
     "extraction": {
-      "radius": 30,
+      "radius": 40,
       "hold": 5,
       "antiAir": true
     }

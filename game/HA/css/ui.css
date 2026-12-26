@@ -80,7 +80,6 @@ label.btn:hover { border-color: var(--line-strong); color: var(--cyan); }
   .inv-slot:hover { border-color: var(--line-strong); background: rgba(22, 40, 52, .8); }
   .inv-slot.empty { border-style: dashed; opacity: .5; cursor: default; background: rgba(8, 16, 22, .35); justify-content: center; }
   .inv-slot.empty.drop-target { opacity: 1; }
-  .inv-slot.held { opacity: .42; border-color: var(--amber); }
   .inv-slot.drop-target { border-color: var(--cyan); box-shadow: inset 0 0 14px rgba(80, 200, 255, .18); }
   .inv-slot.drop-invalid { border-color: var(--red); box-shadow: inset 0 0 10px rgba(255, 106, 106, .14); }
   .inv-slot .inv-icon {
@@ -91,10 +90,45 @@ label.btn:hover { border-color: var(--line-strong); color: var(--cyan); }
   .inv-slot .inv-label { width: 100%; height: 12px; line-height: 12px; text-align: center; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .inv-slot .inv-count { position: absolute; right: 3px; bottom: 2px; color: var(--amber); font-size: 9px; line-height: 11px; background: rgba(8, 14, 20, .78); padding: 0 3px; border-radius: 2px; }
   .inv-slot .inv-empty-hint { color: var(--muted); font-size: 9px; opacity: .7; text-align: center; line-height: 1.2; }
-.inv-ghost { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; display: none; transform: translate(-50%, -50%); filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .5)); }
-.inv-ghost .inv-ghost-icon { display: block; width: 40px; height: 40px; }
+/* 手持物品：与格子同尺寸的“额外储存格”，跟着鼠标走，光标在格中心偏左上，不遮挡目标 */
+.inv-ghost {
+  position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; display: none;
+  width: var(--inv-cell, 56px); height: var(--inv-cell, 56px); box-sizing: border-box; padding: 3px 2px;
+  flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px;
+  background: rgba(16, 30, 40, .96); border: 1px solid var(--amber);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  transform: translate(-18px, -18px);
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .6));
+}
+.inv-ghost .inv-ghost-icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; overflow: hidden; }
 .inv-ghost .inv-ghost-icon svg { width: 100%; height: 100%; display: block; }
-.inv-ghost .inv-ghost-count { position: absolute; right: -4px; bottom: -4px; color: var(--amber); font-size: 11px; line-height: 13px; background: rgba(8, 14, 20, .9); padding: 0 4px; border-radius: 2px; }
+.inv-ghost .inv-ghost-count { position: absolute; right: 3px; bottom: 2px; color: var(--amber); font-size: 9px; line-height: 11px; background: rgba(8, 14, 20, .85); padding: 0 3px; border-radius: 2px; }
+.inv-ghost .inv-ghost-label { width: 100%; height: 12px; line-height: 12px; text-align: center; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 部署页：共享仓库图标缩略 + 角色背包一览 */
+.depot-groups { display: flex; flex-direction: column; gap: 6px; }
+.depot-group { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: start; }
+.depot-kind { font-size: 10px; color: var(--cyan2); padding-top: 6px; letter-spacing: 1px; }
+.depot-grid { display: grid; grid-template-columns: repeat(auto-fill, 34px); gap: 4px; }
+.depot-cell {
+  position: relative; width: 34px; height: 34px; box-sizing: border-box; padding: 2px;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(120, 190, 220, .24); background: rgba(10, 20, 28, .72);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+.depot-cell svg { width: 26px; height: 26px; display: block; }
+.depot-count { position: absolute; right: 1px; bottom: 0; font-size: 9px; line-height: 11px; color: var(--amber); background: rgba(8, 14, 20, .85); padding: 0 2px; border-radius: 2px; }
+.backpack-list { display: flex; flex-direction: column; gap: 6px; }
+.bp-row { border: 1px solid rgba(120, 190, 220, .16); background: rgba(8, 14, 20, .35); padding: 6px 7px; }
+.bp-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.bp-head b { font-weight: normal; color: var(--text); font-size: 12px; }
+.bp-head .small-btn { margin-left: auto; }
+.bp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+.bp-slot { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--muted); }
+.bp-slot em { color: var(--muted); font-style: normal; opacity: .6; }
+.bp-chip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid rgba(120, 190, 220, .22); background: rgba(10, 20, 28, .72); }
+.bp-chip svg { width: 20px; height: 20px; display: block; }
+.bp-chip i { position: absolute; right: 0; bottom: -1px; font-style: normal; font-size: 8px; line-height: 10px; color: var(--amber); background: rgba(8, 14, 20, .85); padding: 0 2px; }
 .inv-equip-row { display: grid; grid-template-columns: repeat(3, var(--inv-cell, 56px)); gap: 6px; justify-content: start; }
 .inv-clone-select { width: 100%; box-sizing: border-box; margin: 8px 0; padding: 7px 9px; background: rgba(6, 14, 20, .85); border: 1px solid var(--line); color: var(--text); font-family: var(--mono); font-size: 11px; }
 .inv-mass { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
@@ -108,3 +142,15 @@ label.btn:hover { border-color: var(--line-strong); color: var(--cyan); }
   .inventory-screen .inventory-layout { grid-template-columns: 1fr; }
   .inv-grid { --inv-cols: 6 !important; }
 }
+
+/* ---- 投放点选择（进入任务后的全图选点） ---- */
+.drop-select { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(6,10,16,.72); backdrop-filter: blur(4px); }
+.drop-card { background: #10161f; border: 1px solid #2b3a4d; border-radius: 12px; padding: 18px 20px; color: #dce7f2; max-width: 620px; box-shadow: 0 18px 48px rgba(0,0,0,.55); }
+.drop-card h2 { margin: 0 0 6px; font-size: 20px; color: #9fe8ff; }
+.drop-hint { margin: 0 0 10px; font-size: 12.5px; line-height: 1.55; color: #a9bacb; }
+.drop-hint b { color: #7fe3ff; }
+.drop-map-wrap { display: flex; justify-content: center; }
+#drop-canvas { width: 520px; height: 520px; cursor: crosshair; border-radius: 8px; border: 1px solid #2b3a4d; image-rendering: pixelated; }
+.drop-info { margin-top: 8px; font-size: 12.5px; color: #cfe6f7; min-height: 18px; }
+.drop-actions { margin-top: 10px; display: flex; gap: 10px; justify-content: flex-end; }
+.drop-note { margin: 8px 0 0; font-size: 11.5px; color: #7b8d9f; text-align: right; }

@@ -1,0 +1,37 @@
+{
+  "_doc": "0.5m 体素方块材质表与预制建筑格式。prefabs 的 layers 由顶层到底层排列，每层为等宽字符串数组；palette 把字符映射到 materials 键，'.' 表示空格。",
+  "cell": 0.5,
+  "materials": {
+    "concrete": { "label": "混凝土", "hp": 420, "color": "#8c8678", "destroyable": true },
+    "brick": { "label": "砖石", "hp": 260, "color": "#8a5f4d", "destroyable": true },
+    "metal": { "label": "金属", "hp": 720, "color": "#5c6a73", "destroyable": true },
+    "sandbag": { "label": "沙袋", "hp": 150, "color": "#8d7d5c", "destroyable": true },
+    "wood": { "label": "木材", "hp": 180, "color": "#7a5c42", "destroyable": true },
+    "rock": { "label": "岩石", "hp": 900, "color": "#6f6a62", "destroyable": true },
+    "rubble": { "label": "废墟", "hp": 120, "color": "#6b665e", "destroyable": true },
+    "bridge": { "label": "桥面", "hp": 1200, "color": "#8a8377", "destroyable": true },
+    "tower": { "label": "塔楼", "hp": 640, "color": "#77716a", "destroyable": true },
+    "container": { "label": "货柜", "hp": 320, "color": "#4f5f6a", "destroyable": true },
+    "indestructible": { "label": "不可破坏", "hp": 999999, "color": "#555555", "destroyable": false }
+  },
+  "featureMaterial": {
+    "wall": "concrete",
+    "tower": "tower",
+    "container": "container",
+    "sandbag": "sandbag",
+    "rubble": "rubble",
+    "rock": "rock",
+    "bridge": "bridge"
+  },
+  "prefabs": {
+    "bunker": {
+      "name": "预制掩体",
+      "size": [5, 2, 5],
+      "palette": { "C": "concrete", "S": "sandbag", "M": "metal" },
+      "layers": [
+        ["CCCCC", "C...C", "C...C", "C...C", "CCCCC"],
+        ["SSSSS", "S...S", "S...S", "S...S", "SSSSS"]
+      ]
+    }
+  }
+}

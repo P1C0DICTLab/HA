@@ -1,3 +1,5 @@
+import { BLOCK_CELL, STEP_HEIGHT, CROUCH_CLEARANCE, STAND_CLEARANCE } from './BlockStore.js';
+
 class Heap {
   constructor() { this.a = []; }
   push(n) {
@@ -21,16 +23,43 @@ class Heap {
   get size() { return this.a.length; }
 }
 
+const CELL = BLOCK_CELL;        // 0.5m 寻路格（与方块同网格）
+const TILE_BITS = 5;            // 32 格 = 16m tile
+const TILE_CELLS = 1 << TILE_BITS;
+const TILE_METERS = TILE_CELLS * CELL;
+const TILE_MASK = TILE_CELLS - 1;
+const TILE_AREA = TILE_CELLS * TILE_CELLS;
+const FLAG_BLOCKED = 1;
+const FLAG_CROUCH = 2;
+const DIRS = [
+  [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+  [1, 1, 1.41421356], [1, -1, 1.41421356], [-1, 1, 1.41421356], [-1, -1, 1.41421356]
+];
+
+/**
+ * 按需 tile 寻路（Baritone 式）：
+ * - 不再整图 build 寻路网格；每 16m 区块（32×32 个 0.5m 格）在首次需要时生成并缓存。
+ * - 每次寻路只在起点周围 28m 窗口内做 A*；目标在窗外时把窗口边缘朝目标方向的点当临时目标，
+ *   走一段后由移动系统重规划（partial=true）。
+ * - 知识层：按队伍/阵营记忆视野扫过的 tile（noteVision 写入）；未知区域的建筑块按“乐观可走”假设，
+ *   遇到阻挡/卡住（>0.8s）再重规划并写入经验。
+ * - 0.5m 方块统一进入 tile：可站顶面（surf）、阻挡（flag）、头顶净空（站高 1.8m / 蹲高 0.9m → 只能蹲的格 flag=2）。
+ */
 export class PathService {
   constructor(map, cellSize = 4) {
     this.map = map;
-    this.cellSize = cellSize;
-    this.n = Math.ceil(map.size / cellSize);
-    this.grid = null;
-    this.costGrid = null;
-    this.dirty = true;
+    this.legacyCellSize = cellSize;
+    this.cellSize = CELL;
+    this.half = map.half;
+    this.n = Math.ceil(map.size / CELL);
+    this.tiles = new Map();          // "tx,tz" -> { flags: Uint8Array, surf: Float32Array }
+    this.optimisticTiles = new Map();// 未知区域乐观假设 tile
+    this.knowledge = new Map();      // "knowledgeKey:tx,tz" -> { flags, surf }
+    this.version = 0;
+    this.dirty = false;
     this.nodeBudget = Infinity;
     this.nodesUsed = 0;
+    this.lastWindow = null;
   }
 
   beginTick(budget = 12000) {
@@ -38,179 +67,323 @@ export class PathService {
     this.nodesUsed = 0;
   }
 
-  build() {
-    const n = this.n, cs = this.cellSize, half = this.map.half;
-    const grid = new Uint8Array(n * n);
-    const cost = new Float32Array(n * n);
-    for (let gz = 0; gz < n; gz++) {
-      for (let gx = 0; gx < n; gx++) {
-        const x = -half + (gx + 0.5) * cs;
-        const z = -half + (gz + 0.5) * cs;
-        let blocked = this.map.isBlocked(x, z) ? 1 : 0;
-        let slope = 0;
-        if (!blocked) {
-          slope = this.map.slopeAt(x, z);
-          if (slope > 1.1) blocked = 1;
-        }
-        const i = gz * n + gx;
-        grid[i] = blocked;
-        cost[i] = blocked ? 1 : this.terrainCost(x, z, slope);
-      }
-    }
-    this.grid = grid;
-    this.costGrid = cost;
-    this.dirty = false;
+  /** 兼容旧接口：不再整图构建，清空缓存即可。 */
+  build() { this.invalidate(); return this; }
+
+  invalidate() {
+    this.tiles.clear();
+    this.optimisticTiles.clear();
+    this.knowledge.clear();
+    this.version++;
   }
 
-  /** 与移动系统一致的地形代价：道路快、沼泽/浅水/陡坡慢。 */
-  terrainCost(x, z, slope = this.map.slopeAt(x, z)) {
+  tileCoord(ix, iz) {
+    return { tx: ix >> TILE_BITS, tz: iz >> TILE_BITS };
+  }
+
+  cellIndex(ix, iz) {
+    const tx = ix >> TILE_BITS, tz = iz >> TILE_BITS;
+    return { tx, tz, idx: ((iz - (tz << TILE_BITS)) << TILE_BITS) + (ix - (tx << TILE_BITS)) };
+  }
+
+  _tileFallbackBlocked(x, z) {
+    if (typeof this.map.inBounds === 'function' && !this.map.inBounds(x, z)) return true;
+    if (Math.abs(x) > this.half || Math.abs(z) > this.half) return true;
+    return typeof this.map.isBlocked === 'function' ? this.map.isBlocked(x, z) : false;
+  }
+
+  _computeTile(tx, tz, optimistic) {
+    const flags = new Uint8Array(TILE_AREA);
+    const surf = new Float32Array(TILE_AREA);
+    const hasVoxelQuery = typeof this.map.surfaceInfo === 'function';
+    for (let lz = 0; lz < TILE_CELLS; lz++) {
+      for (let lx = 0; lx < TILE_CELLS; lx++) {
+        const ix = (tx << TILE_BITS) + lx, iz = (tz << TILE_BITS) + lz;
+        const x = (ix + 0.5) * CELL, z = (iz + 0.5) * CELL;
+        const idx = lz * TILE_CELLS + lx;
+        if (hasVoxelQuery) {
+          const inB = this.map.inBounds(x, z);
+          if (!inB) { flags[idx] = FLAG_BLOCKED; surf[idx] = 0; continue; }
+          const bridge = this.map.isBridge ? this.map.isBridge(x, z) : false;
+          const deep = this.map.isDeepWater ? this.map.isDeepWater(x, z) : false;
+          const slope = !bridge && this.map.slopeAt(x, z) > 5.6; // >80° 才不可通行
+          if (optimistic) {
+            // 未知区域：忽略建筑方块，只按已知地形/水面/坡度做乐观假设
+            const base = this.map.baseHeightAt ? this.map.baseHeightAt(x, z) : this.map.getHeightAt(x, z);
+            surf[idx] = base;
+            flags[idx] = slope ? FLAG_BLOCKED : 0; // 深水可游泳，只按坡度阻挡
+            continue;
+          }
+          const info = this.map.surfaceInfo(x, z);
+          surf[idx] = info.surface;
+          if (slope) { flags[idx] = FLAG_BLOCKED; continue; } // 深水可游泳通过
+          if (bridge) { flags[idx] = 0; continue; }
+          const clear = info.clear ?? Infinity;
+          if (clear < CROUCH_CLEARANCE - 0.01) flags[idx] = FLAG_BLOCKED;
+          else if (clear < STAND_CLEARANCE - 0.01) flags[idx] = FLAG_CROUCH;
+          else flags[idx] = 0;
+        } else {
+          const blocked = this._tileFallbackBlocked(x, z);
+          const slope = !blocked && typeof this.map.slopeAt === 'function' && this.map.slopeAt(x, z) > 5.6;
+          flags[idx] = (blocked || slope) ? FLAG_BLOCKED : 0;
+          surf[idx] = 0;
+        }
+      }
+    }
+    return { flags, surf };
+  }
+
+  _getTile(tx, tz, optimistic = false) {
+    const cache = optimistic ? this.optimisticTiles : this.tiles;
+    const k = tx + ',' + tz;
+    let tile = cache.get(k);
+    if (!tile) {
+      tile = this._computeTile(tx, tz, optimistic);
+      cache.set(k, tile);
+      if (cache.size > 4096) {
+        // 简单容量控制：清掉最早的一批，后续按需重建
+        let i = 0;
+        for (const key of cache.keys()) { cache.delete(key); if (++i >= 1024) break; }
+      }
+    }
+    return tile;
+  }
+
+  _getCell(ix, iz, mode = {}) {
+    const tx = ix >> TILE_BITS, tz = iz >> TILE_BITS;
+    const lx = ix - (tx << TILE_BITS), lz = iz - (tz << TILE_BITS);
+    const idx = lz * TILE_CELLS + lx;
+    let tile;
+    if (mode.knowledgeKey) {
+      const kk = mode.knowledgeKey + ':' + tx + ',' + tz;
+      tile = this.knowledge.get(kk);
+      if (!tile) tile = this._getTile(tx, tz, true); // 未知 → 乐观假设
+    } else {
+      tile = this._getTile(tx, tz, !!mode.optimistic);
+    }
+    return { flag: tile.flags[idx], surf: tile.surf[idx] };
+  }
+
+  /** 视野扫过：把该队伍/阵营看到的 tile 写入长期记忆（之后按真实方块寻路）。 */
+  noteVision(knowledgeKey, x, z, radius = 26) {
+    if (!knowledgeKey || typeof this.map.surfaceInfo !== 'function') return;
+    const tx0 = Math.floor((x - radius) / TILE_METERS), tx1 = Math.floor((x + radius) / TILE_METERS);
+    const tz0 = Math.floor((z - radius) / TILE_METERS), tz1 = Math.floor((z + radius) / TILE_METERS);
+    for (let tz = tz0; tz <= tz1; tz++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const kk = knowledgeKey + ':' + tx + ',' + tz;
+        if (this.knowledge.has(kk)) continue;
+        const real = this._getTile(tx, tz, false);
+        this.knowledge.set(kk, { flags: real.flags.slice(), surf: real.surf.slice() });
+      }
+    }
+    if (this.knowledge.size > 12000) {
+      let i = 0;
+      for (const key of this.knowledge.keys()) { this.knowledge.delete(key); if (++i >= 2000) break; }
+    }
+  }
+
+  /** 弹坑等地形变化后：只作废受影响的 tile（记忆层保留，下次视野再刷新）。 */
+  refreshArea(x, z, radius = 12) {
+    const r = radius + 1;
+    const tx0 = Math.floor((x - r) / TILE_METERS), tx1 = Math.floor((x + r) / TILE_METERS);
+    const tz0 = Math.floor((z - r) / TILE_METERS), tz1 = Math.floor((z + r) / TILE_METERS);
+    for (let tz = tz0; tz <= tz1; tz++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const k = tx + ',' + tz;
+        this.tiles.delete(k);
+        this.optimisticTiles.delete(k);
+      }
+    }
+    this.version++;
+  }
+
+  /** 建筑/方块被毁后局部作废 tile（兼容旧 removeFeature 调用）。 */
+  removeFeature(feature) {
+    if (!feature) return;
+    const x = feature.x ?? 0, z = feature.z ?? 0;
+    const r = Math.max(feature.w || 0, feature.d || 0) / 2 + 2;
+    this.refreshArea(x, z, r);
+  }
+
+  terrainCost(x, z, slope = null) {
     let cost = 1;
-    if (this.map.isRoad(x, z)) cost = 0.86;
-    else if (this.map.isSwamp(x, z)) cost = 1.55;
-    else if (this.map.isField(x, z)) cost = 1.12;
+    if (this.map.isRoad?.(x, z)) cost = 0.86;
+    else if (this.map.isSwamp?.(x, z)) cost = 1.55;
+    else if (this.map.isField?.(x, z)) cost = 1.12;
     const depth = this.map.waterDepth ? this.map.waterDepth(x, z) : 0;
     if (depth > 0.08) cost = Math.max(cost, 1.65 + Math.min(1.4, depth) * 0.9);
-    return cost * (1 + Math.min(1.5, slope) * 1.15);
+    const sl = slope == null ? (this.map.slopeAt ? this.map.slopeAt(x, z) : 0) : slope;
+    return cost * (1 + Math.min(1.5, sl) * 1.15);
   }
 
-  invalidate() { this.dirty = true; }
-
-  /** 弹坑等地形变化后只刷新受影响格子，避免整张网格重建。 */
-  refreshArea(x, z, radius = 12) {
-    if (!this.grid) return;
-    const n = this.n, cs = this.cellSize, half = this.map.half;
-    const gx0 = Math.max(0, Math.floor((x - radius + half) / cs));
-    const gx1 = Math.min(n - 1, Math.floor((x + radius + half) / cs));
-    const gz0 = Math.max(0, Math.floor((z - radius + half) / cs));
-    const gz1 = Math.min(n - 1, Math.floor((z + radius + half) / cs));
-    for (let gz = gz0; gz <= gz1; gz++) {
-      for (let gx = gx0; gx <= gx1; gx++) {
-        const p = this.worldOf(gx, gz);
-        let blocked = this.map.isBlocked(p.x, p.z) ? 1 : 0;
-        const slope = blocked ? 0 : this.map.slopeAt(p.x, p.z);
-        if (!blocked && slope > 1.1) blocked = 1;
-        const i = gz * n + gx;
-        this.grid[i] = blocked;
-        if (this.costGrid) this.costGrid[i] = blocked ? 1 : this.terrainCost(p.x, p.z, slope);
-      }
-    }
+  _cellInBounds(ix, iz) {
+    const x = (ix + 0.5) * CELL, z = (iz + 0.5) * CELL;
+    if (typeof this.map.inBounds === 'function') return this.map.inBounds(x, z);
+    return Math.abs(x) <= this.half && Math.abs(z) <= this.half && Math.abs(z) < this.half + CELL;
   }
 
-  /** 建筑被毁后只清理对应格子，避免整张网格重建。 */
-  removeFeature(feature) {
-    if (!this.grid) return;
-    const set = this.map.blocks.featureColumns.get(feature.id);
-    if (!set) return;
-    const n = this.n, cs = this.cellSize, half = this.map.half;
-    for (const key of set) {
-      const [sx, sz] = key.split(',');
-      const ix = parseInt(sx, 10), iz = parseInt(sz, 10);
-      const gx = Math.floor((ix + 0.5 + half) / cs);
-      const gz = Math.floor((iz + 0.5 + half) / cs);
-      if (gx >= 0 && gz >= 0 && gx < n && gz < n) this.grid[gz * n + gx] = 0;
-    }
+  cellOfPoint(x, z) {
+    return { ix: Math.floor(x / CELL), iz: Math.floor(z / CELL) };
   }
 
+  /** 兼容旧接口：返回“4m 格”坐标（旧调用方基本不再使用）。 */
   cellOf(x, z) {
+    const cs = 4;
+    const n = Math.max(1, Math.ceil(this.map.size / cs));
     return {
-      gx: Math.max(0, Math.min(this.n - 1, Math.floor((x + this.map.half) / this.cellSize))),
-      gz: Math.max(0, Math.min(this.n - 1, Math.floor((z + this.map.half) / this.cellSize)))
+      gx: Math.max(0, Math.min(n - 1, Math.floor((x + this.half) / cs))),
+      gz: Math.max(0, Math.min(n - 1, Math.floor((z + this.half) / cs)))
     };
   }
   worldOf(gx, gz) {
-    return {
-      x: -this.map.half + (gx + 0.5) * this.cellSize,
-      z: -this.map.half + (gz + 0.5) * this.cellSize
-    };
+    const cs = 4;
+    return { x: -this.half + (gx + 0.5) * cs, z: -this.half + (gz + 0.5) * cs };
   }
   blocked(gx, gz) {
-    if (!this.grid) this.build();
-    if (gx < 0 || gz < 0 || gx >= this.n || gz >= this.n) return true;
-    return this.grid[gz * this.n + gx] === 1;
+    const p = this.worldOf(gx, gz);
+    const c = this._getCell(Math.floor(p.x / CELL), Math.floor(p.z / CELL), {});
+    return (c.flag & FLAG_BLOCKED) !== 0;
   }
   nearestFree(gx, gz, maxR = 6) {
-    if (!this.blocked(gx, gz)) return { gx, gz };
+    const p = this.worldOf(gx, gz);
+    const c = this.cellOfPoint(p.x, p.z);
+    const f = this.findFreeCell(c.ix, c.iz, {}, Math.max(2, maxR * 2));
+    if (!f) return null;
+    const w = this.cellWorld(f.ix, f.iz);
+    return this.cellOf(w.x, w.z);
+  }
+
+  cellWorld(ix, iz) {
+    return { x: (ix + 0.5) * CELL, z: (iz + 0.5) * CELL };
+  }
+
+  findFreeCell(ix, iz, mode, maxR = 6) {
+    const ok = (x, z) => {
+      if (!this._cellInBounds(x, z)) return false;
+      return (this._getCell(x, z, mode).flag & FLAG_BLOCKED) === 0;
+    };
+    if (ok(ix, iz)) return { ix, iz };
     for (let r = 1; r <= maxR; r++) {
-      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
-        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const nx = gx + dx, nz = gz + dz;
-        if (!this.blocked(nx, nz)) return { gx: nx, gz: nz };
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          if (ok(ix + dx, iz + dz)) return { ix: ix + dx, iz: iz + dz };
+        }
       }
     }
     return null;
   }
 
+  /** 相邻格转移是否可行：台阶 ≤ 0.5m（1 块）、目标不阻挡；返回 {ok, crouch, step}。 */
+  _transitionMode(aIx, aIz, a, bIx, bIz, b, mode) {
+    if (b.flag & FLAG_BLOCKED) return null;
+    const diff = b.surf - a.surf;
+    if (diff > STEP_HEIGHT + CELL * 5.6) return null; // 地形可陡爬（≤80°），方块台阶另由 blocked 标记约束
+    // 斜向不允许穿墙角：两段直邻必须可站且台阶不超
+    const crouch = (a.flag & FLAG_CROUCH) !== 0 || (b.flag & FLAG_CROUCH) !== 0;
+    return { crouch, diff };
+  }
+
   /**
-   * 结构化寻路：区分到达 found、确认无路 blocked、以及搜索上限/预算耗尽 budget。
-   * 旧 findPath 保持兼容（仅在 found 时返回路径数组）。
+   * 窗口 A*：
+   *  - 默认只在起点周围 windowRadius=28m 内搜索；目标更远时把窗口边缘朝目标方向作为临时目标（partial=true）。
+   *  - opts.knowledgeKey：使用该队伍的知识/乐观假设 tile；不传则用真实 tile。
+   *  - 返回 { ok, status: found|blocked|budget, path, partial, goal }。
    */
   findPathDetailed(start, goal, opts = {}) {
     if (!start || !goal) return { ok: false, status: 'blocked', path: null };
-    if (opts.flight) {
-      return { ok: true, status: 'found', path: [{ x: goal.x, z: goal.z }] };
-    }
-    if (!this.grid || this.dirty) this.build();
-    let s = this.cellOf(start.x, start.z);
-    let g = this.cellOf(goal.x, goal.z);
-    s = this.nearestFree(s.gx, s.gz, 4) || s;
-    g = this.nearestFree(g.gx, g.gz, 6) || g;
-    const n = this.n;
-    const startKey = s.gz * n + s.gx;
-    const goalKey = g.gz * n + g.gx;
-    if (startKey === goalKey) return { ok: true, status: 'found', path: [{ x: goal.x, z: goal.z }] };
+    if (opts.flight) return { ok: true, status: 'found', path: [{ x: goal.x, z: goal.z }], partial: false };
+    const mode = opts.knowledgeKey ? { knowledgeKey: opts.knowledgeKey } : { optimistic: !!opts.optimistic };
+    const sCell = this.cellOfPoint(start.x, start.z);
+    const s = this.findFreeCell(sCell.ix, sCell.iz, mode, 8);
+    if (!s) return { ok: false, status: 'blocked', path: null };
 
-    const open = new Heap();
-    const gScore = new Map([[startKey, 0]]);
+    const windowR = Math.max(8, opts.windowRadius || 28);
+    const distM = Math.hypot(goal.x - start.x, goal.z - start.z);
+    let targetX = goal.x, targetZ = goal.z, partial = false;
+    if (distM > windowR) {
+      const k = windowR / distM;
+      targetX = start.x + (goal.x - start.x) * k;
+      targetZ = start.z + (goal.z - start.z) * k;
+      partial = true;
+    }
+    const gCell = this.cellOfPoint(targetX, targetZ);
+    const g = this.findFreeCell(gCell.ix, gCell.iz, mode, partial ? 8 : 4) || gCell;
+    if (g.ix === s.ix && g.iz === s.iz) {
+      return { ok: true, status: 'found', path: partial ? [{ x: targetX, z: targetZ }] : [{ x: goal.x, z: goal.z }], partial, goal: { x: goal.x, z: goal.z } };
+    }
+
+    const pad = 3;
+    const minIx = Math.min(s.ix, g.ix) - pad, maxIx = Math.max(s.ix, g.ix) + pad;
+    const minIz = Math.min(s.iz, g.iz) - pad, maxIz = Math.max(s.iz, g.iz) + pad;
+    const W = maxIx - minIx + 1;
+    const key = (ix, iz) => (iz - minIz) * W + (ix - minIx);
+    const cellAt = (ix, iz) => this._getCell(ix, iz, mode);
+    const startCell = cellAt(s.ix, s.iz);
+    const gScore = new Map();
     const came = new Map();
     const closed = new Set();
-    open.push({ k: startKey, gx: s.gx, gz: s.gz, f: 0 });
-    // 大地图长距离路径需要更多展开节点；仍保留上限避免单次寻路阻塞。
-    const maxNodes = opts.maxNodes || Math.min(30000, 4000 + n * 4);
+    const open = new Heap();
+    const sk = key(s.ix, s.iz), gk = key(g.ix, g.iz);
+    gScore.set(sk, 0);
+    const hw = opts.heuristicWeight || 1.0;
+    open.push({ k: sk, ix: s.ix, iz: s.iz, f: Math.hypot(g.ix - s.ix, g.iz - s.iz) * hw });
+    const maxNodes = opts.maxNodes || 8000;
     let nodes = 0;
-    const dirs = [
-      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
-      [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]
-    ];
     let budgetExhausted = false;
+    const inWin = (ix, iz) => ix >= minIx && ix <= maxIx && iz >= minIz && iz <= maxIz;
+
     while (open.size) {
       if (nodes >= maxNodes || this.nodesUsed >= this.nodeBudget) { budgetExhausted = true; break; }
-      nodes++;
-      this.nodesUsed++;
+      nodes++; this.nodesUsed++;
       const cur = open.pop();
       if (closed.has(cur.k)) continue;
       closed.add(cur.k);
-      if (cur.k === goalKey) {
+      if (cur.k === gk) {
         const out = [];
-        let k = goalKey;
+        let k = gk;
         while (k !== undefined) {
-          const gx = k % n, gz = Math.floor(k / n);
-          out.push(this.worldOf(gx, gz));
+          const idx = k;
+          const ix = minIx + (idx % W), iz = minIz + Math.floor(idx / W);
+          out.push(this.cellWorld(ix, iz));
           k = came.get(k);
         }
         out.reverse();
-        out.push({ x: goal.x, z: goal.z });
-        return { ok: true, status: 'found', path: this.smooth(out, { avoidWater: opts.costMode === 'safe' }) };
+        const endPt = partial ? { x: targetX, z: targetZ } : { x: goal.x, z: goal.z };
+        out.push(endPt);
+        return { ok: true, status: 'found', path: this.smooth(out, { avoidWater: opts.costMode === 'safe' }), partial, goal: { x: goal.x, z: goal.z } };
       }
-      for (const [dx, dz, baseCost] of dirs) {
-        const gx = cur.gx + dx, gz = cur.gz + dz;
-        if (this.blocked(gx, gz)) continue;
-        if (dx && dz && (this.blocked(cur.gx + dx, cur.gz) || this.blocked(cur.gx, cur.gz + dz))) continue;
-        const k = gz * n + gx;
-        if (closed.has(k)) continue;
-        const terrain = this.costGrid ? this.costGrid[k] : 1;
-        const cost = opts.costMode === 'shortest' ? baseCost : baseCost * terrain;
+      const a = cellAt(cur.ix, cur.iz);
+      for (const [dx, dz, baseCost] of DIRS) {
+        const nix = cur.ix + dx, niz = cur.iz + dz;
+        if (!inWin(nix, niz)) continue;
+        const nk = key(nix, niz);
+        if (closed.has(nk)) continue;
+        const b = cellAt(nix, niz);
+        const tr = this._transitionMode(cur.ix, cur.iz, a, nix, niz, b, mode);
+        if (!tr) continue;
+        if (dx && dz) {
+          const s1 = cellAt(cur.ix + dx, cur.iz), s2 = cellAt(cur.ix, cur.iz + dz);
+          if ((s1.flag & FLAG_BLOCKED) || (s2.flag & FLAG_BLOCKED)) continue;
+          if (s1.surf - a.surf > STEP_HEIGHT + CELL * 5.6 || s2.surf - a.surf > STEP_HEIGHT + CELL * 5.6) continue;
+        }
+        const wx = (nix + 0.5) * CELL, wz = (niz + 0.5) * CELL;
+        let terrain = opts.costMode === 'shortest' ? 1 : this.terrainCost(wx, wz, 0);
+        if (tr.crouch) terrain *= 1.22;
+        if (tr.diff > 0.05) terrain *= 1.08; // 上台阶略慢
+        const cost = baseCost * terrain;
         const ng = (gScore.get(cur.k) || 0) + cost;
-        if (ng < (gScore.get(k) ?? Infinity)) {
-          gScore.set(k, ng);
-          came.set(k, cur.k);
-          const h = Math.hypot(gx - g.gx, gz - g.gz) * 0.8;
-          open.push({ k, gx, gz, f: ng + h });
+        if (ng < (gScore.get(nk) ?? Infinity)) {
+          gScore.set(nk, ng);
+          came.set(nk, cur.k);
+          const h = Math.hypot(nix - g.ix, niz - g.iz) * hw;
+          open.push({ k: nk, ix: nix, iz: niz, f: ng + h });
         }
       }
     }
-    if (budgetExhausted) return { ok: false, status: 'budget', path: null };
-    // 无路可走时返回 null，避免把不可达目标误判为可达
-    return { ok: false, status: 'blocked', path: null };
+    if (budgetExhausted) return { ok: false, status: 'budget', path: null, partial, goal: { x: goal.x, z: goal.z } };
+    return { ok: false, status: 'blocked', path: null, partial, goal: { x: goal.x, z: goal.z } };
   }
 
   findPath(start, goal, opts = {}) {
@@ -219,16 +392,23 @@ export class PathService {
   }
 
   lineWalkable(x1, z1, x2, z2, opts = {}) {
-    if (!this.grid || this.dirty) this.build();
     const d = Math.hypot(x2 - x1, z2 - z1);
-    const steps = Math.max(1, Math.ceil(d / (this.cellSize * 0.6)));
-    for (let i = 1; i <= steps; i++) {
+    const steps = Math.max(1, Math.ceil(d / 0.35));
+    const mode = opts.knowledgeKey ? { knowledgeKey: opts.knowledgeKey } : (opts.optimistic ? { optimistic: true } : {});
+    let prevSurf = null;
+    for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const x = x1 + (x2 - x1) * t, z = z1 + (z2 - z1) * t;
-      const c = this.cellOf(x, z);
-      if (this.blocked(c.gx, c.gz)) return false;
-      if (this.map.slopeAt(x, z) > (opts.slopeLimit ?? 1.2)) return false;
-      if (opts.avoidWater && this.map.isWater(x, z)) return false;
+      if (this.map.inBounds && !this.map.inBounds(x, z)) return false;
+      const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
+      const c = this._getCell(ix, iz, mode);
+      if (c.flag & FLAG_BLOCKED) return false;
+      if (prevSurf !== null && c.surf - prevSurf > STEP_HEIGHT + CELL * 5.6) return false;
+      prevSurf = c.surf;
+      if (typeof this.map.slopeAt === 'function' && !(this.map.isBridge && this.map.isBridge(x, z))) {
+        if (this.map.slopeAt(x, z) > (opts.slopeLimit ?? 5.6)) return false;
+      }
+      if (opts.avoidWater && this.map.isWater && this.map.isWater(x, z)) return false;
     }
     return true;
   }
@@ -238,7 +418,6 @@ export class PathService {
     const out = [path[0]];
     let i = 0;
     while (i < path.length - 1) {
-      // 只向前看有限节点：整条 1km 路径做 O(n²) 视线平滑会造成寻路尖峰。
       let j = Math.min(path.length - 1, i + 14);
       for (; j > i + 1; j--) {
         if (this.lineWalkable(path[i].x, path[i].z, path[j].x, path[j].z, opts)) break;
@@ -250,7 +429,7 @@ export class PathService {
   }
 
   findNearbyOpen(x, z, radius = 8) {
-    for (let r = 0; r <= radius; r += 2) {
+    for (let r = 0; r <= radius; r += 1) {
       for (let a = 0; a < 12; a++) {
         const ang = a / 12 * Math.PI * 2;
         const nx = x + Math.cos(ang) * r, nz = z + Math.sin(ang) * r;

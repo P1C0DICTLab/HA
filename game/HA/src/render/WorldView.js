@@ -131,11 +131,16 @@ export class WorldView {
   }
 
   buildMap() {
-    for (const g of ['terrainGroup', 'featureGroup', 'unitGroup', 'effectGroup', 'markerGroup', 'zoneGroup', 'crateGroup', 'projectileGroup', 'ghostGroup', 'guidanceGroup']) {
+    for (const g of ['terrainGroup', 'featureGroup', 'blockGroup', 'decorGroup', 'unitGroup', 'effectGroup', 'markerGroup', 'zoneGroup', 'crateGroup', 'projectileGroup', 'ghostGroup', 'guidanceGroup']) {
       if (this[g]) this.clearGroup(this[g]);
     }
     this.terrainGroup = new THREE.Group();
     this.featureGroup = new THREE.Group();
+    this.blockGroup = new THREE.Group();
+    this.decorGroup = new THREE.Group();
+    this.blockMask = null;
+    this.decorChunks = [];
+    this._decorMaskApplied = false;
     this.unitGroup = new THREE.Group();
     this.effectGroup = new THREE.Group();
     this.markerGroup = new THREE.Group();
@@ -146,7 +151,7 @@ export class WorldView {
     this.guidanceGroup = new THREE.Group();
     this.visionGroup = new THREE.Group();
     this.visionGroup.visible = false;
-    this.scene.add(this.terrainGroup, this.featureGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup, this.guidanceGroup, this.visionGroup);
+    this.scene.add(this.terrainGroup, this.featureGroup, this.blockGroup, this.decorGroup, this.unitGroup, this.effectGroup, this.markerGroup, this.zoneGroup, this.crateGroup, this.projectileGroup, this.ghostGroup, this.guidanceGroup, this.visionGroup);
 
     this.unitViews.clear();
     this.ghosts.clear();
@@ -157,6 +162,8 @@ export class WorldView {
     this.projectileViews.clear();
     this.featureViews.clear();
     this.featureMeshes = [];
+    this.blockVersion = -1;
+    this.blockMesh = null;
 
     const map = this.map;
     const size = map.size;
@@ -168,7 +175,7 @@ export class WorldView {
     const col = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
-      const y = map.getHeightAt(x, z);
+      const y = map.baseHeightAt ? map.baseHeightAt(x, z) : map.getHeightAt(x, z);
       pos.setY(i, y);
       col.set(map.colorAt(x, z));
       const heightShade = clamp(0.9 + (y - map.waterLevel) * 0.035, 0.78, 1.22);
@@ -202,6 +209,8 @@ export class WorldView {
     this.terrainGroup.add(this.water);
 
     this.buildFeatures();
+    this.buildBlocks();
+    this.buildDecor();
     this.buildAtmosphere();
 
     const b = map.biomeDef;
@@ -261,6 +270,7 @@ export class WorldView {
     const kinds = {};
     for (const f of this.map.features) {
       if (f.destroyed) continue;
+      if (f.blocks || f.kind === 'bridge') continue; // 这些由 0.5m 方块渲染（可逐块破坏）
       if (!kinds[f.kind]) kinds[f.kind] = [];
       kinds[f.kind].push(f);
     }
@@ -315,6 +325,195 @@ export class WorldView {
     const s = new THREE.Vector3(f.w, f.h, f.d);
     const p = new THREE.Vector3(f.x, y, f.z);
     return new THREE.Matrix4().compose(p, q, s);
+  }
+
+  /** 0.5m 体素方块渲染：所有非隐藏方块一个 InstancedMesh；blocks.version 变化时重建（爆炸/破坏后）。 */
+  buildBlocks() {
+    const blocks = this.map.blocks;
+    if (!blocks || !this.blockGroup) return;
+    if (this.blockMesh) {
+      this.blockGroup.remove(this.blockMesh);
+      this.blockMesh.geometry?.dispose?.();
+      this.blockMesh.material?.dispose?.();
+      this.blockMesh = null;
+    }
+    const list = blocks.visibleBlocks ? blocks.visibleBlocks() : [];
+    this.blockVersion = blocks.version;
+    if (!list.length) return;
+    const cs = blocks.cell || 0.5;
+    const geo = new THREE.BoxGeometry(cs, cs, cs);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const m = new THREE.Matrix4();
+    const color = new THREE.Color();
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      m.makeTranslation((b.ix + 0.5) * cs, (b.iy + 0.5) * cs, (b.iz + 0.5) * cs);
+      mesh.setMatrixAt(i, m);
+      const def = blocks.material ? blocks.material(b.mat) : { color: '#8c8678' };
+      color.set(def.color || '#8c8678');
+      // 轻微明暗抖动，避免整面墙一片死色
+      const h = ((b.ix * 73856093) ^ (b.iy * 19349663) ^ (b.iz * 83492791)) & 255;
+      color.multiplyScalar(0.86 + (h / 255) * 0.26);
+      if (b.hp < b.maxHp * 0.55) color.multiplyScalar(0.82); // 受损变暗
+      mesh.setColorAt(i, color);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.blockMesh = mesh;
+    this.blockGroup.add(mesh);
+  }
+
+  /** 低模草树装饰：每个 16m 区块一个 InstancedMesh；按相机距离/缩放置换 visible，缩小后不渲染。 */
+  buildDecor() {
+    const decor = this.map.decor || [];
+    if (!this.decorGroup || !decor.length) return;
+    const chunkSize = 16;
+    const chunks = new Map();
+    for (const d of decor) {
+      if (!d.alive) continue;
+      const cx = Math.floor(d.x / chunkSize), cz = Math.floor(d.z / chunkSize);
+      const k = cx + ',' + cz;
+      let c = chunks.get(k);
+      if (!c) { c = { trees: [], grass: [] }; chunks.set(k, c); }
+      if (d.type === 'tree') c.trees.push(d); else c.grass.push(d);
+    }
+    const treeGeo = this.makeTreeGeometry();
+    const grassGeo = this.makeGrassGeometry();
+    const treeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const grassMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (const c of chunks.values()) {
+      const mk = (list, geo, mat, isTree) => {
+        if (!list.length) return null;
+        const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+        mesh.frustumCulled = false;
+        list.forEach((d, i) => {
+          dummy.position.set(d.x, d.y, d.z);
+          dummy.rotation.set(0, d.rot || 0, 0);
+          const s = d.scale || 1;
+          dummy.scale.setScalar(s);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          col.set(isTree ? (d.tint || '#3f6b3a') : (d.tint || '#6f8f4a'));
+          mesh.setColorAt(i, col);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.visible = false;
+        this.decorGroup.add(mesh);
+        return mesh;
+      };
+      const treeMesh = mk(c.trees, treeGeo, treeMat, true);
+      const grassMesh = mk(c.grass, grassGeo, grassMat, false);
+      if (treeMesh || grassMesh) {
+        const first = c.trees[0] || c.grass[0];
+        this.decorChunks.push({ treeMesh, grassMesh, x: first.x, z: first.z, treeCount: c.trees.length, grassCount: c.grass.length });
+      }
+    }
+    this._decorMaskApplied = false;
+  }
+
+  makeTreeGeometry() {
+    // 低模树：树干（棕）+ 双层锥形树冠，合并为一个几何体的近似：用两个几何体分组显示
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 2.0, 5), new THREE.MeshLambertMaterial({ color: 0x6b4a2f }));
+    trunk.position.y = 1.0;
+    const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const crown1 = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.9, 6), crownMat);
+    crown1.position.y = 2.4;
+    const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.5, 6), crownMat);
+    crown2.position.y = 3.35;
+    g.add(trunk, crown1, crown2);
+    // InstancedMesh 需要单一几何体：把树的几块简单合并成 BufferGeometry
+    const merged = this.mergeGeometries([trunk, crown1, crown2]);
+    return merged || new THREE.ConeGeometry(1.0, 3.5, 6);
+  }
+
+  makeGrassGeometry() {
+    // 交叉双面小锥/面片（略微放大，远处也能看清）
+    const g1 = new THREE.ConeGeometry(0.3, 0.78, 3);
+    g1.translate(0, 0.39, 0);
+    const g2 = new THREE.ConeGeometry(0.22, 0.56, 3);
+    g2.translate(0.24, 0.28, 0.12);
+    return this.mergeGeometries([g1, g2]) || g1;
+  }
+
+  mergeGeometries(meshes) {
+    try {
+      const geos = meshes.map(m => {
+        const g = (m.geometry || m).clone();
+        // 用 position/rotation/scale 组合出真实矩阵（Mesh.matrix 默认是单位阵，必须先 updateMatrix）
+        if (m.isMesh || m.isObject3D) { m.updateMatrix(); g.applyMatrix4(m.matrix); }
+        else if (m.matrix) g.applyMatrix4(m.matrix);
+        const nonIndexed = g.index ? g.toNonIndexed() : g;
+        return nonIndexed;
+      });
+      const total = geos.reduce((s, g) => s + g.attributes.position.count, 0);
+      const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+      let o = 0;
+      for (const g of geos) {
+        g.computeVertexNormals?.();
+        pos.set(g.attributes.position.array, o * 3);
+        if (g.attributes.normal) nor.set(g.attributes.normal.array, o * 3);
+        o += g.attributes.position.count;
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      return out;
+    } catch { return null; }
+  }
+
+  /** 相机拉近到阈值才渲染草树：接管视角按距离（树 ~160m、草 ~75m）；RTS 按缩放级别（放大到够近才显示，缩小时整块隐藏避免卡顿）。 */
+  updateDecorVisibility() {
+    if (!this.decorChunks?.length) return;
+    const q = this.quality || this.qualityLevel || 'medium';
+    const treeMax = q === 'low' ? 115 : 165;
+    const grassMax = q === 'low' ? 50 : 80;
+    if (this.mode === 'rts' && this.rts) {
+      // RTS 正交相机本体在 800m 外（固定距离），不能用 camera.position 判断，必须用镜头焦点 target + 当前缩放 zoom。
+      const t = this.rts.target;
+      const zoom = this.rts.zoom || 42;
+      const span = zoom * (this.rts.aspect || 1.6);
+      const treeVisible = zoom <= 150;
+      const grassVisible = zoom <= 78;
+      for (const c of this.decorChunks) {
+        const d = Math.hypot(t.x - c.x, t.z - c.z);
+        if (c.treeMesh) c.treeMesh.visible = treeVisible && d <= Math.max(treeMax, span + 30);
+        if (c.grassMesh) c.grassMesh.visible = grassVisible && d <= Math.max(grassMax, span + 18);
+      }
+      return;
+    }
+    let ref = null;
+    if (this.mode === 'direct' && this.directCamera) ref = this.directCamera.position;
+    else if (this.mode === '3d' && this.orbitCamera) ref = this.orbitCamera.position;
+    if (!ref) return;
+    for (const c of this.decorChunks) {
+      const d = Math.hypot(ref.x - c.x, ref.y - c.y, ref.z - c.z);
+      if (c.treeMesh) c.treeMesh.visible = d <= treeMax;
+      if (c.grassMesh) c.grassMesh.visible = d <= grassMax;
+    }
+  }
+
+  /** 清场：投放/落舱/爆炸按半径清除草树（8m 内全清、8–16m 概率衰减由地图层计算 alive）。 */
+  clearDecorAt(x, z, radius) {
+    const decor = this.map.decor;
+    if (!decor) return;
+    const dummy = new THREE.Object3D();
+    let changed = false;
+    for (const d of decor) {
+      if (!d.alive) continue;
+      const dist = Math.hypot(d.x - x, d.z - z);
+      if (dist > radius) continue;
+      d.alive = false;
+      changed = true;
+    }
+    if (changed) this.buildDecor();
   }
 
   buildAtmosphere() {
@@ -447,29 +646,218 @@ export class WorldView {
     if (!this.directUnit || !this.directUnit.alive) { this.directUnit = null; this.mode = 'rts'; return; }
     const t = this.directUnit.get('transform');
     if (!t) return;
-    // 第一人称：相机位于眼睛高度，右键进入瞄准视野。
+    // 第三人称越肩视角：相机位于角色背后偏右上方，看向前方；右键瞄准拉近 FOV。
     const body = bodyProfile(this.directUnit);
-    const eye = t.y + body.eye;
     const fx = Math.sin(t.yaw), fz = Math.cos(t.yaw);
-    const look = 24;
-    this.directCamera.position.set(t.x + fx * 0.18, eye, t.z + fz * 0.18);
-    const lookY = eye + Math.tan(this.directPitch) * look;
-    this.directCamera.lookAt(t.x + fx * look, lookY, t.z + fz * look);
-    const targetFov = this.directAiming ? 42 : 72;
+    const rx = Math.cos(t.yaw), rz = -Math.sin(t.yaw);
+    const pitch = clamp(this.directPitch, -0.35, 0.65);
+    const dist = this.directAiming ? 2.6 : 3.4;
+    const shoulder = this.directAiming ? 0.32 : 0.52;
+    const camX = t.x - fx * dist + rx * shoulder;
+    const camZ = t.z - fz * dist + rz * shoulder;
+    const groundY = this.map.getHeightAt ? this.map.getHeightAt(camX, camZ) : t.y;
+    const baseY = t.y + Math.max(1.15, Math.min(body.standHeight || 1.8, 1.75)) + 0.28;
+    const camY = Math.max(groundY + 0.45, baseY - Math.tan(pitch) * 2.4);
+    this.directCamera.position.set(camX, camY, camZ);
+    const look = 18;
+    const aimY = t.y + Math.max(0.95, (body.standHeight || 1.8) * 0.78);
+    const lookY = aimY + Math.tan(pitch) * look;
+    this.directCamera.lookAt(t.x + fx * look + rx * shoulder, lookY, t.z + fz * look + rz * shoulder);
+    const targetFov = this.directAiming ? 46 : 72;
     if (Math.abs(this.directCamera.fov - targetFov) > 0.01) {
       this.directCamera.fov += (targetFov - this.directCamera.fov) * Math.min(1, dt * 14);
       this.directCamera.updateProjectionMatrix();
     }
   }
 
+syncPods() {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const s = this.world?.session;
+    if (!this.podGroup) {
+      this.podGroup = new THREE.Group();
+      this.scene.add(this.podGroup);
+      this._podViews = new Map();
+    }
+    const seen = new Set();
+    const mkDropPod = () => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.6, 3.4, 8), new THREE.MeshLambertMaterial({ color: 0x9fb4c8 }));
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(1.3, 1.7, 8), new THREE.MeshLambertMaterial({ color: 0xe3f2ff }));
+      nose.position.y = 2.5;
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.9, 0.5, 8), new THREE.MeshLambertMaterial({ color: 0x5f6b78 }));
+      base.position.y = -1.9;
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(1.15, 4.2, 8), new THREE.MeshBasicMaterial({ color: 0xffb45a, transparent: true, opacity: 0.85, depthWrite: false }));
+      flame.rotation.x = Math.PI;
+      flame.position.y = -4.6;
+      g.add(body, nose, base, flame);
+      g.userData.flame = flame;
+      return g;
+    };
+    const mkReturnPod = () => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.4, 8.4, 12), new THREE.MeshLambertMaterial({ color: 0xd9e3ee }));
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(4.6, 5.0, 12), new THREE.MeshLambertMaterial({ color: 0xbfd0e0 }));
+      nose.position.y = 6.6;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.45, 6, 18), new THREE.MeshLambertMaterial({ color: 0x6fd8a8 }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = -3.6;
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 6), new THREE.MeshBasicMaterial({ color: 0x7dffb0 }));
+      lamp.position.y = 9.4;
+      g.add(body, nose, ring, lamp);
+      g.userData.lamp = lamp;
+      return g;
+    };
+    // 投放舱：按真实时间从高空落下（仿真暂停时也在动）
+    const dropPods = s?.drop?.pods || [];
+    for (let i = 0; i < dropPods.length; i++) {
+      const pod = dropPods[i];
+      const key = `D:${i}:${pod.squadId}:${Math.round(pod.x * 10)}:${Math.round(pod.z * 10)}`;
+      seen.add(key);
+      let m = this._podViews.get(key);
+      if (!m) { m = mkDropPod(); this.podGroup.add(m); this._podViews.set(key, m); }
+      const ground = this.map.getHeightAt ? this.map.getHeightAt(pod.x, pod.z) : 0;
+      const t = Math.max(0, Math.min(1, (now - pod.start) / Math.max(1, pod.duration)));
+      const y = ground + Math.pow(1 - t, 2) * 140 + 1.9;
+      m.position.set(pod.x, y, pod.z);
+      // 下落动感：高速自旋 + 轻微摆动 + 尾焰脉动
+      m.rotation.y = t * 9 + i * 1.3;
+      m.rotation.x = t < 1 ? Math.sin(t * 22 + i) * 0.07 : 0;
+      m.rotation.z = t < 1 ? Math.cos(t * 17 + i) * 0.06 : 0;
+      const flame = m.userData.flame;
+      if (flame) {
+        flame.visible = !pod.landed && !pod.gone;
+        if (flame.visible) {
+          const pulse = 0.85 + Math.sin(now * 0.045 + i * 2) * 0.28;
+          flame.scale.set(1 + (1 - t) * 0.35, pulse * (1.25 + (1 - t) * 0.9), 1 + (1 - t) * 0.35);
+          flame.material.opacity = 0.65 + (1 - t) * 0.3;
+        }
+      }
+      m.visible = !pod.gone;
+      if (t >= 1 && !pod.landed) {
+        pod.landed = true;
+        this.world.addEffect?.({ kind: 'explosion', x: pod.x, y: ground + 1, z: pod.z, radius: 11, color: 0x9fe8ff, life: 1.0 });
+        this.world.addEffect?.({ kind: 'explosion', x: pod.x, y: ground + 0.4, z: pod.z, radius: 17, color: 0xd8f6ff, life: 1.35 });
+        this.world.eventBus?.emit?.('screenShake', { power: 0.9, duration: 0.55 });
+        this.world.eventBus?.emit?.('explosion', { x: pod.x, y: ground + 1, z: pod.z, radius: 14, drop: true });
+      }
+      if (pod.landed) {
+        const after = now - pod.start - pod.duration;
+        // 碎裂：短暂震动、倾斜并伴随二次火花后消失（载荷已抛出）
+        m.visible = after < 480;
+        m.rotation.z = after > 0 ? Math.sin(after * 0.055) * 0.5 * (1 - Math.min(1, after / 480)) : 0;
+        m.scale.setScalar(after > 0 ? 1 + Math.min(0.22, after / 900) : 1);
+        if (after >= 480) pod.gone = true;
+      }
+    }
+    // 返回舱：站点被呼叫后降落 → 着陆 → 撤离 / 被击毁
+    const sites = s?.extractionSites || [];
+    for (const site of sites) {
+      const pod = site.pod;
+      if (!pod || pod.state === 'leaving' || site.state === 'used') continue;
+      const key = 'R:' + site.id;
+      seen.add(key);
+      let m = this._podViews.get(key);
+      if (!m) { m = mkReturnPod(); this.podGroup.add(m); this._podViews.set(key, m); }
+      const gy = this.map.getHeightAt ? this.map.getHeightAt(site.x, site.z) : 0;
+      if (pod.state === 'falling') {
+        const tt = Math.max(0, Math.min(1, (now - (pod.fallStart || now)) / Math.max(1, pod.fallMs || 2500)));
+        m.position.set(site.x, gy + Math.pow(1 - tt, 2) * 160 + 4.4, site.z);
+        m.scale.setScalar(1);
+        m.visible = true;
+      } else if (pod.state === 'landed') {
+        m.position.set(site.x, gy + 4.4, site.z);
+        m.scale.setScalar(1);
+        m.visible = true;
+        const lamp = m.userData.lamp;
+        if (lamp) lamp.material.color.setHex(pod.hp / pod.maxHp < 0.35 ? 0xff7a5a : 0x7dffb0);
+      } else {
+        m.visible = false;
+      }
+    }
+    for (const [key, m] of this._podViews) {
+      if (!seen.has(key)) { this.podGroup.remove(m); this._podViews.delete(key); }
+    }
+  }
+
+/** 屏幕坐标 → 3D 场景地面世界坐标（投放选点用）。 */
+  pickGround(clientX, clientY) {
+    const canvas = this.canvas || document.getElementById('game-canvas');
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const cam = this.getCamera();
+    if (!cam) return null;
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(nx, ny), cam);
+    if (this.terrain) {
+      const hits = rc.intersectObject(this.terrain, false);
+      if (hits.length) {
+        const p = hits[0].point;
+        const gy = this.map.getHeightAt ? this.map.getHeightAt(p.x, p.z) : p.y;
+        return { x: p.x, z: p.z, y: gy };
+      }
+    }
+    // 兜底：与水平面求交（相机垂直向下时也可靠）
+    const o = rc.ray.origin, d = rc.ray.direction;
+    const pl = this.map.waterLevel ?? 0;
+    if (Math.abs(d.y) > 1e-6) {
+      const t = (pl - o.y) / d.y;
+      if (t > 0) {
+        const x = o.x + d.x * t, z = o.z + d.z * t;
+        if (!this.map.inBounds || this.map.inBounds(x, z)) {
+          return { x, z, y: this.map.getHeightAt ? this.map.getHeightAt(x, z) : pl };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** 3D 场景中的投放点预览：15m 冲击范围环 + 光柱。 */
+  setDropPreview(point, radius = 15) {
+    if (!point) return;
+    if (!this.dropPreview) {
+      const g = new THREE.Group();
+      const mkFlat = (geo, color, opacity) => {
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }));
+        m.rotation.x = -Math.PI / 2;
+        m.renderOrder = 18;
+        return m;
+      };
+      const ring = mkFlat(new THREE.RingGeometry(Math.max(0.5, radius - 0.5), radius, 56), 0x7fe3ff, 0.95);
+      const inner = mkFlat(new THREE.RingGeometry(radius * 0.33, radius * 0.36, 48), 0x7fe3ff, 0.55);
+      const disc = mkFlat(new THREE.CircleGeometry(radius, 48), 0x7fe3ff, 0.16);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.35, 70, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x7fe3ff, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide })
+      );
+      beam.position.y = 35;
+      const marker = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.4, 6), new THREE.MeshBasicMaterial({ color: 0x9fe8ff }));
+      marker.position.y = 78;
+      marker.rotation.x = Math.PI;
+      g.add(ring, inner, disc, beam, marker);
+      this.scene.add(g);
+      this.dropPreview = g;
+    }
+    const gy = this.map.getHeightAt ? this.map.getHeightAt(point.x, point.z) : (point.y ?? 0);
+    this.dropPreview.position.set(point.x, gy + 0.35, point.z);
+    this.dropPreview.visible = true;
+  }
+
+  clearDropPreview() {
+    if (this.dropPreview) this.dropPreview.visible = false;
+  }
+
   render(dt = 1 / 60) {
     this.time += dt;
+    if (this.world?.decorDirty) { this.world.decorDirty = false; this.buildDecor(); }
     this.syncFeatures();
     this.syncUnits();
     this.syncVision();
     this.syncZones();
     this.syncCrates();
     this.syncEffects();
+    this.syncPods();
     this.syncRays();
     this.syncProjectiles();
     this.syncGuidance();
@@ -478,6 +866,7 @@ export class WorldView {
     if (this.mode === 'direct') this.updateDirectCamera(dt);
     this.followShadowFocus();
     this.applyShake();
+    this.updateDecorVisibility();
     this.webgl.render(this.scene, this.getCamera());
     this.blit();
   }
@@ -493,7 +882,7 @@ export class WorldView {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       if (!patches.some(p => Math.hypot(x - p.x, z - p.z) <= p.r)) continue;
-      const y = this.map.getHeightAt(x, z);
+      const y = this.map.baseHeightAt ? this.map.baseHeightAt(x, z) : this.map.getHeightAt(x, z);
       if (Math.abs(pos.getY(i) - y) > 0.01) { pos.setY(i, y); touched = true; }
     }
     if (touched) {
@@ -556,7 +945,7 @@ export class WorldView {
       const tr = this.directUnit.get('transform');
       if (tr) { x = tr.x; z = tr.z; }
     }
-    const y = this.map.getHeightAt(x, z);
+    const y = this.map.baseHeightAt ? this.map.baseHeightAt(x, z) : this.map.getHeightAt(x, z);
     this.sun.position.set(x + 250, y + 380, z + 140);
     this.sun.target.position.set(x, y, z);
     this.sun.target.updateMatrixWorld();
@@ -591,6 +980,7 @@ export class WorldView {
   }
 
   syncFeatures() {
+    if (this.map?.blocks && this.map.blocks.version !== this.blockVersion) this.buildBlocks();
     if (this.time - this._lastFeatureSync < 0.4) return;
     this._lastFeatureSync = this.time;
     for (const [id, v] of this.featureViews) {
@@ -797,7 +1187,9 @@ export class WorldView {
         this.unitViews.set(e.id, view);
       }
       const ud = view.userData;
-      view.visible = !(this.mode === 'direct' && this.directUnit?.id === e.id);
+      // 第三人称接管：自己的模型也要显示（以前第一人称才隐藏）；投放选点/降落动画期间隐藏玩家单位，落地后才抛出。
+      const hideForDrop = isPlayer && (this.world?.session?.awaitingDrop || this.world?.session?.drop?.animating);
+      view.visible = !hideForDrop;
       view.position.set(tr.x, tr.y, tr.z);
       view.rotation.y = tr.yaw;
       const speed = Math.hypot(tr.vx || 0, tr.vz || 0);
@@ -899,6 +1291,14 @@ export class WorldView {
 
   syncVision() {
     this.visionGroup.visible = !!this.showVision;
+    if (this.visionGroup.userData?.pathLines) {
+      for (const ln of this.visionGroup.userData.pathLines) {
+        this.visionGroup.remove(ln);
+        ln.geometry?.dispose?.();
+        ln.material?.dispose?.();
+      }
+    }
+    this.visionGroup.userData.pathLines = [];
     if (!this.showVision) return;
     const seen = new Set();
     for (const e of this.world.queryTeam('player')) {
@@ -948,6 +1348,34 @@ export class WorldView {
         this.disposeObject(v);
         this.visionViews.delete(id);
       }
+    }
+    // 调试模式附带：所有单位实时预定路线（玩家青色 / 敌方红色）+ 路径终点标记。
+    const lines = this.visionGroup.userData.pathLines;
+    for (const e of this.world.entities.values()) {
+      if (!e.alive) continue;
+      const tr = e.get('transform');
+      const ai = e.get('ai');
+      if (!tr || !ai) continue;
+      const path = ai.path;
+      if (!Array.isArray(path) || !path.length) continue;
+      const startIdx = Math.max(0, Math.min(path.length - 1, ai.pathIndex || 0));
+      const pts = [new THREE.Vector3(tr.x, (this.map.getHeightAt?.(tr.x, tr.z) ?? tr.y) + 0.4, tr.z)];
+      for (let i = startIdx; i < path.length; i++) {
+        const p = path[i];
+        if (!p) continue;
+        pts.push(new THREE.Vector3(p.x, (this.map.getHeightAt?.(p.x, p.z) ?? tr.y) + 0.4, p.z));
+      }
+      if (ai.moveTarget && Number.isFinite(ai.moveTarget.x)) {
+        pts.push(new THREE.Vector3(ai.moveTarget.x, (this.map.getHeightAt?.(ai.moveTarget.x, ai.moveTarget.z) ?? tr.y) + 0.4, ai.moveTarget.z));
+      }
+      if (pts.length < 2) continue;
+      const isPlayer = e.get('team')?.faction === 'player';
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color: isPlayer ? 0x35f0ff : 0xff5a4a, transparent: true, opacity: ai.pathPartial ? 0.65 : 0.92, depthTest: false });
+      const line = new THREE.Line(geo, mat);
+      line.renderOrder = 20;
+      this.visionGroup.add(line);
+      lines.push(line);
     }
   }
 
