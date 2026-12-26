@@ -275,17 +275,27 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
     // 数据段占启动进度 0.16 → 0.42
     const DATA_START = 0.16, DATA_SPAN = 0.26;
     const mRes = await this._fetchWithRetry('data/manifest.json', '数据清单');
-    const manifestText = await mRes.text();
-    const manifestBytes = new TextEncoder().encode(manifestText).length;
+    const mBuf = await mRes.arrayBuffer();
+    const manifestBytes = mBuf.byteLength;
+    const manifestText = new TextDecoder('utf-8').decode(mBuf);
     st.loadedBytes += manifestBytes;
+    st.knownTotalBytes = manifestBytes;
+    st.declaredTotalBytes = 0;
+    st.declaredCount = 0;
+    st.exactTotalBytes = 0;
     loader?.addBytes?.(manifestBytes);
-    loader?.setTotalBytes?.(manifestBytes);
     let manifest;
     try { manifest = JSON.parse(manifestText); } catch (e) { throw new Error('data/manifest.json 不是有效的 JSON：' + e.message); }
     const modules = Array.isArray(manifest.modules) ? manifest.modules.filter(m => m && m.file && Array.isArray(m.keys)) : [];
     if (!modules.length) throw new Error('data/manifest.json 未声明任何数据模块');
     st.modulesTotal = modules.length;
-    for (const m of modules) st.moduleState[m.file] = { loaded: 0, total: 0, done: false };
+    for (const m of modules) st.moduleState[m.file] = { loaded: 0, total: 0, estTotal: 0, done: false };
+    const refreshExactTotal = () => {
+      if (st.declaredCount >= modules.length && st.declaredTotalBytes > 0) {
+        st.exactTotalBytes = st.knownTotalBytes + st.declaredTotalBytes;
+        loader?.setTotalBytes?.(st.exactTotalBytes);
+      }
+    };
     this._pushLoadLog(`✓ data/manifest.json · 已声明 ${modules.length} 个主题模块`, 'ok');
 
     const data = {};
@@ -295,12 +305,14 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
         const s = st.moduleState[m.file];
         if (s.done) return 1;
         if (s.total > 0) return Math.min(0.98, s.loaded / s.total);
+        if (s.estTotal > 0) return Math.min(0.98, s.loaded / s.estTotal);
         return s.loaded > 0 ? 0.45 : 0;
       });
       const frac = parts.reduce((a, b) => a + b, 0) / modules.length;
       const ratio = DATA_START + DATA_SPAN * frac;
       const label = activeFile ? `正在加载 ${activeLabel || DATA_MODULE_LABELS[activeFile] || activeFile}` : '正在校验数据模块';
-      const hint = `模块 ${completed}/${modules.length} · ${activeFile ? `当前 data/${activeFile}` : '汇总数据'} · 已接收 ${fmtBytes(st.loadedBytes)}`;
+      const totalText = st.exactTotalBytes > 0 ? ` / ${fmtBytes(st.exactTotalBytes)}` : '';
+      const hint = `模块 ${completed}/${modules.length} · ${activeFile ? `当前 data/${activeFile}` : '汇总数据'} · 已接收 ${fmtBytes(st.loadedBytes)}${totalText}`;
       this.setLoading(ratio, 1, label, hint);
     };
 
@@ -308,10 +320,14 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
       const label = mod.label || DATA_MODULE_LABELS[mod.file] || mod.file;
       const url = `data/${mod.file}`;
       const res = await this._fetchWithRetry(url, `data/${mod.file}`, (n) => updateProgress(mod.file, `${label}（重试 ${n}/2）`));
-      const total = Number(res.headers.get('content-length')) || 0;
+      // 只有未压缩响应且提供了 content-length 时才把它计入“总大小”，避免压缩传输导致已接收字节大于总计。
+      const ce = String(res.headers.get('content-encoding') || '').toLowerCase();
+      const total = (!ce || ce === 'identity') ? (Number(res.headers.get('content-length')) || 0) : 0;
       const ms = st.moduleState[mod.file];
       ms.total = total;
-      if (total > 0) loader?.setTotalBytes?.(total);
+      if (total > 0) st.declaredTotalBytes += total;
+      st.declaredCount++;
+      refreshExactTotal();
       let text = '';
       if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
@@ -324,7 +340,7 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
           ms.loaded += len;
           st.loadedBytes += len;
           loader?.addBytes?.(len);
-          if (!ms.total) ms.total = Math.max(ms.loaded * 1.15, ms.loaded + 1);
+          if (!ms.total) ms.estTotal = Math.max(ms.loaded * 1.15, ms.loaded + 1);
           chunks.push(value);
           updateProgress(mod.file, label);
           await Promise.resolve();
@@ -333,16 +349,13 @@ _loader() { return typeof window !== 'undefined' ? window.__HA_LOADER__ : null; 
         let off = 0;
         for (const c of chunks) { merged.set(c, off); off += c.length; }
         text = dec.decode(merged);
-        const actual = new TextEncoder().encode(text).length;
-        const delta = actual - ms.loaded;
-        if (delta > 0) { ms.loaded = actual; st.loadedBytes += delta; loader?.addBytes?.(delta); }
       } else {
-        text = await res.text();
-        const bytes = new TextEncoder().encode(text).length;
+        const buf = await res.arrayBuffer();
+        const bytes = buf.byteLength;
         ms.loaded = bytes;
         st.loadedBytes += bytes;
         loader?.addBytes?.(bytes);
-        if (!ms.total) { ms.total = bytes; loader?.setTotalBytes?.(bytes); }
+        text = new TextDecoder('utf-8').decode(buf);
       }
       let parsed;
       try { parsed = JSON.parse(text); } catch (e) { throw new Error(`data/${mod.file} 解析失败：${e.message}`); }

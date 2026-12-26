@@ -105,3 +105,5 @@
 - `startMission` async 化，`UI.startFromDeployment` async/await 化并处理失败回滚与防重复点击；`index.html` 版本 `?v=68`。
 ## v69 修复（启动后 CSS 丢失）
 - 内联启动壳在首帧后与 `App.js` 并行动态加载 `css/main.css`、`css/ui.css`、`css/hud.css`（`?v=69`），待样式就绪后再执行 `App.boot()` 创建主菜单；首屏仍零外部请求。`index.html` 版本升至 `?v=69`。
+## v70 修复（加载界面“已接收数据”不准确）
+- 总计改为 manifest + 各模块 content-length 累计和（仅全部已知且未压缩时显示）；已接收按实际响应字节累加，去掉文本重编码补差与错误的取最大值总计；指标改名「已接收数据」。`index.html` 升至 `?v=70`。
